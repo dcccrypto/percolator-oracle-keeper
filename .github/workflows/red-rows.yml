@@ -1,0 +1,44 @@
+# Throwaway proof, not for merging: rows on the code before (must fail) and on the new code (must pass).
+name: red-rows
+on:
+  push:
+    branches: ['red/**']
+permissions:
+  contents: read
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with: { version: 10.33.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 25.6.1, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: rows
+        env:
+          TSX_DISABLE_CACHE: "1"
+          LEAN_REAL_PROGRAMS: "1"
+        run: |
+          bad=0
+          stage() { # name, code before, new code, name pattern, row files... ; the rows and their helpers are those of the new code
+            name=$1 prev=$2 c=$3 pat=$4; shift 4
+            for side in without with; do
+              git checkout -q -f "$c"
+              if [ $side = without ]; then git checkout -q "$prev" -- $(git diff --name-only "$prev" "$c" -- src | grep -v 'test\.ts$\|whole\.ts$'); fi
+              echo "=================== $name $side"
+              if timeout 420 node --import tsx/esm --test --test-reporter=spec --test-name-pattern="$pat" "$@"; then got=pass; else got=fail; fi
+              git reset -q --hard
+              echo "RESULT $name $side: $got"
+              if [ $side = without ] && [ $got != fail ]; then bad=1; fi
+              if [ $side = with ] && [ $got != pass ]; then bad=1; fi
+            done
+          }
+          stage robot f742b09d 0abac580 "endpoint|genesis hash|after failed calls" src/lean/pushfeed/endpoints.test.ts src/lean/pushfeed/standing-node.test.ts
+          stage pay 087b3e9f 6c403ca2 "HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts
+          stage lines 087b3e9f 6c403ca2 "what web3.js says" src/lean/rewrite/service.test.ts
+          git checkout -q -f 6c403ca2 && pnpm exec tsc --noEmit || { echo "tsc helper head"; bad=1; }
+          git checkout -q -f 0abac580 && pnpm exec tsc --noEmit || { echo "tsc robot head"; bad=1; }
+          exit $bad
