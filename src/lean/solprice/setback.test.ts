@@ -34,7 +34,7 @@ test("set back: a node that was resting is not left alone for longer than the lo
 });
 test("set back by more than half a second is seen; a step forward or a small one is not", () => {
   const c = { t: T, p: 0 }, back = P.setBack(() => c.t, () => c.p), after = (passed: number, clock: number) => { c.p += passed; c.t += clock; return back(); };
-  assert.equal(after(100, 100), 0); assert.equal(after(100, 60_000), 0, "forward"); assert.equal(after(100, -200), 0, "300 ms"); assert.equal(after(100, -600_000), 600_100); assert.equal(after(100, 100), 0, "told once");
+  assert.equal(after(100, 100), 0); assert.equal(after(100, 60_000), 0, "forward"); assert.equal(after(100, -200), 0, "300 ms"); assert.equal(after(100, -600_000), 600_100); assert.equal(after(100, 100), 0, "told once"); assert.equal(after(100, -400), 0, "half a second"); assert.equal(after(100, -401), 501, "more than half a second");
 });
 test("set back: the robot's waiting goes on, and a price is as old as the machine's clock says", () => {
   const c = { t: T, p: 0 }, view = { mean: (_: string) => ({ px: 60, at: c.t - 2_000, low: 60, high: 60 }), last: () => undefined, sources: (_: string) => [], health: () => "{}" }, r = P.robotClock(view, () => c.t, () => c.p);

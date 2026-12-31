@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { PublicKey, SystemProgram } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { LC, RC, U, World, core, test, type Launched, type Trader } from "./world.js";
+import { Payouts } from "../payouts.js";
 
 const PAID = "launcher:2", env = { LEAN_USER_SHARE: "90" }, file = (n: string) => path.join(import.meta.dirname, "programs", "launch", `${n}.so`);
 const LAUNCH = { launcher: file("launcher"), risk_controller: file("risk_controller"), feed_relay: file("feed_relay") };
@@ -53,11 +54,18 @@ test("SHARE_BARE_SOL a token account that is not made yet, with only SOL at its 
   await w.run(k, 400_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool: false })); assert.equal(w.conserved(), 0n);
 });
 
-for (const kind of ["full", "launch"] as const) for (const [name, make] of [["without", World], ["with", Shared]] as const) test(`SHARE_ENDED ${kind} keeper, ${name} a pool share: a market that ended while nobody ran is paid out, then dropped`, { timeout: 300_000 }, async () => {
-  const w = new make(LAUNCH), { list: [l], a, b } = await stage(w), P = w.ids.percolator;
-  earn(w, l, a, b, 8n); const all = waits(w, l);
+for (const kind of ["full", "launch"] as const) for (const [name, make, pool] of [["without a pool share", World, false], ["with a pool share", Shared, false], ["with a pool share and the creator's pool", Shared, true]] as const) test(`SHARE_ENDED ${kind} keeper, ${name}: a market that ended while nobody ran is paid out, then dropped`, { timeout: 300_000 }, async () => {
+  const w = new make(LAUNCH), { list: [l], a, b } = await stage(w), P = w.ids.percolator, lp = pool ? w.controller(l, 1_000n * U).lp : undefined;
+  earn(w, l, a, b, 8n); const all = waits(w, l), held = lp === undefined ? 0n : w.P(lp).capital;
   l.feed.live = false; w.pass(400_000); w.must([core.startWindDown(P, { market: l.market })]); w.must([core.resolveMarket(P, { market: l.market })]); assert.equal(w.M(l.market).status, core.STATUS.RESOLVED); assert.equal(waits(w, l), all);
   const again = kind === "full" ? w.keeper({ env }) : w.launchKeeper({ env });
-  await w.run(again, 120_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool: false }));
+  await w.run(again, 120_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool }));
+  if (lp !== undefined) { assert.ok(sums(w, l).liquidity > 0n); assert.equal(w.P(lp).capital - held, sums(w, l).liquidity, "the creator's pool got its part"); }
   await w.run(again, 60_000, () => w.lines.some((x) => x.includes("is resolved and empty"))); assert.ok(w.lines.some((x) => x.includes("is resolved and empty")), "once nothing waits, it is dropped"); assert.equal(paid(w).length, 1);
+});
+
+test("SHARE_TEN a market that has ended is kept for its fees while $1 or more can be paid, ten minutes at most", {}, () => {
+  let now = 0; const p = new Payouts({ pins: { launcher: Keypair.generate().publicKey } as never, registry: { served: new Map([["a", { record: Keypair.generate().publicKey }], ["b", { record: Keypair.generate().publicKey }]]) } as never, batch: {} as never, budgets: {} as never, payer: Keypair.generate().publicKey, now: () => now, log: () => {} });
+  const waits = (rewardAccrued: bigint) => ({ rewardAccrued }) as never;
+  assert.equal(p.owes("b", waits(999_999n)), false); assert.equal(p.owes("a", waits(1_000_000n)), true); now = 599_000; assert.equal(p.owes("a", waits(1_000_000n)), true); now = 600_000; assert.equal(p.owes("a", waits(1_000_000n)), false);
 });

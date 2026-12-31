@@ -25,7 +25,7 @@ The number is the middle one of the makers. It counts only if
 
 Else there is **no price**, and the robot posts nothing. It never falls back on fewer sources, an older price or a guess.
 
-**What follows:** while one voice lies, a price that comes out is within 1 % of the middle of all the honest ones; while two lie together, within 1 % of one honest source. A single maker that lies by more than 1 % moves nothing, and by less than that at most by half of it. The common root of Jupiter and Pyth can move it by up to 1 %. A trade costs 1.1 %.
+**What follows:** while one voice lies, a price that comes out is within 1 % of the middle of all the honest ones; while two lie together, within 1 % of one honest source. A single maker that lies moves the number only within what the honest makers say; as one of two fresh makers, by half of its lie at most, and past 1 % there is no price. The common root of Jupiter and Pyth can move it by up to 1 %. A trade costs 1.1 %.
 
 **An answer that says "no price now"** (a book in an auction, crossed or wider than 0.5 %; a Pyth price in doubt by more than that; pools that differ) takes back what the source said before. One that is only not reached keeps its word until it is 10 s old.
 
@@ -33,7 +33,7 @@ Else there is **no price**, and the robot posts nothing. It never falls back on 
 
 **USDC off its peg** (the pools are in USDC) is the pools lying: with Pyth they are one maker against two and the price goes on in USD; without Pyth the two makers part and there is no price.
 
-**No price also when:** the chain stands still (the pools are read with the chain's clock), or this machine's clock is wrong.
+**No price also when:** the chain stands still (the pools are read with the chain's clock), or this machine's clock is far off (a word more than 2 s ahead of it, or more than 10 s old by it, is not taken).
 
 ## Files
 `sources.ts` reads, `prices.ts` keeps the newest word of each, `settings.ts` decides whether it may start. `watch.ts` records what the sources say (no key, sends nothing), `replay.ts` plays a recording through three robots and the program's arithmetic with each source wrong in eight ways. `chain.test.ts` runs three real processes against the real program on a local chain; `PUSH_FEED_SO` takes another file of the program.

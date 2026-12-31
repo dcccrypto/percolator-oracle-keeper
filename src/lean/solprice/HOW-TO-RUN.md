@@ -49,7 +49,9 @@ Dry first, all three, 48 hours. `--once` is one beat. If it does not start, the 
 **Stop:** SIGTERM. One robot off: the feed goes on. Two off: no new price.
 
 ## Cost
-About 1,100 posts an hour for the three on a calm day, up to 3,000 in a crash, at 0.0000054 SOL each: **0.14 SOL a day calm, 0.4 at worst**, unless the fee has to rise.
+About 1,100 posts an hour for the three on a calm day, up to 3,000 in a crash, at 0.0000054 SOL each: **0.14 SOL a day calm, about 0.4 in the crash that was replayed, 0.7 if every robot posted on every beat**, unless the fee has to rise.
+
+With two robots away the third posts about four times as often: the feed gets old, it posts to make it young, and one robot cannot. In a model its own cost goes from about 0.06 to 0.23 SOL a day. The same key pays that home's closes, so watch its balance.
 
 ## What was measured (30 Dec 2026)
 | | calm, live, 1 h 57 | 4 Dec 2026 22:00Z, SOL -15 % | 10 Oct 2025 21:00Z |

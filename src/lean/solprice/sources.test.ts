@@ -93,3 +93,7 @@ test("one robot stops in the middle of a quiet hour: the feed never gets older t
   const rec: Second[] = Array.from({ length: 90 }, (_, i) => Object.fromEntries((Object.keys(SOURCES) as SourceId[]).map((id) => [id, { px: 60, at: T + i * 1_000 }]))), c = SETS["pools+oracles make it, 100 bp"]!;
   for (let stops = 30; stops < 50; stops++) { const s = replay(T, rec, { ...c, stops }); assert.ok(s.oldest <= 90, `stops at ${stops} s: ${s.oldest} slots`); }
 });
+test("a book that is wider than 0.5 %, or a Pyth doubt above it, is no price", () => {
+  const book = (bps: number) => { const j = answer("coinbase", 60, T) as any; j.bids[0][0] = "60"; j.asks[0][0] = String(60 * (1 + bps / 10_000)); return word("coinbase", j); }, doubt = (bps: number) => { const j = answer("pyth", 60, T) as any; j.parsed[0].price.conf = String(Math.round(60e8 * bps / 10_000)); return word("pyth", j); };
+  assert.ok(book(49)); assert.equal(book(51), null); assert.ok(doubt(49)); assert.equal(doubt(51), null);
+});

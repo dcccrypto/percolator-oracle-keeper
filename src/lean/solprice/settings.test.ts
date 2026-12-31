@@ -73,3 +73,15 @@ test("after a key was taken out of the set in haste the two other robots still s
   assert.deepEqual(checkSet(s, { nLive: 2, params, keys }, []), ["robot-3"]); assert.deepEqual(checkSet(s, { nLive: 3, params, keys: all }, []), []);
   assert.throws(() => checkSet(s, { nLive: 3, params: { ...params, bandBps: 50n }, keys: all }, []), /bandBps/); assert.throws(() => checkSet(s, { nLive: 3, params: { ...params, maxAgeSlots: 100n }, keys: all }, []), /maxAgeSlots/);
 });
+test("the numbers that the texts give: an approval of 92 days, 1 % between the voices, 80 slots of age in the set", () => {
+  const DAY = 86_400_000, day = (t: number) => new Date(t).toISOString().slice(0, 10), days = (n: number) => go({ approval: (x) => { x.date = day(NOW - DAY); x.until = day(NOW - DAY + n * DAY); } });
+  assert.ok(days(92)); assert.throws(() => days(93), /more than 92 days/);
+  assert.ok(go({ settings: (x) => { x.policy.maxSpreadBps = 100; } })); assert.throws(() => go({ settings: (x) => { x.policy.maxSpreadBps = 101; } }), /maxSpreadBps must be/);
+  const f = files(), s = start(f.args, NOW).settings, set = (maxAgeSlots: bigint) => ({ nLive: 3, params: { k: 2n, confCapBps: 100n, bandBps: 100n, maxAgeSecs: 30n, maxAgeSlots }, keys: f.keys.map((k) => ({ key: k.publicKey, live: true })) });
+  assert.deepEqual(checkSet(s, set(80n), []), []); assert.throws(() => checkSet(s, set(81n), []), /more than 80/);
+});
+test("a home can not point a source elsewhere: the hosts of a local test are on this machine", () => {
+  const settings = (x: any) => { x.cluster = "local"; x.genesisHash = "LocaLchain1111111111111111111111111111111111"; };
+  assert.throws(() => go({ settings, approval: (x) => { x.cluster = "local"; }, home: (x) => { x.hosts = { kraken: "http://elsewhere.example:1" }; } }), /home\.hosts must be on this machine/);
+  assert.ok(go({ settings, home: (x) => { x.hosts = { kraken: "http://127.0.0.1:1" }; } }));
+});

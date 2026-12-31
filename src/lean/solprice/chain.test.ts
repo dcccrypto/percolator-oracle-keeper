@@ -12,7 +12,7 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, V
 import { FailedTransactionMetadata, LiteSVM, Clock } from "litesvm";
 import * as PF from "../rewrite/vendor/companions/pushfeed.js";
 import { parseSettings, policyOf } from "./settings.ts";
-import { answer, files, listen, poolAccounts } from "./testkit.ts";
+import { answer, files, listen, NOW, poolAccounts } from "./testkit.ts";
 import type { SourceId } from "./sources.ts";
 
 /** PUSH_FEED_SO: another file of the program */
@@ -28,10 +28,10 @@ class Chain {
   tick() { this.slot = 1_000 + Math.floor((Date.now() - this.from) / 400); const c = this.svm.getClock(); this.svm.setClock(new Clock(BigInt(this.slot), c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, BigInt(Math.floor(Date.now() / 1_000)))); }
   private exec(messageBytes: Uint8Array, signatures: Record<string, Uint8Array>) { const r = this.svm.sendTransaction({ messageBytes, signatures } as never) as any, bad = r instanceof FailedTransactionMetadata, meta = bad ? (r as any).meta() : r; return { ok: !bad, text: bad ? String(r.toString()) : "", cu: Number(meta.computeUnitsConsumed()) }; }
   must(ixs: TransactionInstruction[], signers: Keypair[] = []) { const tx = new Transaction({ feePayer: this.admin.publicKey, recentBlockhash: String(this.svm.latestBlockhash()) }).add(...ixs); tx.sign(this.admin, ...signers); const r = this.exec(new Uint8Array(tx.serializeMessage()), Object.fromEntries(tx.signatures.map((s) => [s.publicKey.toBase58(), new Uint8Array(s.signature!)]))); assert.ok(r.ok, r.text); }
-  make(robots: Keypair[], policyHash: Buffer) {
+  make(robots: Keypair[], policyHash: Buffer, /** another guardian than a stranger */ guardian?: PublicKey) {
     const rent = (n: number) => Number(this.svm.minimumBalanceForRentExemption(BigInt(n))), create = (k: Keypair, space: number) => SystemProgram.createAccount({ fromPubkey: this.admin.publicKey, newAccountPubkey: k.publicKey, lamports: rent(space), space, programId: this.program }), some = () => Keypair.generate().publicKey;
     for (const r of robots) this.put(r.publicKey, Buffer.alloc(0), SystemProgram.programId, 1e9);
-    this.must([PF.initRoot(this.program, { authority: this.admin.publicKey, admin: this.admin.publicKey, guardian: some(), pauser0: some(), pauser1: some(), addDelaySlots: 216_000n })]);
+    this.must([PF.initRoot(this.program, { authority: this.admin.publicKey, admin: this.admin.publicKey, guardian: guardian ?? some(), pauser0: some(), pauser1: some(), addDelaySlots: 216_000n })]);
     this.must([create(this.set, PF.SET_SIZE), PF.initSet(this.program, { set: this.set.publicKey, admin: this.admin.publicKey, params: { ...PF.DEFAULT_PARAMS, bandBps: 100n, confCapBps: 100n }, keys: robots.map((r) => r.publicKey) })], [this.set]);
     this.must([create(this.feed, PF.FEED_SIZE), PF.initFeed(this.program, { feed: this.feed.publicKey, set: this.set.publicKey, admin: this.admin.publicKey, unitExp: -6, policyHash, capUsd: 1_000_000_000n })], [this.feed]);
   }
@@ -77,4 +77,22 @@ test("three robots on a local chain with the real program: they agree, follow, o
     const audit = fs.readdirSync(path.join(homes[0]!.homeDir, "archive")); assert.ok(audit.length > 0); const line = JSON.parse(fs.readFileSync(path.join(homes[0]!.homeDir, "archive", audit[0]!), "utf8").split("\n")[0]!); assert.ok(line.doc.markets[0].sources.some((s: any) => s.kind === "maker" && s.used));
     for (const l of [...logs, JSON.stringify(h)]) assert.ok(!/JUPKEY|PYTHKEY|RPCKEY/.test(l)); console.log(`# units of a Post: ${Math.max(...chain.sent.map((x) => x.cu))}; posts ${chain.sent.length}`);
   } finally { for (const p of ps) p.kill("SIGKILL"); for (const s of [node, mainnet, ...Object.values(out)]) s.close(); }
+});
+test("the robot as it starts: without --live it posts nothing, --once is one beat, it says that its approval ends and that its payer is low, and it refuses a node of another chain and a key that rules the program", { timeout: 110_000 }, async () => {
+  const good = new Chain(), ruled = new Chain(), keys = [0, 1, 2].map(() => Keypair.generate()), DAY = 86_400_000;
+  const nodes = [await listen((b) => good.answer(b)), await listen((b) => ruled.answer(b)), await listen((b) => { const q = JSON.parse(b); return q.method === "getGenesisHash" ? { jsonrpc: "2.0", id: q.id, result: "AnotherChain11111111111111111111111111111111" } : good.answer(b); })];
+  const mainnet = await listen((b) => { const q = JSON.parse(b), a = poolAccounts(60, Math.floor(Date.now() / 1_000)); return { jsonrpc: "2.0", id: q.id, result: { context: { slot: 5 }, value: q.params[0].map((k: string) => a[k] ?? null) } }; }), out: Record<string, { url: string; close(): void }> = {};
+  for (const id of ["jupiter", "pyth", "coinbase", "kraken", "bitstamp"] as const) out[id] = await listen(() => answer(id, 60, Date.now(), Math.floor(Date.now() / 400)));
+  const hosts = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.url]));
+  const robot = (chain: Chain, node: number, mode: "dry" | "live") => files({ keys, robot: 0, settings: (x) => { Object.assign(x, { cluster: "local", genesisHash: GENESIS, program: chain.program.toBase58(), set: chain.set.publicKey.toBase58(), feed: chain.feed.publicKey.toBase58(), tickMs: 1_000, lowBalanceSol: 2 }); }, approval: (a) => { a.mode = mode; a.until = new Date(NOW + 3 * DAY).toISOString().slice(0, 10); }, home: (h) => { h.rpc = [{ url: `${nodes[node]!.url}/` }]; h.poolsNode = { url: `${mainnet.url}/` }; h.hosts = hosts; h.healthFile = "health.json"; } });
+  const dry = robot(good, 0, "dry"), far = robot(good, 2, "live"), ruler = robot(ruled, 1, "live");
+  good.make(keys, policyOf(parseSettings(dry.settings)).hash); ruled.make(keys, policyOf(parseSettings(ruler.settings)).hash, keys[0]!.publicKey);
+  const run = (args: string[]) => new Promise<{ code: number | null; out: string }>((done) => { const p = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-sol-pusher.ts", ...args], { env: { PATH: process.env.PATH ?? "" } }); let text = ""; for (const s of [p.stdout, p.stderr]) s.on("data", (d) => { text += d; }); const t = setTimeout(() => p.kill("SIGKILL"), 60_000); p.on("close", (code) => { clearTimeout(t); done({ code, out: text }); }); });
+  try {
+    const [a, b, c] = await Promise.all([run([...dry.args, "--once"]), run([...far.args, "--live"]), run([...ruler.args, "--live"])]);
+    assert.equal(a.code, 0, a.out); assert.match(a.out, /TICK once=true sent=0 batches=1/); assert.match(a.out, /kind=approval_ends/); assert.match(a.out, /kind=low_balance/);
+    await sleep(1_500); assert.equal(good.sent.length, 0, "without --live nothing is sent");
+    assert.equal(b.code, 1, b.out); assert.match(b.out, /does not report the expected genesis/);
+    assert.equal(c.code, 1, c.out); assert.match(c.out, /admin, guardian or pauser/);
+  } finally { for (const s of [...nodes, mainnet, ...Object.values(out)]) s.close(); }
 });
