@@ -1,6 +1,6 @@
 /** The second process (helper.ts) on the real programs: each of its duties once, that nothing it does is refused, and that it and a saver do not get in each other's way */
 import assert from "node:assert/strict";
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
@@ -70,6 +70,19 @@ test("HELP_PAY_CROWD twenty-six markets whose creators' usual accounts are all g
 test("HELP_PAY_NONE the creator has handed on every account that we can make for him: his market's fees wait, it is said, and nothing is sent", T, async () => {
   const s = new Sim(7), { w } = s, p = await s.market("T0", 50_000), creator = p.l.creator.publicKey; tokens(s, ata(s, creator), w.owner.publicKey); for (let i = 0; i < 4; i++) tokens(s, await further(s, creator, i), w.owner.publicKey);
   earn(s, p, 5.5); const all = M(s, p).rewardAccrued; help(s); await s.run(600); assert.equal(M(s, p).rewardAccrued, all); assert.equal(ran(s, "launcher:2"), 0); assert.ok(s.lines.some((x) => /FEES of .* wait: the token account of the creator/.test(x))); fine(s);
+});
+// 25 markets whose fees can not be paid and have more waiting than the one that can: by the accounts that the helper reads, or only by what the program says to the payout
+for (const [name, how] of [["HELP_PAY_TURNS_LOOK the accounts say it", "handed on"], ["HELP_PAY_TURNS_SENT only the program says it", "refused"]] as const) test(`${name}: behind 25 markets that are not paid, each with more waiting, the next one is paid, and one of the 25 once its account serves again`, T, async (c) => {
+  const s = new Sim(7), { w } = s, l: Pool[] = [], barred = new Set<string>();
+  // the node answers a payout of a barred market with what a program says when it turns one down
+  const also = (m: string, a: any[]) => { if (m !== "sendTransaction") return undefined; const at = Transaction.from(a[0]).instructions.findIndex((x) => x.programId.equals(w.ids.launcher) && x.keys.some((k) => barred.has(k.pubkey.toBase58()))); if (at >= 0) throw new Error(`Error processing Instruction ${at}: custom program error: 0x38c`); return undefined; };
+  for (let i = 0; i < 26; i++) { const p = await s.market(`C${i}`, 20_000), creator = p.l.creator.publicKey; l.push(p); if (i === 25 || how === "refused") { tokens(s, ata(s, creator), creator); if (i < 25) barred.add(p.l.market.toBase58()); } else { tokens(s, ata(s, creator), w.owner.publicKey); for (let j = 0; j < 4; j++) tokens(s, await further(s, creator, j), w.owner.publicKey); } }
+  const last = l[25]!, stuck = l.slice(0, 25); for (const p of stuck) earn(s, p, 5.5); earn(s, last, 1.5); assert.ok(stuck.every((p) => M(s, p).rewardAccrued > M(s, last).rewardAccrued));
+  const h = help(s, [{ also }], 120), n = await s.run(600, () => M(s, last).rewardAccrued === 0n); c.diagnostic(`paid after ${n}`); assert.equal(M(s, last).rewardAccrued, 0n); assert.ok(stuck.every((p) => M(s, p).rewardAccrued > 0n));
+  // who can not be paid by what the helper reads takes no place: the one that can is paid from the first round of payouts
+  if (how === "handed on") assert.equal((h.is[0] as any).payRounds, 1);
+  assert.equal(s.lines.some((x) => /REFUSED pay/.test(x)), how === "refused");
+  const back = stuck[13]!; barred.delete(back.l.market.toBase58()); tokens(s, ata(s, back.l.creator.publicKey), back.l.creator.publicKey); const m = await s.run(900, () => M(s, back).rewardAccrued === 0n); c.diagnostic(`one of the 25 paid after ${m}`); assert.equal(M(s, back).rewardAccrued, 0n);
 });
 test("HELP_FOUR the next Launcher: a config that gives a part of the fees to the pool", T, async (c) => {
   const s = new Sim(8, FOUR), { w } = s, p = await s.market("T0", 50_000); assert.equal(parseMarketRecord(w.get(p.l.record)!.data).liquidityBps, 4_800n); earn(s, p, 5.5); const all = M(s, p).rewardAccrued, had = w.P(p.lp).capital; help(s); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); const got = w.P(p.lp).capital - had; c.diagnostic(`${got} of ${all} to the pool`); assert.ok(got * 10_000n >= all * 4_800n); fine(s);
