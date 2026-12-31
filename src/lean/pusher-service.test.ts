@@ -179,7 +179,7 @@ test("one status poll slower than the call limit, inside the confirmation window
   await pushWithSlowStatus(1_500, { rpcTimeoutMs: 1_000, confirmTimeoutMs: 10_000 });
 });
 
-test("the default limits: a status poll that answers after 11 s is waited for, its limit is the 30 s confirmation window", async () => {
+test("the default limits: a status poll that answers after 11 s is waited for, not cut at the 10 s call limit", async () => {
   await pushWithSlowStatus(11_000, {});
 });
 
