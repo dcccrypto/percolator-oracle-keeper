@@ -138,7 +138,7 @@ test("REUSE_NOT_ASKED traders whom a request did not ask for still count: someth
   t.z.rows.delete(K("short").toBase58()); // (so no request asks for any trader of this market: the pool's account is asked for, and it is nobody's row here)
   t.now.show.set(far.toBase58(), lamports); // (the other market is closed and its traders are gone, so that nothing about it asks for another answer)
   const asked = t.now.asked; t.now.market = lamports; await time.drive(t.z.see(() => 0));
-  assert.ok(t.now.asked - asked > 1, "nobody who was asked for is gone: another answer is asked for"); assert.equal(t.z.pools.get(k), pool); assert.ok(t.z.rows.has(K("long").toBase58()));
+  assert.equal(t.now.asked - asked, 1, "asking again for the same would not ask for him either"); assert.equal(t.z.pools.get(k), pool); assert.ok(t.z.rows.has(K("long").toBase58()));
 });
 
 test("REUSE_LATER_EMPTY a later empty market is not believed over an answer that shows traders holding there", async () => {
@@ -267,6 +267,12 @@ for (const [name, what] of [["LAMPORTS", lamports], ["EARLIER_LIFE", market(1n, 
     late.use(bankOf(1_100)); assert.equal(late.served.size, 1);
     const after = make(); after.use(bankOf(1_000, { market: what, relay: null })); after.use(bankOf(1_001, { market: what, relay: null })); assert.equal(after.launches.get(k)!.state, "refused");
   });
+
+test("REUSE_REGISTRY_ENDED_BEFORE an ended market in an answer from before the launch does not drop the launch; from the launch slot on it does", () => {
+  const make = () => { const r = new Registry(mkpins(), () => 1_000_000, () => undefined); r.scanResult([scanRow(record(1n, K("record"), undefined, { launchSlot: 1_000n }))]); r.use(bankOf(1_100)); assert.equal(r.served.size, 1); return r; };
+  const r = make(); assert.equal(r.drop(k, "resolved, and every gain is paid", true, 999), false); assert.equal(r.served.size, 1); assert.equal(r.launches.get(k)!.state, "served");
+  for (const bank of [1_000, undefined]) { const q = make(); assert.equal(q.drop(k, "resolved, and every gain is paid", true, bank), true); assert.equal(q.served.size, 0); assert.equal(q.launches.get(k)!.state, "refused"); }
+});
 
 test("REUSE_REGISTRY_SAME_NUMBER of two records with one market number the later launch slot wins, in either order", () => {
   const a = record(50n, PublicKey.unique(), undefined, { launchSlot: 900n }), b = record(50n, PublicKey.unique(), undefined, { launchSlot: 901n });

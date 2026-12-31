@@ -166,7 +166,7 @@ for (const [name, restart, gpaOrder] of [["LIVE", false, undefined], ["RESTART_o
     const x = await setupAgain({ perMin: 120, seed: 602, again: true, restart, gpaOrder });
     const { s, w, l2, saver, helper } = x;
     assert.equal(x.priced, true);
-    s.kill(helper); // prove Saver itself switches from Life 1's stale place to Life 2
+    s.kill(helper); // what closes from here on is the saver's own work (nobody held a position in the first life, so no old place of it is tested here: reuse.test.ts does that)
     w.buffer(l2.market, 5_000n * U);
     const N = w.pool(l2, 50_000n * U);
     const longs = Array.from({ length: 3 }, () => s.sit(N, 1_000, true, 2_200));

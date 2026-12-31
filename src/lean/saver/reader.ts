@@ -93,7 +93,7 @@ export class Reader {
     for (const k of this.idle()) put([this.places.get(k)!.market], k);
     for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
-    const ask = (keys: PublicKey[], markets: string[]): Promise<void> => this.get(keys, (a) => markets.every((k) => this.adds(k, a) || this.goneOnly(k, a))).then((a) => this.use(a, markets));
+    const ask = (keys: PublicKey[], markets: string[]): Promise<void> => this.get(keys, (a) => markets.every((k) => this.adds(k, a) || this.noneAsked(k, a))).then((a) => this.use(a, markets));
     // (the node refuses what these ask for together: each half alone, so that one account that nobody may read hides no market but its own)
     const bad = new Set<string>(), halves = (l: { keys: PublicKey[]; market: string }[], keys: PublicKey[]): Promise<boolean> => ask(keys, l.map((y) => y.market)).then(() => true, async (e) => {
       const n = Math.ceil(l.length / 2); if (refused(e) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => halves(y, y.flatMap((z) => z.keys))))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; });
@@ -106,7 +106,7 @@ export class Reader {
     if (!raw.owner.equals(this.o.pins.percolator) || raw.data.length < 4 || raw.data.readUInt32LE(0) !== MAGIC.MARKET) return null;
     const m = readMarket(key, raw.data); return m.dex.equals(this.o.pins.dex) ? m : null;
   }
-  /** is something at the address of this market that is not its market? */
+  /** is something at the address of this market that is no market of our dex? */
   private elsewhere(market: string, a: Answer): boolean { const raw = a.of.get(market); if (!raw) return false; try { return !this.marketAt(market, raw); } catch { return false; } }
   /** Does this trader hold a position in the market? By what the answer shows of him, if it is not older than what we know of him. That his account is gone is taken from it only when `goneSays` */
   private holds(market: string, key: string, r: Row, a: Answer, goneSays: boolean): boolean {
@@ -114,14 +114,12 @@ export class Reader {
   }
   /** does nobody we know hold a position in it? Where something else is at its address, who is gone holds nothing; where nothing is, a node that shows nothing at all could be the reason */
   private nobody(market: string, a: Answer): boolean { const there = !!a.of.get(market); return ![...this.rows].some(([k, r]) => this.holds(market, k, r, a, there)); }
-  /** does the answer itself show an account that holds a position in it? */
+  /** does the answer show the account of a trader who holds a position in it? (By what we knew of him where the answer is older than that) */
   private shownHolds(market: string, a: Answer): boolean { return [...this.rows].some(([k, r]) => !!a.of.get(k) && this.holds(market, k, r, a, false)); }
-  /** is something else at the address, and is every one of its traders that was asked for gone or out of it, at least one? Then the others are in other requests, and asking again for the same brings nothing */
-  private goneOnly(market: string, a: Answer): boolean {
-    if (!this.elsewhere(market, a)) return false; const asked = [...this.rows].filter(([k, { p }]) => a.of.has(k) && p.legs.some((l) => mkt(l) === market && isOpen(l))); return asked.length > 0 && !asked.some(([k, r]) => this.holds(market, k, r, a, true));
-  }
+  /** is something else at the address, and does no trader whom this request asked for hold a position there? Then what stands against it is only that others were not asked for, and asking again for the same does not change that */
+  private noneAsked(market: string, a: Answer): boolean { return this.elsewhere(market, a) && ![...this.rows].some(([k, r]) => a.of.has(k) && this.holds(market, k, r, a, true)); }
   /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it.
-   * A lower market number than the record's is an earlier launch (the node is behind); a higher one has other accounts, which come with its record */
+   * A lower market number than the record's is an earlier launch (the node is behind); a higher one has other accounts, which come with its record, if it has one */
   private adds(market: string, a: Answer): boolean {
     const raw = a.of.get(market); let m: Mkt | null; try { m = raw ? this.marketAt(market, raw) : null; } catch { return false; } if (!m) return this.nobody(market, a); const x = this.places.get(market)!, was = x.marketId ?? m.marketId; if (m.marketId < was) return false; if (!m.rawBasisLong && !m.rawBasisShort) return m.marketId === was || !this.shownHolds(market, a); if (m.marketId === was) for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);

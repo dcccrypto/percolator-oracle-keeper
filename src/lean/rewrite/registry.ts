@@ -126,7 +126,7 @@ export class Registry {
     if (t - this.lastScanMs >= SCAN_MS) return true;
     return (this.grew && t - this.lastScanMs >= 1_000) || (this.short && t - this.lastScanMs >= Math.min(60_000, 3_000 * 2 ** Math.min(5, this.fails)));
   }
-  /** `rows` = all records of the launcher (null = the scan failed). A closed market can be launched again at the same address: the Launcher keeps every record, so we go by the newest one (`marketId`, then `launchSlot`) regardless of the order the node returns them in. */
+  /** `rows` = all records of the launcher (null = the scan failed). A closed market can be launched again at the same address: the Launcher keeps every record, so we go by the newest one (`marketId`, then `launchSlot`) regardless of the order the node returns them in (a market of the manifest takes a newer one only with the same relay). */
   scanResult(rows: readonly { pubkey: PublicKey; data: Buffer; owner?: PublicKey }[] | null): void {
     const t = this.now(); if (!rows) { this.fails++; this.stats.scanFails++; this.failMs = t; return; }
     this.lastScanMs = t; this.stats.scans++; const cfgs = new Set(this.pins.launcherCfgs.map((k) => k.toBase58())), n = new Map<string, number>(); this.stats.records = rows.length;
@@ -162,8 +162,8 @@ export class Registry {
   scanFilters() { return [{ dataSize: MARKET_RECORD_SIZE }]; }
 
   /** a market that is gone for good (closed, or resolved with nothing left) */
-  /** `ended` = the program itself has ended it; else a market of the manifest is looked at again */
-  drop(key: string, why: string, ended = false): void { const l = this.launches.get(key); if (l) { l.state = l.official !== null && !ended ? "wait" : "refused"; l.why = why; } this.served.delete(key); }
+  /** `ended` = the program itself has ended it; else a market of the manifest is looked at again. `bank`: the slot of the answer that said so; one from before the launch says nothing about it, and nothing is dropped */
+  drop(key: string, why: string, ended = false, bank?: number): boolean { const l = this.launches.get(key); if (l && bank !== undefined && bank < l.launchSlot) return false; if (l) { l.state = l.official !== null && !ended ? "wait" : "refused"; l.why = why; } this.served.delete(key); return true; }
 
   /** the served markets, at most `max`: ours first, whatever others launch, then those with real open interest, then those with a pool, then the newest. The rest is `cut`, an alarm; `over` names those of them with real positions first */
   pick(markets: ReadonlyMap<string, Market>, pooled: (k: string) => boolean = () => false, /** what the seats that we know hold there: a market that is cut is not read in every round, and somebody may have opened since */ seats: (k: string) => bigint = () => 0n): { list: Served[]; cut: number; over: Served[] } {
