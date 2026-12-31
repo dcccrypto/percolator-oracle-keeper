@@ -28,8 +28,8 @@ const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x
 /** what is due for so many slots is tried the other way too */ export const LATE = 20;
 /** whom op 22 leaves alone for now is asked for after so many slots, and again after as many (the buffer pays when nobody has for 105). Mostly the mark gets there first */ export const ASK_SLOTS = 48;
 /** for so many slots a close of the pool's takes the mark along */ const WITH_MARK = 5;
-/** a seat of an ended pool that op 22 has left open for so many slots is asked for less often: it says no error, and each try costs a fee */ export const END_SLOTS = 100;
-/** and then after so many slots each time. Not ASK_SLOTS: whether op 22 takes him hangs on where mark and source stand in that moment, and that can change within seconds. About 18,000 transactions a day for seven seats at the most (slots of 0.4 s), 0.09 SOL at the lowest fee */ export const END_ASK = 12;
+/** a seat of an ended pool that op 22 has left open for so many slots is asked for less often: it says no error, and each try costs a fee. So is a pair on the last day while the mark is far */ export const END_SLOTS = 100;
+/** and then after so many slots each time. Not ASK_SLOTS: whether op 22 takes him hangs on where mark and source stand in that moment, and that can change within seconds. About 18,000 transactions a day for seven seats that go together, from one worker (slots of 0.4 s): 0.09 SOL at the lowest fee */ export const END_ASK = 12;
 /** seats in one op 22 */ export const UNDER_MOST = 7;
 /** a pool that holds less than this part of its money (bps) keeps nobody waiting, nor is it worth an op 23 */ const CRUMB_BPS = 50n;
 
@@ -98,7 +98,7 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
     const now = standing(s.p, m, feed), own = s.p === lp, size = sizeOf(s.p, m); if (now === null) continue;
     // op 22 does nothing for him now, but after our next mark it does: both in one transaction, so that no slot goes by in between
     const idle = waits(s.p, m, feed), then = { ...m, markPrice: m.markPrice + step }, p = { ...s.p, capital: s.p.capital + (size * step) / P }, next = !own && step !== 0n && (now >= 1_000 || idle) && !waits(p, then, feed) ? standing(p, then, feed)! : 1_000, soon = next < 1_000, at = soon ? next : now;
-    if (at >= 1_000) { // he is well. In a pool that has ended he is closed all the same: now, or together with our next mark when that brings it near enough. (Else the mark goes on, and the next look sees it; a day after the end nothing has to be near any more, and those who win while the mark follows go first: the pool pays them)
+    if (at >= 1_000 || (idle && x.last)) { // he is well (or under his line, and op 22 would wait for the mark: not on that day). In a pool that has ended he is closed all the same: now, or together with our next mark when that brings it near enough. (Else the mark goes on, and the next look sees it; a day after the end nothing has to be near any more, and those who win while the mark follows go first: the pool pays them)
       const id = `under:${s.p.key}`, near = !behind(m, feed), first = !near && step !== 0n && !behind({ ...m, markPrice: m.markPrice + step }, feed); if (x.ended && !own && priced && lp && size !== 0n && (near || first || x.last)) { const stuck = late(id) >= END_SLOTS, wins = !near && feed.price > m.markPrice === size > 0n; add("under", s.p.key, size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: false, worth: worth(size) / (wins ? 1n : 8n) + 1n, text: `end ${x.name} ${s.p.key.slice(0, 6)}`, ...(first ? { first: move } : {}), ...(stuck ? { every: END_ASK } : {}) }); }
       continue;
     }
@@ -109,9 +109,9 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
   }
   if (!b || !lp || !priced) return out;
 
-  if (pairs) { // the largest long with the largest short, then the next ones, until it is enough. After LATE slots each with somebody else: one of the two may not be closed like this
+  if (pairs) { /** that half counts though the mark is far is the program's rule since its second update; the one before says no error and does nothing: so at the lowest fee, and after a while less often */ const early: Partial<Job> = x.last && behind(m, feed) ? { sure: false, ...(late(`two:${m.key}`) >= END_SLOTS ? { every: END_ASK } : {}) } : {}; // the largest long with the largest short, then the next ones, until it is enough. After LATE slots each with somebody else: one of the two may not be closed like this
     const longs = sized.filter((s) => s.size > 0n).map((s) => ({ s, left: s.size })), shorts = sized.filter((s) => s.size < 0n).map((s) => ({ s, left: -s.size })), turn = Math.floor(late(`two:${m.key}`) / LATE); let need = two;
-    for (let i = 0, j = turn % shorts.length, n = 0; i < longs.length && n < shorts.length && need > 0n; ) { const a = longs[i], c = shorts[j], q = [a.left, c.left, need].reduce((u, v) => (u < v ? u : v)); if (q > 0n) add("two", `${a.s.p.key}:${c.s.p.key}`, q, () => [closeTwo(keys, { ...account, long: seatOf(a.s), short: seatOf(c.s) })]); a.left -= q; c.left -= q; need -= q; if (!a.left) i++; else { j = (j + 1) % shorts.length; n++; } }
+    for (let i = 0, j = turn % shorts.length, n = 0; i < longs.length && n < shorts.length && need > 0n; ) { const a = longs[i], c = shorts[j], q = [a.left, c.left, need].reduce((u, v) => (u < v ? u : v)); if (q > 0n) add("two", `${a.s.p.key}:${c.s.p.key}`, q, () => [closeTwo(keys, { ...account, long: seatOf(a.s), short: seatOf(c.s) })], early); a.left -= q; c.left -= q; need -= q; if (!a.left) i++; else { j = (j + 1) % shorts.length; n++; } }
   }
   // (a pool that holds nothing has nobody to close: who is still marked then costs it nothing, and the mark on him ends by itself)
   if (b.position === 0n) return out;
