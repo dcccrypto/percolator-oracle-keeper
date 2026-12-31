@@ -3,12 +3,12 @@
  * It knows nothing about prices itself and limits none: a feed of version 2 walks to the agreed price by 10 % in 150 slots at most, in the program. Nothing is shared with the other robots.
  * Log lines start with `PFP ` (see log.ts); the health file is written every beat.
  */
-import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
+import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
 import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
 import { parseAnyFeed } from "./feed.ts";
-import type { PusherConn } from "./endpoints.ts";
+import { unixOf, type PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { errText, pfp, Said, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -31,8 +31,6 @@ export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_00
 export type SkipReason = "no_price" | "too_old" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive";
 /** the chain's clock and ours further apart than this is told: a hint that one of them is wrong */
 export const CLOCK_ALARM_SEC = 10;
-/** Clock: slot u64, epoch start i64, epoch u64, leader epoch u64, unix time i64 */
-const unixOf = (a: AccountInfo<Buffer> | null | undefined): number | undefined => (a && a.data.length >= 40 ? Number(a.data.readBigInt64LE(32)) : undefined);
 export interface LastPost { price: bigint; atSec: number }
 /** Due when never posted, moved more than moveBps since the last landed post, or heartbeatSec elapsed. */
 export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: bigint, last: LastPost | undefined, nowSec: number): { due: boolean; why: "first" | "move" | "heartbeat" | "none" } {
@@ -176,7 +174,7 @@ export class PushFeedPusher {
 
   private async tickInner(res: TickResult, nowMs: number, nowSec: number) {
     const { conn, policies, payer } = this.o;
-    const { slot, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
+    const { slot, came, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
       // what was so at the last read is not said of now
       this.h.consecutiveReadFailures++; this.h.clockBehindSec = null; for (const p of policies) this.h.markets[p.policy.market]!.servable = false; throw e;
     });
@@ -184,7 +182,7 @@ export class PushFeedPusher {
     const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); if (off !== undefined) this.behindSec = off; // prices are dated by the clock that is waited by
     const apart = off === undefined ? undefined : off - Math.round((this.now() - (this.o.wall ?? this.o.now ?? Date.now)()) / 1000); this.h.clockBehindSec = apart ?? null; // and what is told is the machine's
     if (apart === undefined || Math.abs(apart) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: apart === undefined ? "clock_unread" : "clock_apart", chainBehindSec: apart === undefined ? "?" : Math.round(apart / 5) * 5 }));
-    if (apart !== undefined && apart > CLOCK_ALARM_SEC) void conn.behind?.(slot).catch(() => {});
+    if (apart !== undefined && apart > CLOCK_ALARM_SEC) void conn.behind?.(chainSec!, came).catch(() => {});
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Said("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));
@@ -273,12 +271,13 @@ export class PushFeedPusher {
     await this.balance(nowMs);
   }
 
-  /** one read, or several of 100 keys; `slot` = the newest, so a later post slot is after every read */
+  /** one read, or several of 100 keys; `slot` = the newest, so a later post slot is after every read; `came`: when the first, with the clock, was answered */
   private async readAccounts(conn: PusherConn, keys: PublicKey[]) {
     const chunks: PublicKey[][] = [];
     for (let i = 0; i < keys.length; i += READ_KEYS) chunks.push(keys.slice(i, i + READ_KEYS));
-    const got = await Promise.all(chunks.map((c) => conn.getMultipleAccountsInfoAndContext(c, "confirmed")));
-    return { slot: Math.max(...got.map((g) => g.context.slot)), value: got.flatMap((g) => g.value) };
+    let came = performance.now();
+    const got = await Promise.all(chunks.map(async (c, i) => { const g = await conn.getMultipleAccountsInfoAndContext(c, "confirmed"); if (!i) came = performance.now(); return g; }));
+    return { slot: Math.max(...got.map((g) => g.context.slot)), came, value: got.flatMap((g) => g.value) };
   }
 
   /**
