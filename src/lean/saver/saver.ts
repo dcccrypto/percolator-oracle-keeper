@@ -2,7 +2,7 @@
  * saver/saver.ts — the process that keeps the pools' money: it moves the marks, closes seats below their line (op 22, Op 12) and does the stop of a pool (ops 21, 16, 23). Nothing else.
  *
  * One Saver listens to one node; there is one for each (lanes.ts), and none knows of the others. Every second or so: read (reader.ts), work out what is due (work.ts), send it. Two rules:
- *   the chain decides    what is due comes from the last answer alone. Whoever is due is sent for in every look that still shows it; nobody is put off for what happened to him or to others
+ *   the chain decides    what is due comes from the last answer alone. Whoever is due is sent for in every look that still shows it; nobody is put off for what happened to him or to others (a mark that only gets a new stamp is the exception: `Job.pause`)
  *   nobody waits for another    a look does not wait for what is on its way; one seat (or one pair) in a transaction, except op 22, which leaves out who is well, and prices and refreshes, where the
  *                        refusal names the one that is dropped. Who is in one op 22 together is drawn anew each time
  * What it remembers: the newest bytes of each account, since when each thing is due and when it was last sent (for the fee, and to see the effect before it is sent again), one blockhash. A restart loses nothing.
