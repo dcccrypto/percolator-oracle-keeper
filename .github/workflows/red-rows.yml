@@ -36,7 +36,7 @@ jobs:
               if [ $side = with ] && [ $got != pass ]; then bad=1; fi
             done
           }
-          stage lost 92271c14 6c11c2b0 "HELP_PAY_TURNS_LOST" src/lean/saver/e2e/helper.test.ts
-          git checkout -q -f 6c11c2b0 && node --import tsx/esm --test --test-reporter=spec --test-name-pattern="HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts || { echo "rows of the helper head"; bad=1; }
+          stage lost 92271c14 7ec38a5d "HELP_PAY_TURNS_LOST" src/lean/saver/e2e/helper.test.ts
+          git checkout -q -f 7ec38a5d && node --import tsx/esm --test --test-reporter=spec --test-name-pattern="HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts || { echo "rows of the helper head"; bad=1; }
           pnpm exec tsc --noEmit && echo "tsc helper ok" || { echo "tsc helper failed"; bad=1; }
           exit $bad
