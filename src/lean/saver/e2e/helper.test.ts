@@ -78,11 +78,12 @@ for (const [name, how] of [["HELP_PAY_TURNS_LOOK the accounts say it", "handed o
   const also = (m: string, a: any[]) => { if (m !== "sendTransaction") return undefined; const at = Transaction.from(a[0]).instructions.findIndex((x) => x.programId.equals(w.ids.launcher) && x.keys.some((k) => barred.has(k.pubkey.toBase58()))); if (at >= 0) throw new Error(how === "lost" ? "503 Service Unavailable" : `Error processing Instruction ${at}: custom program error: 0x38c`); return undefined; };
   for (let i = 0; i < 26; i++) { const p = await s.market(`C${i}`, 20_000), creator = p.l.creator.publicKey; l.push(p); if (i === 25 || how !== "handed on") { tokens(s, ata(s, creator), creator); if (i < 25) barred.add(p.l.market.toBase58()); } else { tokens(s, ata(s, creator), w.owner.publicKey); for (let j = 0; j < 4; j++) tokens(s, await further(s, creator, j), w.owner.publicKey); } }
   const last = l[25]!, stuck = l.slice(0, 25); for (const p of stuck) earn(s, p, 5.5); earn(s, last, 1.5); assert.ok(stuck.every((p) => M(s, p).rewardAccrued > M(s, last).rewardAccrued));
-  const h = help(s, [{ also }], 120), n = await s.run(600, () => M(s, last).rewardAccrued === 0n); c.diagnostic(`paid after ${n}`); assert.equal(M(s, last).rewardAccrued, 0n); assert.ok(stuck.every((p) => M(s, p).rewardAccrued > 0n));
+  // (a send that no node takes is asked again until its time is up, and those requests count for the pace: rounds are then far apart)
+  const long = how === "lost" ? 8 : 1, h = help(s, [{ also }], 120), n = await s.run(600 * long, () => M(s, last).rewardAccrued === 0n); c.diagnostic(`paid after ${n}; ${s.lines.filter((x) => /NOT SENT pay/.test(x)).length} NOT SENT lines, ${h.asked} requests`); assert.equal(M(s, last).rewardAccrued, 0n); assert.ok(stuck.every((p) => M(s, p).rewardAccrued > 0n));
   // who can not be paid by what the helper reads takes no place: the one that can is paid from the first round of payouts
   if (how === "handed on") assert.equal((h.is[0] as any).payRounds, 1);
   assert.equal(s.lines.some((x) => /REFUSED pay/.test(x)), how === "refused");
-  const back = stuck[13]!; barred.delete(back.l.market.toBase58()); tokens(s, ata(s, back.l.creator.publicKey), back.l.creator.publicKey); const m = await s.run(900, () => M(s, back).rewardAccrued === 0n); c.diagnostic(`one of the 25 paid after ${m}`); assert.equal(M(s, back).rewardAccrued, 0n);
+  const back = stuck[13]!; barred.delete(back.l.market.toBase58()); tokens(s, ata(s, back.l.creator.publicKey), back.l.creator.publicKey); const m = await s.run(900 * long, () => M(s, back).rewardAccrued === 0n); c.diagnostic(`one of the 25 paid after ${m}`); assert.equal(M(s, back).rewardAccrued, 0n);
 });
 test("HELP_PAY_TURNS_OTHER fifty-five markets wait and the first node turns every payout down: each is paid through the second", T, async (c) => {
   const s = new Sim(7), { w } = s, l: Pool[] = [];
