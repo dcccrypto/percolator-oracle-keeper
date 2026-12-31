@@ -213,3 +213,22 @@ test("dust open interest does not count as real: it neither speeds up the poll n
   r.sims.length = 0; r.advance(800); await c.tick(); assert.deepEqual(r.simulated(), [real.market.toBase58()], "the next round is the real market alone");
   c.setMarkets(dust); await c.tick(); assert.equal(c.nextPollMs(), 5_000);
 });
+
+test("an alarm whose numbers move with every tick is written once in two minutes, not at every tick; health keeps the numbers of now; another reason, or one that is back, is said at once", async () => {
+  const r = rig(0), old = r.make("old", { feedAge: 151n, age: 1_001n }), c = r.cranker([old]), count = (re: RegExp) => r.logs.filter((l) => re.test(l)).length;
+  const feed = (f: object) => r.set(old.feed, r.p.pushfeed, feedBytes({ set: r.p.set, price: 1_000_000n, publishSlot: SLOT - 5n, ...f }));
+  const market = (age: bigint) => r.set(old.market, r.p.percolator, coreMarketBytes({ dex: r.p.dex, oracleAuth: deriveOracleAuth(r.p.oracleAdapter, old.cfg)[0], mark: 1_000_000n, maxStaleness: 1_000n, lastOracleSlot: SLOT - age }));
+  for (let i = 0n; i < 100n; i++) { feed({ publishSlot: SLOT - 151n - i }); market(1_001n + i); await c.tick(); r.advance(1_000); }
+  assert.equal(count(/the feed is \d+ slots old/), 1); assert.equal(count(/oracle STALE/), 1); assert.match(c.alarms.get("old:feed")!, /250 slots old/, "health says the age of now");
+  r.advance(21_000); await c.tick(); assert.equal(count(/slots old/), 2, "again after two minutes");
+  feed({ paused: true }); await c.tick(); await c.tick(); assert.equal(count(/PAUSED/), 1, "another reason at once");
+  for (let i = 0n; i < 5n; i++) { feed({ conf: 900_000n + i }); await c.tick(); } assert.equal(count(/wider than maxConfBps/), 1);
+  feed({}); await c.tick(); assert.equal(count(/feed alarm cleared/), 1); feed({ paused: true }); await c.tick(); assert.equal(count(/PAUSED/), 2, "back again");
+  c.setMarkets([]); c.setMarkets([old]); await c.tick(); assert.equal(count(/PAUSED/), 3, "taken off and served again");
+});
+
+test("the used-up budget is said once in ten minutes, however the number of those that wait moves", async () => {
+  const r = rig(0, { live: true, perHour: 60 }), ms = Array.from({ length: 30 }, (_, i) => r.make(`m${i}`)), c = r.cranker(ms);
+  for (let i = 0; i < 20; i++) { c.setMarkets(ms.slice(0, 30 - (i % 5))); await c.tick(); r.advance(10_000); }
+  assert.equal(r.logs.filter((l) => /crank budget/.test(l)).length, 1, r.logs.filter((l) => /budget/.test(l)).join("\n"));
+});

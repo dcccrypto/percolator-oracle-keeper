@@ -108,7 +108,7 @@ export class AdapterCranker {
     if (t - this.emptyAtMs < EMPTY_MIN_MS) return [];
     const out = [...ready].sort((a, b) => Number(b.hasOi) - Number(a.hasOi) || (a.gapBps > b.gapBps ? -1 : a.gapBps < b.gapBps ? 1 : 0)).slice(0, Math.min(room, Math.floor(this.emptyLeft)));
     this.emptyLeft -= out.length; if (out.length) this.emptyAtMs = t;
-    if (ready.length > Math.floor(this.emptyLeft + out.length)) this.sayOnce("empty-budget", `ALARM ADAPTER crank budget for markets without open interest is used up (${this.o.emptyCranksPerHour ?? EMPTY_CRANKS_PER_HOUR} an hour): ${ready.length - out.length} wait`, 600_000);
+    if (ready.length > Math.floor(this.emptyLeft + out.length)) this.sayOnce("empty-budget", `ALARM ADAPTER crank budget for markets without open interest is used up (${this.o.emptyCranksPerHour ?? EMPTY_CRANKS_PER_HOUR} an hour): ${ready.length - out.length} wait`, 600_000, "empty-budget");
     return out;
   }
 
@@ -127,19 +127,21 @@ export class AdapterCranker {
     const dead = (n: string) => gone.has(n) || !keep.has(n);
     for (const map of [this.cache, this.backoff, this.stuck] as Map<string, unknown>[]) for (const n of [...map.keys()]) if (dead(n)) map.delete(n);
     for (const n of Object.keys(this.stats.perMarket)) if (dead(n)) delete this.stats.perMarket[n];
-    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) this.alarms.delete(k);
+    for (const k of [...this.alarms.keys()]) if (dead(k.slice(0, k.indexOf(":")))) { this.alarms.delete(k); this.said.delete(`al:${k}`); }
   }
 
-  private sayOnce(key: string, line: string, everyMs = 120_000) {
+  /** `sig`: what makes the line another one. A line with an age or a price in it needs one, or it is another one at every tick */
+  private sayOnce(key: string, line: string, everyMs = 120_000, sig = line) {
     const p = this.said.get(key), t = this.now();
-    if (p && p.sig === line && t - p.atMs < everyMs) return;
-    this.said.set(key, { sig: line, atMs: t });
+    if (p && p.sig === sig && t - p.atMs < everyMs) return;
+    this.said.set(key, { sig, atMs: t });
     this.log(line);
   }
-  private alarm(m: UserMarketCfg, key: string, why: string | null) {
-    if (why === null) { if (this.alarms.delete(`${m.name}:${key}`)) this.log(`ADAPTER ${m.name}: ${key} alarm cleared`); return; }
+  private alarm(m: UserMarketCfg, key: string, why: string | null, sig?: string) {
+    // cleared and raised again is said again, however soon
+    if (why === null) { if (this.alarms.delete(`${m.name}:${key}`)) { this.said.delete(`al:${m.name}:${key}`); this.log(`ADAPTER ${m.name}: ${key} alarm cleared`); } return; }
     this.alarms.set(`${m.name}:${key}`, why);
-    this.sayOnce(`al:${m.name}:${key}`, `ALARM ADAPTER ${m.name}: ${why}`);
+    this.sayOnce(`al:${m.name}:${key}`, `ALARM ADAPTER ${m.name}: ${why}`, 120_000, sig);
   }
 
   /** first read of the immutable adapter cfg: it must be the adapter of this market and feed */
@@ -169,18 +171,18 @@ export class AdapterCranker {
     this.stats.perMarket[m.name] = { markPrice: mkt.markPrice.toString(), feedPrice: feed.price.toString(), age: age.toString(), gapBps: gapBps.toString(), lastSig: this.stats.perMarket[m.name]?.lastSig ?? null };
     if (mkt.statusName !== "Active") { this.alarm(m, "status", `market is ${mkt.statusName} (not Active): nothing to crank`); return null; }
     this.alarm(m, "status", null);
-    this.alarm(m, "stale", age > mkt.maxStaleness ? `oracle STALE (${age} > ${mkt.maxStaleness} slots): trading and liquidation revert until a crank lands; anyone can wind the market down` : null);
+    this.alarm(m, "stale", age > mkt.maxStaleness ? `oracle STALE (${age} > ${mkt.maxStaleness} slots): trading and liquidation revert until a crank lands; anyone can wind the market down` : null, "stale");
     const feedAge = slot > feed.publishSlot ? slot - feed.publishSlot : 0n;
     const why = feed.paused ? "the feed is PAUSED (PushFeed): no crank until it is resumed"
       : feedAge > c.maxFeedAge ? `the feed is ${feedAge} slots old (> maxFeedAge ${c.maxFeedAge}): the pushers are not posting it`
       : feed.price === 0n ? "the feed has no price"
       : feed.conf > (feed.price * c.maxConfBps) / 10_000n ? `the feed confidence ${feed.conf} is wider than maxConfBps ${c.maxConfBps}` : null;
-    this.alarm(m, "feed", why);
+    this.alarm(m, "feed", why, why?.replace(/\d+/g, "#")); // four reasons, and the numbers in them move
     if (why) return null;
     const st = this.stuck.get(m.name);
     if (st && st.mark !== mkt.markPrice) this.stuck.delete(m.name);
     const idle = !!st && st.mark === mkt.markPrice && st.untilMs > this.now(); // only the age may ask for a crank now
-    this.alarm(m, "stuck", st && st.mark === mkt.markPrice && st.n >= STUCK_ALARM ? `${st.n} cranks in a row did not move the mark ${mkt.markPrice} towards the feed ${feed.price}` : null);
+    this.alarm(m, "stuck", st && st.mark === mkt.markPrice && st.n >= STUCK_ALARM ? `${st.n} cranks in a row did not move the mark ${mkt.markPrice} towards the feed ${feed.price}` : null, "stuck");
     const gap = !idle && gapBps >= BigInt(Math.round(this.o.thresholdBps ?? 10));
     const old = age * 10n >= mkt.maxStaleness * 6n, oi = mkt.oiLong > mkt.oiShort ? mkt.oiLong : mkt.oiShort, hasOi = oi > 0n, worth = (oi * mkt.markPrice) / 1_000_000n, real = worth >= DEFAULT_DUST_NOTIONAL;
     if (!gap && !old) return null;
@@ -213,7 +215,7 @@ export class AdapterCranker {
     const fails = (this.backoff.get(m.name)?.fails ?? 0) + 1;
     this.backoff.set(m.name, { fails, untilMs: this.now() + Math.min(60_000, 1_000 * 2 ** Math.min(fails, 6)) });
     this.stats.failed++;
-    this.alarm(m, "crank", `crank fails: ${why.slice(0, 160)}`);
+    this.alarm(m, "crank", `crank fails: ${why.slice(0, 160)}`, why.split(" | ")[0]); // behind it is the program's log, with the units it used
   }
 
   /** simulate + send one transaction; a failure of the instructions splits a batch into single cranks, an infrastructure error leaves everything to the next tick */
