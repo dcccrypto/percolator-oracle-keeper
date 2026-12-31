@@ -117,10 +117,10 @@ export class Helper extends Saver {
     const plans: Awaited<ReturnType<typeof look>> = [];
     for (let i = 0; plans.length < 25 && i < line.length && (!i || !this.unpaid.has(line[i][0])); i += 25) plans.push(...(await look(line.slice(i, i + 25))));
     plans.splice(25);
-    // a further account can be made only once: of the markets of one creator that would make it, the one does that was tried longest ago (so one that is refused for something else keeps no other waiting); the others follow when it is there. They had their place all the same: they stand before nobody else
+    // a further account can be made only once: of the markets of one creator that would make it, the one does that was tried longest ago (so one that is refused for something else keeps no other waiting); the others follow when it is there. They had their place all the same: they stand before nobody else. Who does it counts as tried from here on, sent or not
     const makes = new Map<string, string>(), tried = (k: string) => this.unpaid.get(k) ?? -1; this.payRounds++; for (const { k, him } of plans) if (him.once) { const at = him.at.toBase58(), other = makes.get(at); if (other === undefined || tried(k) < tried(other)) makes.set(at, k); }
     for (const { k, pool, r, c, split, to, got, him } of plans) {
-      const m = pool.m; if (him.once && makes.get(him.at.toBase58()) !== k) { this.had.set(k, this.now); continue; }
+      const m = pool.m; if (him.once) { if (makes.get(him.at.toBase58()) !== k) { this.had.set(k, this.now); continue; } this.place(k); }
       const own = (i: number) => (nothingThere(got[i]) ? [createAssociatedTokenAccountIdempotentInstruction(payer.publicKey, to[i].at, to[i].owner, c.quoteMint)] : []), make = [...own(0), ...him.make, ...own(2)];
       this.pays.push(job("pay", k, k, m.rewardAccrued, `pay ${pool.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, () => [...make, distribute(pins.launcher, { cfg: r.cfg, record: r.key, percolator: pins.percolator, dex: pins.dex, market: r.market, splitPda: split, mint: c.quoteMint, dexVault: deriveDexVault(pins.percolator, pins.dex)[0], protocolTok: to[0].at, creatorTok: him.at, tokenProgram: TOKEN_PROGRAM_ID, bufTok: to[2].at, bufPool: m.bufferAuth!, ...(r.liquidityBps ? { liquidity: { cfg: this.places.get(k)!.cfg, portfolio: this.places.get(k)!.lp } } : {}) })]));
     }
