@@ -4,9 +4,12 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { Rooms, REVIEWED, DEVNET_ROOM, capOf, type Limits } from "./room.ts";
 import { Volumes } from "./market.ts";
-import type { MarketCfg, Says } from "./pools.ts";
+import { says, Plan, type MarketCfg, type Says } from "./pools.ts";
+import { coin, pumpPools } from "./testkit.ts";
+import { SOL_MINT, SOL_USD_LEG } from "../pushfeed/user-policy.ts";
 import { rng } from "./corpus/world.ts";
 import { readFileSync } from "node:fs";
 import { before, both, cost, examples } from "../../../scripts/room-figures.ts";
@@ -58,22 +61,46 @@ test("whatever is traded, at any fee: the volume gives no more than the depth th
   assert.ok(some > 10_000, `${some}`);
 });
 
+/** three pools of one token, as the real reader sees them (testkit's PumpSwap pools, as room-three.test.ts): the call sets their depths, in dollars, and gives what `says` reads of them */
+function threePools(): (depths: number[]) => Says {
+  const mint = Keypair.generate().publicKey.toBase58(), made = pumpPools([0, 1, 2].map(() => ({ mint, usd: 1 })));
+  const m: MarketCfg = { id: "A", pools: made.at.map((pool) => ({ dex: "pumpswap" as const, pool, baseMint: mint, quoteMint: SOL_MINT, baseDecimals: 6, quoteDecimals: 9 })), quote: { ...SOL_USD_LEG }, maxSpreadBps: 200, dexVol24hUsd: 0 };
+  const sol = new PublicKey(SOL_MINT).toBuffer();
+  return (depths) => {
+    // both sides of each pool together, in dollars
+    made.at.forEach((pool, i) => {
+      const d = made.accounts.get(pool)!.data;
+      for (const o of [139, 171]) {
+        const k = new PublicKey(d.subarray(o, o + 32)).toBase58(), isSol = made.accounts.get(k)!.data.subarray(0, 32).equals(sol);
+        made.accounts.set(k, coin(isSol ? SOL_MINT : mint, BigInt(Math.round(isSol ? (depths[i]! / 2 / 200) * 1e9 : (depths[i]! / 2) * 1e6))));
+      }
+    });
+    const s = says(m, made.accounts, new Plan(), true); assert.ok(s, "no price"); return s;
+  };
+}
+
 test("three pools: when the deepest one is emptied to a small rest that still lives the room does not rise, whatever was traded", () => {
-  const rnd = rng(11), cap = (d: number[], feeBp: number, vol: number) => { const s = [...d].sort((a, b) => a - b), two = s[0]! + s[1]!; return capOf(two, feeBp, (vol * two) / (two + s[2]!)); }; let rose = 0;
-  for (let i = 0; i < 20_000; i++) {
+  // 1,000 cases: each goes through the whole reader (0.3 ms), and the tests beside it run on a clock
+  // the real reader gives the share of three pools: 0 (`says`, pools.ts), so what was traded counts for nothing, whatever it is
+  const rnd = rng(11), pools = threePools(); let rose = 0;
+  for (let i = 0; i < 1_000; i++) {
     const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!;
-    if (cap([d[0]!, d[1]!, 0.001 * d[0]! * rnd()], feeBp, vol) > cap(d, feeBp, vol) * 1.0011) rose++;
+    const full = pools(d), less = pools([d[0]!, d[1]!, Math.max(0.001, 0.001 * d[0]! * rnd())]);
+    assert.equal(full.share, 0); assert.equal(less.share, 0);
+    if (capOf(less.depth, feeBp, vol * less.share) > capOf(full.depth, feeBp, vol * full.share) * (1 + 1e-9)) rose++;
   }
-  assert.equal(rose, 0, `it rose in ${rose} of 20,000`);
+  assert.equal(rose, 0, `it rose in ${rose} of 1,000`);
 });
 
-test("three pools: whatever is left in the deepest one, the room is never more than twice what the depth of the pools that have to be moved gives; and that depth never grows by it", () => {
-  const rnd = rng(12), two = (d: number[]) => { const s = [...d].sort((a, b) => a - b); return s[0]! + s[1]!; }; let rose = 0;
-  for (let i = 0; i < 20_000; i++) {
-    const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!, less = [d[0]!, d[1]!, d[2]! * rnd()], cap = (x: number[]) => capOf(two(x), feeBp, (vol * two(x)) / (x[0]! + x[1]! + x[2]!));
-    assert.ok(byDepth(two(less), feeBp) <= byDepth(two(d), feeBp)); assert.ok(cap(less) <= 2 * byDepth(two(d), feeBp) * (1 + 1e-9), `${d} to ${less[2]}`); if (cap(less) > cap(d) * 1.01) rose++;
+test("three pools: whatever is left in the deepest one, the room is never more than twice what the depth of the pools that have to be moved gives; the room never grows by it, and that depth never grows by it", () => {
+  // the real reader gives the share (0) and the depth of the two smaller pools: the room is what those give, whatever was traded
+  const rnd = rng(12), pools = threePools(); let rose = 0;
+  for (let i = 0; i < 1_000; i++) {
+    const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!, less = [d[0]!, d[1]!, d[2]! * rnd()];
+    const full = pools(d), part = pools(less), cap = (s: Says) => capOf(s.depth, feeBp, vol * s.share);
+    assert.ok(part.depth <= full.depth * (1 + 1e-9), `${d} to ${less[2]}`); assert.ok(cap(part) <= 2 * byDepth(full.depth, feeBp) * (1 + 1e-9), `${d} to ${less[2]}`); if (cap(part) > cap(full) * (1 + 1e-9)) rose++;
   }
-  assert.ok(rose > 0, "it can grow, up to that: said in room.ts and in the README");
+  assert.equal(rose, 0, "the room rose when the deepest was emptied");
 });
 test("what the feed remembers from before this rule: bought room is gone with the first minute, honest room does not start from nothing", async () => {
   // as the head before wrote it: $1m at 25 bp with $2m a day has $2,100; $50,000 at 1 bp with $40m a day had $20,000
