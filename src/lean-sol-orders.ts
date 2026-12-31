@@ -13,7 +13,7 @@ import { sleep } from "./lean/price/settings.ts";
 import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import { accountsOf, checkMarket } from "./lean/solprice/market.ts";
 import { Marks, priceFor, SAID_BY_MS, SLOW_MS, SLOWEST_MS, type OrderPrice } from "./lean/solprice/orders.ts";
-import { SolPrices } from "./lean/solprice/prices.ts";
+import { setBack, SolPrices } from "./lean/solprice/prices.ts";
 import { MARKET, policyOf, POOLS, startOrders } from "./lean/solprice/settings.ts";
 import { makeSource, type SourceId } from "./lean/solprice/sources.ts";
 
@@ -27,6 +27,8 @@ const SLOT_MS = 1_000, LOOK_MS = 2_000, /** no node has shown the pool for so lo
 
 async function main() {
   let s: ReturnType<typeof startOrders>; try { s = startOrders(process.argv.slice(2)); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
+  // a clock that is set back leaves times from before that are now ahead: of the nodes' slots, of words, of the last line. A new process has none of them
+  const back = setBack(), still = () => { const ms = back(); if (ms) { log("STOP", { err: `the clock was set back by ${ms} ms: starting anew` }); process.exit(1); } }; setInterval(still, 100);
   const { settings, home } = s, { policy } = settings, id = home.pool.cfg; log("SETTINGS", { cluster: settings.cluster, robot: home.name, home: settings.robots[home.index]!.home, sha256: s.sha256, policyHash: policyOf(settings).hashHex, pool: id, minUsd: home.minUsd });
   const env = { now: Date.now, sleep, fetch, log: (l: string) => log("PRICE", { said: l }), store: { get: () => undefined, set: () => {} } }, slotNodes = home.slotNodes?.map((r, i) => new Node(`slots ${i + 1}`, env, r)), /** how old a block of the price's own pools is */ marks = new Marks([...(slotNodes ?? home.rpc).map((_, i) => `${slotNodes ? "slots" : "node"} ${i + 1}`), "pools"]), /** which slot the chain of the pool that is served is in: one node is enough to say that it moves */ own = new Marks(home.rpc.map((_, i) => `node ${i + 1}`), 1);
   const every = (ms: number, f: () => Promise<void>) => void (async () => { for (;;) { const t = Date.now(); try { await f(); } catch (e) { log("FAIL", { stage: "loop", err: errText(e) }); } await sleep(Math.max(200, ms - (Date.now() - t))); } })();
@@ -51,7 +53,7 @@ async function main() {
   // ---- the price ----
   const outs = new Set<http.ServerResponse>(); let last: OrderPrice | undefined, line = "", saidAt = Date.now(), quiet = false, noted = 0, late = false;
   const tell = () => {
-    const now = Date.now(), heard = prices.heard(), pools = heard.find((v) => v.id === "pools"); if (pools?.block !== undefined && pools.asked !== noted) marks.note("pools", (noted = pools.asked), pools.block); // the pools' node is the third that names a slot
+    still(); const now = Date.now(), heard = prices.heard(), pools = heard.find((v) => v.id === "pools"); if (pools?.block !== undefined && pools.asked !== noted) marks.note("pools", (noted = pools.asked), pools.block); // the pools' node is the third that names a slot
     const slow = prices.slow(), p = priceFor(heard, marks, policy, now, slow), px = p && toUnits(p.px, policy.unitExp);
     if (p && px && (!last || p.at > last.at)) { last = p; line = `${JSON.stringify({ m: id, at: p.at, px: `${px}`, capUsd: `${capNow()}`, chain: chainOff(), ...(last_ ? { until: last_.lastSlot } : {}) })}\n`; for (const o of outs) o.write(line); saidAt = now; if (quiet) { quiet = false; log("OK", { kind: "order_price", say: "there is one again" }); } }
     else if (!quiet && now - saidAt > QUIET_MS) { quiet = true; log("ALERT", { kind: "order_price", say: "no price for orders for 10 s: this home fills none", ...(slow === undefined || slow > SLOWEST_MS ? { clock: slow === undefined ? "not measured" : `may be ${slow} ms behind: set it (chrony, timesyncd)` } : {}) }); }
@@ -59,7 +61,7 @@ async function main() {
   };
   const pools = policy.pools.map((l) => ({ ...POOLS[0]!, ...l })), prices = new SolPrices(env, MARKET, policy, [...policy.makers, ...policy.witnesses].map((x) => ({ maker: policy.makers.includes(x), source: makeSource(env, { id: x, ...(x === "pools" ? { pools, maxSpreadBps: policy.maxSpreadBps, node: home.node! } : {}), ...(home.keys[x] ? { key: home.keys[x] } : {}), ...(home.hosts[x] ? { host: home.hosts[x] } : {}) }) })), { everyMs: EVERY_MS, onAnswer: tell });
   const web = http.createServer((q, r) => {
-    const path = (q.url ?? "/").split("?")[0]; if (path === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); if (last && Date.now() - last.at <= SAID_BY_MS) r.write(line); outs.add(r); r.flushHeaders(); r.on("close", () => outs.delete(r)); return; }
+    still(); const path = (q.url ?? "/").split("?")[0]; if (path === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); if (last && Date.now() - last.at <= SAID_BY_MS) r.write(line); outs.add(r); r.flushHeaders(); r.on("close", () => outs.delete(r)); return; }
     if (path === "/") { const now = Date.now(); r.setHeader("content-type", "application/json"); r.write(JSON.stringify({ order: last ? { px: last.px, ageMs: now - last.at, saidMsAgo: now - saidAt } : null, capUsd: `${capNow()}`, clockMayBeBehindMs: prices.slow() ?? null, chainClockMs: chainOff() ?? null, market: wrong || "fits", nodes: nodes.map((n) => ({ ok: n.node.ok, failed: n.node.failed, code: n.node.code, fits: n.fits })), all: JSON.parse(prices.health()) })); } r.end();
   });
   web.on("error", (e) => { log("STOP", { err: errText(e) }); process.exit(1); }); web.listen(home.port, "127.0.0.1", () => { log("START", { port: (web.address() as { port: number }).port }); prices.start(); });

@@ -35,7 +35,7 @@ export class Node {
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
   may(n = 1): boolean {
-    const t = this.env.now(), rate = this.cfg.callsPerSecond; if (t < this.restUntil) return false; if (rate === undefined) return true;
+    const t = this.env.now(), rate = this.cfg.callsPerSecond; if (t < this.restUntil && this.restUntil - t <= MOST_REST_MS) return false; /* (further off: the clock was set back) */ if (rate === undefined) return true;
     this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
   }
 

@@ -1,9 +1,23 @@
 /** Asks every source in a loop of its own and says what `decide` makes of it: the `prices` of the robot (../pushfeed/pusher.ts). It keeps nothing but the newest word of each. */
 import type { Env } from "../price/nodes.ts";
+import { onward } from "../price/settings.ts";
 import type { SourceRecord } from "../pushfeed/pusher-types.ts";
 import { AHEAD_MS, decide, fresh, partBps, type Rule, type Verdict, type Voice, type Word } from "./decide.ts";
 import type { Heard } from "./orders.ts";
 import { Away, SOURCES, Unsure, type Source, type SourceId } from "./sources.ts";
+
+/** how long ago the machine's clock went back since this was asked last, ms; 0: it did not, or by no more than `mostMs`. `passed` is a time that no one can set */
+export function setBack(wall: () => number = Date.now, passed: () => number = () => performance.now(), mostMs = 500): () => number {
+  let w = wall(), p = passed(); return () => { const t = wall(), q = passed(), back = Math.round(q - p - (t - w)); w = t; p = q; return back > mostMs ? back : 0; };
+}
+/**
+ * The clocks that the robot's poster takes (../pushfeed/pusher.ts), as the devnet robot has them: it waits by one that never goes back (`onward`), so its heartbeat and its retries go on after a clock that was fast is put right.
+ * The prices keep the machine's clock, so their times are moved over to the other one: a price is as old as it was.
+ */
+export function robotClock<V extends { mean(market: string): { at: number } | undefined; last(market: string): undefined; sources(market: string): SourceRecord[]; health(): string }>(view: V, wall: () => number = Date.now, passed: () => number = () => performance.now()) {
+  const now = onward(wall, passed), mean = (market: string) => { const x = view.mean(market); return x && { ...x, at: x.at + (now() - wall()) }; };
+  return { now, wall, prices: { mean: mean as V["mean"], last: (m: string) => view.last(m), sources: (m: string) => view.sources(m), health: () => view.health() } };
+}
 
 /** a source that is away, late or apart for so long is told */
 export const TELL_MS = 60_000;
@@ -17,7 +31,7 @@ export class SolPrices {
     this.of = new Map(sources.map((s) => [s.source.id, { ...s, asked: -Infinity, off: [], newest: -Infinity, ok: 0, failed: 0, code: 0, offSince: env.now(), told: false }]));
   }
   start(): void {
-    for (const [id, s] of this.of) void (async () => { while (this.on) { const t = this.env.now(); await this.ask(s); await this.env.sleep(Math.max(200, (this.o.everyMs?.[id] ?? SOURCES[id].everyMs) - (this.env.now() - t))); } })();
+    for (const [id, s] of this.of) void (async () => { while (this.on) { const t = this.env.now(); await this.ask(s); await this.env.sleep(Math.max(200, (this.o.everyMs?.[id] ?? SOURCES[id].everyMs) - Math.max(0, this.env.now() - t))); } })(); // (a clock that was set back says less than nothing has passed)
   }
   stop(): void { this.on = false; }
   async ask(s: State): Promise<void> {
