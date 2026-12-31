@@ -78,9 +78,6 @@ jobs:
           NEXT_PUBLIC_LEAN_MOVED=1
           NEXT_PUBLIC_LEAN_ORDER_SERVERS=ws://127.0.0.1:24851,ws://127.0.0.1:24852,ws://127.0.0.1:24853
           NEXT_PUBLIC_SOLANA_WS_URL=ws://127.0.0.1:9101
-          NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY=dummy
-          NEXT_PUBLIC_PRIVY_APP_ID=cltestappid00000000000000
           PLAYGROUND_GATE_ENABLED=false
           DEVNET_RPC_URL=http://127.0.0.1:9100
           DEVNET_RPC_FALLBACK_URLS=

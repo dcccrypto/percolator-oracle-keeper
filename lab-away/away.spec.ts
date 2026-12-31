@@ -29,7 +29,7 @@ const listen = (page: Page) => page.addInitScript(`(() => {
 
 async function connect(p: Page) {
   const b = p.getByRole("button", { name: /^connect/i }).first();
-  if (await b.waitFor({ state: "visible", timeout: 20_000 }).then(() => true, () => false)) { await b.click(); await p.getByText("Journey Wallet").first().click({ timeout: 30_000 }); await expect(p.getByRole("button", { name: /^connect/i })).toHaveCount(0, { timeout: 30_000 }); }
+  await expect(b).toBeVisible({ timeout: 60_000 }); await b.click(); await p.getByText("Journey Wallet").first().click({ timeout: 30_000 }); await expect(p.getByRole("button", { name: /^connect/i })).toHaveCount(0, { timeout: 30_000 });
 }
 
 interface Plan { name: string; /** seconds the position is left standing before the servers go */ stands: number; robot?: boolean; /** press the page's ordinary close button at once, before the page has seen that the servers are gone */ atOnce?: boolean }
@@ -41,6 +41,7 @@ async function row(browser: Browser, base: string, plan: Plan) {
   await installWallet(ctx, signer);
   const page = await ctx.newPage(); page.setDefaultTimeout(45_000); await listen(page);
   page.on("console", (m) => { if (m.type() === "error") noise.push(m.text().slice(0, 200)); });
+  page.on("requestfailed", (x) => noise.push(`failed ${new URL(x.url()).host}${new URL(x.url()).pathname.slice(0, 60)}`));
   page.on("response", (x) => { if (x.status() >= 400) noise.push(`${x.status()} ${new URL(x.url()).pathname.slice(0, 80)}`); });
   const tag = plan.name.replace(/\W+/g, "-"), shot = (n: string) => page.screenshot({ path: path.join(OUT, `${tag}-${n}.png`) }).catch(() => {});
   let tKill = 0;
@@ -87,11 +88,12 @@ async function row(browser: Browser, base: string, plan: Plan) {
   } catch (e) { r.error = String((e as Error).message).split("\n").slice(0, 12).join(" ").slice(0, 900); await shot("FAIL"); r.after = await scene(`/pos?wallet=${w}`).catch(() => null); }
   finally {
     const said: { at: number; id: string; text: string }[] = await page.evaluate("window.__said").catch(() => []) as never;
-    r.words = said.filter((x) => tKill && x.at >= tKill - 1_000 && x.text).map((x) => ({ s: Number(((x.at - tKill) / 1000).toFixed(1)), id: x.id, text: x.text.slice(0, 700) }));
-    r.approvalLog = signer.log; r.noise = noise.slice(-15); save();
+    r.killedAt = tKill; r.words = said.filter((x) => tKill && x.at >= tKill - 1_000 && x.text).map((x) => ({ s: Number(((x.at - tKill) / 1000).toFixed(1)), id: x.id, text: x.text.slice(0, 700) }));
+    r.approvalLog = signer.log; r.noise = noise.slice(-40); save();
     console.log(`ROW ${JSON.stringify({ ...r, words: undefined, noise: undefined, approvalLog: undefined })}`);
     for (const x of r.words ?? []) console.log(`  +${x.s}s [${x.id}] ${x.text.slice(0, 420)}`);
     for (const x of noise.slice(-6)) console.log(`  console: ${x}`);
+    for (const x of [...new Set(noise.filter((n) => n.startsWith("failed ") || /^[45]/.test(n)))].slice(0, 12)) console.log(`  console: ${x}`);
     await ctx.close();
     stack("start", ...SERVERS.filter((_, i) => tKill && i >= 0), ...(plan.robot && tKill ? ["robot-0"] : []));
     for (let i = 0; i < 60 && !(await Promise.all(PORTS.map(listening))).every(Boolean); i++) await sleep(1_000);
@@ -108,6 +110,6 @@ test("close while the order servers are away", async ({ browser, baseURL }) => {
     { name: "4 ordinary button pressed at once", stands: 0, atOnce: true },
   ];
   const only = process.env.ROWS?.split(",");
-  for (const p of rows.filter((x) => !only || only.includes(x.name[0]!))) await row(browser, baseURL!, p);
+  for (const p of rows.filter((x) => !only || only.includes(x.name[0]!))) { await row(browser, baseURL!, p); if (!results.at(-1)?.killedAt) break; /* it did not get as far as the stop of the servers: the scene, not the row */ }
   expect(results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.error ?? "not flat"}`)).toEqual([]);
 });
