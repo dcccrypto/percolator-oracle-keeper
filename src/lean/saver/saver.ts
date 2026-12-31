@@ -54,7 +54,7 @@ export class Saver extends Reader {
   protected wants(late: (id: string) => number): Job[] { const { percolator, dex } = this.o.pins; return [...this.pools.values()].flatMap(({ pool }) => { try { return due(pool, percolator, dex, BigInt(this.slot), late); } catch (e) { this.say(`due:${pool.m.key}`, `DUE ${pool.name}: ${errText(e).slice(0, 160)}`); return []; } }); }
   /** the same, and since when */
   plan(): Job[] {
-    // (how long a mark was tried in vain is counted from when it moved last)
+    // (how long a mark was tried in vain starts anew when a look sees another price)
     for (const [k, { pool: { m } }] of this.pools) { const d = this.due.get(`mark:${k}`); if (d && d.of !== m.markPrice) this.due.delete(`mark:${k}`); }
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
     for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}`; out.push(j); for (const id of [j.id, `${j.kind}:${j.market}`]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0, of: this.pools.get(j.market)!.pool.m.markPrice }); }}

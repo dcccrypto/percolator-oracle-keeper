@@ -1,15 +1,15 @@
 /** Which markets without a first price the outsider tells of: only those whose creator made the relay, however many others there are, and for so long. */
 import assert from "node:assert/strict";
-import { SystemProgram } from "@solana/web3.js";
+import { Keypair, SystemProgram, type PublicKey } from "@solana/web3.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { U, test } from "../../rewrite/e2e/world.js";
 import { Lanes } from "../lanes.js";
 import { Bench, Outsider } from "../outsider.js";
-import { Sim } from "./sim.js";
+import { Sim, type Habit } from "./sim.js";
 
 const T = { skip: missingPush, timeout: 280_000 };
-const outsider = (s: Sim): Bench => { const o = new Lanes<Outsider>({ nodes: [s.node()], clock: s.clock, log: () => undefined, make: (nodes) => new Outsider({ nodes, pins: s.pins, log: () => undefined }) }), b = new Bench(() => o.is, () => s.t); void o.run(new AbortController().signal); return b; };
-const stage = async (seed: number) => { const s = new Sim(seed), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); const b = outsider(s); await s.run(200); const told = () => b.verdict().reasons.filter((x) => /no first price/.test(x)); return { s, w, feed, told }; };
+const outsider = (s: Sim, h: Habit = {}, keys: PublicKey[] = []): Bench => { const o = new Lanes<Outsider>({ nodes: [Object.assign(s.node(h), { getBalance: async () => 500_000_000 })], /* (the simulator has no balances: every key has half a SOL) */ clock: s.clock, log: () => undefined, make: (nodes) => new Outsider({ nodes, pins: s.pins, log: () => undefined, keys, warnLamports: 1e9, critLamports: 1 }) }), b = new Bench(() => o.is, () => s.t); void o.run(new AbortController().signal); return b; };
+const stage = async (seed: number, h: Habit = {}, keys: PublicKey[] = []) => { const s = new Sim(seed), { w } = s; s.slotMs = [400, 400]; const feed = w.pushFeed("NEW", U), p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); s.saver([s.node()]); const b = outsider(s, h, keys); await s.run(200); const told = () => b.verdict().reasons.filter((x) => /no first price/.test(x)); return { s, w, feed, told, b }; };
 /** his relay is not there: as if he had not sent his second transaction */
 const undo = (w: Sim["w"], l: ReturnType<Sim["w"]["launchUser"]>) => { const relay = w.get(l.relay)!; w.set(l.relay, Buffer.alloc(0), SystemProgram.programId, 0); return () => w.set(l.relay, relay.data, relay.owner, relay.lamports); };
 
@@ -22,5 +22,16 @@ test("TOLD_UNDONE nothing of a launch whose creator is not done; of a finished o
 
 test("TOLD_MANY 100 launches that nobody finished do not keep the outsider from the one that was", T, async (c) => {
   const { s, w, feed, told } = await stage(25); for (let i = 0; i < 100; i++) undo(w, w.launchUser(feed)); await s.run(400); assert.equal(told().length, 0);
-  const l = w.launchUser(feed); await s.run(600); c.diagnostic(told().join("; ")); assert.equal(told().length, 1); assert.ok(told()[0].startsWith(l.market.toBase58().slice(0, 6)));
+  const l = w.launchUser(feed); await s.run(600); c.diagnostic(told().join("; ")); assert.equal(told().length, 1); assert.match(told()[0], /^1 market/); assert.ok(told()[0].includes(l.market.toBase58().slice(0, 6)));
+});
+
+test("TOLD_LINE 13 finished markets without a price are one line, and it does not push out that a key runs low", T, async (c) => {
+  const key = Keypair.fromSeed(new Uint8Array(32).fill(7)).publicKey, { s, w, feed, told, b } = await stage(26, {}, [key]);
+  for (let i = 0; i < 13; i++) w.launchUser(feed); await s.run(600); c.diagnostic(b.verdict().reasons.join("; ")); assert.equal(told().length, 1); assert.match(told()[0], /^13 market/); assert.ok(b.verdict().reasons.some((x) => /SOL left/.test(x)));
+});
+
+test("TOLD_ASK a node that fails the question for the relays is asked again after 20 s, not in every round", T, async (c) => {
+  let relay = ""; const times: number[] = []; let now = () => 0; const fails: Habit = { also: (m, a) => { if (m !== "getMultipleAccounts" || !a[0].some((k: PublicKey) => k.toBase58() === relay)) return undefined; times.push(now()); throw new Error("503 Service Unavailable"); } };
+  const { s, w, feed } = await stage(27, fails); now = () => s.t; relay = w.launchUser(feed).relay.toBase58(); await s.run(800);
+  const began = times.filter((t, i) => !i || t - times[i - 1] > 3_000); const gaps = began.slice(1).map((t, i) => Math.round((t - began[i]) / 1_000)); c.diagnostic(`asked ${times.length} times; seconds between the attempts: ${gaps.join(", ")}`); assert.ok(gaps.length >= 3 && gaps.every((g) => g >= 20), `${gaps}`);
 });
