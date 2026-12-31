@@ -1,13 +1,13 @@
 /** The second process (helper.ts) on the real programs: each of its duties once, that nothing it does is refused, and that it and a saver do not get in each other's way */
 import assert from "node:assert/strict";
-import { Keypair, type PublicKey } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { FOUR, U, core, test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { deriveTakerRec, parseRiskCfg, parseTakerRec } from "../../rewrite/vendor/companions/risk.js";
-import { parseMarketRecord } from "../../rewrite/vendor/companions/launcher.js";
+import { deriveSplitPda, parseMarketRecord } from "../../rewrite/vendor/companions/launcher.js";
 import { Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
 import { Outsider } from "../outsider.js";
@@ -40,6 +40,36 @@ test("HELP_WISHES forty owners ask at once", T, async (c) => { const s = new Sim
 test("HELP_PAY fees go to those they belong to once a dollar waits; a creator gets a token account from us only for five", T, async (c) => {
   const s = new Sim(7), p = await s.market("T0", 50_000), { w } = s, creator = p.l.creator.publicKey; earn(s, p, 1.5); help(s); await s.run(300); assert.equal(ran(s, "launcher:2"), 0); earn(s, p, 5.5); const all = M(s, p).rewardAccrued; await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); assert.ok(has(s, creator)! > all / 3n); assert.equal(has(s, creator)! + has(s, w.owner.publicKey)!, all);
   earn(s, p, 1.2); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n, "he has an account now"); c.diagnostic(`${ran(s, "launcher:2")} payouts`); fine(s);
+});
+// A creator can hand his usual token account to another key: it is refused for good (908), and whoever leaves the buffer while the fees wait has no share of them
+const ata = (s: Sim, owner: PublicKey) => getAssociatedTokenAddressSync(s.w.mint, owner, true), record = (s: Sim, p: Pool) => parseMarketRecord(s.w.get(p.l.record)!.data);
+/** a token account as anybody makes it; state 2 = frozen */
+const tokens = (s: Sim, at: PublicKey, owner: PublicKey, state = 1) => { const b = Buffer.alloc(165); s.w.mint.toBuffer().copy(b, 0); owner.toBuffer().copy(b, 32); b[108] = state; s.w.set(at, b, TOKEN_PROGRAM_ID); };
+/** the i-th further account of the creator that the helper can make */
+const further = (s: Sim, creator: PublicKey, i = 0) => PublicKey.createWithSeed(s.w.keeperKey.publicKey, `fees${i}:${creator.toBase58()}`.slice(0, 32), TOKEN_PROGRAM_ID);
+const held = (s: Sim, at: PublicKey) => ({ owner: new PublicKey(s.w.get(at)!.data.subarray(32, 64)).toBase58(), amount: s.w.get(at)!.data.readBigUInt64LE(64) });
+for (const [name, state] of [["belongs to somebody else", 1], ["is frozen", 2]] as const) test(`HELP_PAY_OTHER the creator's usual token account ${name}: the fees are paid all the same, into another account of his, made for five dollars and used from then on`, T, async (c) => {
+  const s = new Sim(7, FOUR), { w } = s, p = await s.market("T0", 50_000), creator = p.l.creator.publicKey, other = await further(s, creator); tokens(s, ata(s, creator), state === 2 ? creator : w.owner.publicKey, state);
+  earn(s, p, 1.5); help(s); await s.run(300); assert.equal(ran(s, "launcher:2"), 0, "so little does not buy him an account"); assert.equal(w.get(other), null); earn(s, p, 5.5); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n);
+  assert.deepEqual(held(s, other), { owner: creator.toBase58(), amount: record(s, p).cumCreator }); assert.ok(record(s, p).cumCreator > 0n); assert.equal(held(s, ata(s, creator)).amount, 0n);
+  earn(s, p, 1.2); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n, "into the same account"); assert.equal(held(s, other).amount, record(s, p).cumCreator); c.diagnostic(`${ran(s, "launcher:2")} payouts`); fine(s);
+});
+test("HELP_PAY_TWO two markets of one creator whose usual account is gone: one further account, both are paid into it, and nothing that is sent is refused", T, async () => {
+  const s = new Sim(7), him = Keypair.generate(), p = await s.market("T0", 50_000, 5_000, undefined, him), q = await s.market("T1", 50_000, 5_000, undefined, him), creator = him.publicKey, other = await further(s, creator); tokens(s, ata(s, creator), s.w.owner.publicKey);
+  earn(s, p, 6); earn(s, q, 5.5); help(s); await s.run(600, () => M(s, p).rewardAccrued === 0n && M(s, q).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued + M(s, q).rewardAccrued, 0n); assert.deepEqual(held(s, other), { owner: creator.toBase58(), amount: record(s, p).cumCreator + record(s, q).cumCreator }); fine(s);
+});
+test("HELP_PAY_SENT SOL that a stranger sent to the address of an account that is not there yet holds up nothing", T, async () => {
+  const s = new Sim(7), { w } = s, p = await s.market("T0", 50_000), creator = p.l.creator.publicKey, split = deriveSplitPda(s.pins.launcher, p.l.record)[0], at = [ata(s, creator), ata(s, split)];
+  for (const k of at) { assert.equal(w.get(k), null); w.set(k, Buffer.alloc(0), SystemProgram.programId, 1_000_000); } earn(s, p, 5.5); help(s); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); assert.equal(held(s, ata(s, creator)).amount, record(s, p).cumCreator);
+  const other = await further(s, creator); tokens(s, ata(s, creator), w.owner.publicKey); w.set(other, Buffer.alloc(0), SystemProgram.programId, 1_000_000); earn(s, p, 5.5); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); assert.equal(held(s, other).owner, creator.toBase58()); fine(s);
+});
+test("HELP_PAY_CROWD twenty-six markets whose creators' usual accounts are all gone: the further accounts are more than one request holds, and every market is paid", T, async () => {
+  const s = new Sim(7), { w } = s, l: Pool[] = []; for (let i = 0; i < 26; i++) { const p = await s.market(`C${i}`, 20_000); l.push(p); tokens(s, ata(s, p.l.creator.publicKey), w.owner.publicKey); } for (const p of l) earn(s, p, 5.5);
+  help(s, [{}], 120); await s.run(1_500, () => l.every((p) => M(s, p).rewardAccrued === 0n)); assert.deepEqual(l.filter((p) => M(s, p).rewardAccrued > 0n).length, 0); for (const p of l) assert.equal(held(s, await further(s, p.l.creator.publicKey)).amount, record(s, p).cumCreator); fine(s);
+});
+test("HELP_PAY_NONE the creator has handed on every account that we can make for him: his market's fees wait, it is said, and nothing is sent", T, async () => {
+  const s = new Sim(7), { w } = s, p = await s.market("T0", 50_000), creator = p.l.creator.publicKey; tokens(s, ata(s, creator), w.owner.publicKey); for (let i = 0; i < 4; i++) tokens(s, await further(s, creator, i), w.owner.publicKey);
+  earn(s, p, 5.5); const all = M(s, p).rewardAccrued; help(s); await s.run(600); assert.equal(M(s, p).rewardAccrued, all); assert.equal(ran(s, "launcher:2"), 0); assert.ok(s.lines.some((x) => /FEES of .* wait: the token account of the creator/.test(x))); fine(s);
 });
 test("HELP_FOUR the next Launcher: a config that gives a part of the fees to the pool", T, async (c) => {
   const s = new Sim(8, FOUR), { w } = s, p = await s.market("T0", 50_000); assert.equal(parseMarketRecord(w.get(p.l.record)!.data).liquidityBps, 4_800n); earn(s, p, 5.5); const all = M(s, p).rewardAccrued, had = w.P(p.lp).capital; help(s); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); const got = w.P(p.lp).capital - had; c.diagnostic(`${got} of ${all} to the pool`); assert.ok(got * 10_000n >= all * 4_800n); fine(s);
