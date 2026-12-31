@@ -213,7 +213,7 @@ test("AWAY a price that rests is renewed at an eighth of its life: when the prov
   for (const x of [p, q]) (x.l.feed as PushFeed).live = false; const n = s.w.landed.length; await s.run(life + 200); assert.ok(age(p) > life && age(q) > life); c.diagnostic(`${s.w.landed.length - n} transactions in the ${life + 200} slots without a price`);
   for (const x of [p, q]) assert.equal(at(x).status, core.STATUS.ACTIVE); assert.ok(l.every((y) => s.open(y)));
 });
-test("HELD a quiet market on the terms of the live ones, where a part of a unit of funding is left over: the relay holds its price for 7,875 slots; a new stamp is asked for at most 15 times more than once in 150 slots, always for the lowest fee, and the mark goes with its price as soon as that moves", T, async (c) => {
+test("HELD a quiet market with a price life of 9,000 slots, where a part of a unit of funding is left over: the relay holds its price for 7,875 slots; a new stamp is asked for at most 15 times more than once in 150 slots, always for the lowest fee, and the mark goes with its price when that moves 50 bps", T, async (c) => {
   const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: 9_000n, fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
     const s = new Sim(97_001); s.slotMs = [300, 300]; const p = await s.market("T0", 50_000); s.sit(p, 300, true, 9_000); s.sit(p, 300, false, 9_000); s.sit(p, 40, true, 9_000);
     const m = () => s.w.M(p.l.market), left = () => parseRelayCfg(Buffer.from(s.w.get(p.l.relay)!.data)).fundCarry; let x = 1, by = 150; s.each.push((slot) => { if (slot % (by || 40) === 0) s.price(p, x); if (by && slot % by === 0) s.w.send([crankOf(s.w, p.l)]); });

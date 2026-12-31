@@ -2,7 +2,7 @@
  * saver/saver.ts — the process that keeps the pools' money: it moves the marks, closes seats below their line (op 22, Op 12) and does the stop of a pool (ops 21, 16, 23). Nothing else.
  *
  * One Saver listens to one node; there is one for each (lanes.ts), and none knows of the others. Every second or so: read (reader.ts), work out what is due (work.ts), send it. Two rules:
- *   the chain decides    what is due comes from the last answer alone. Whoever is due is sent for in every look that still shows it; nobody is put off for what happened to him or to others (a mark that only gets a new stamp is the exception: `Job.pause`)
+ *   the chain decides    what is due comes from the last answer alone. Whoever is due is sent for in every look that still shows it; nobody is put off for what happened to him or to others (excepted: what has `every`, and a mark that may rest, `Job.pause`)
  *   nobody waits for another    a look does not wait for what is on its way; one seat (or one pair) in a transaction, except op 22, which leaves out who is well, and prices and refreshes, where the
  *                        refusal names the one that is dropped. Who is in one op 22 together is drawn anew each time
  * What it remembers: the newest bytes of each account, since when each thing is due and when it was last sent (for the fee, and to see the effect before it is sent again), one blockhash. A restart loses nothing.
@@ -22,7 +22,7 @@ import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
 const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two"]);
-/** work of one kind on one market has a clock of its own; a mark that only gets a new stamp is another kind than one that has a way to go */ const sort = (j: Job): string => `${j.pause === undefined ? j.kind : "rest"}:${j.market}`;
+/** work of one kind on one market has a clock of its own; a mark that may rest (`Job.pause`) is another kind than one that may not */ const sort = (j: Job): string => `${j.pause === undefined ? j.kind : "rest"}:${j.market}`;
 /** what was sent is sent again when a look so many slots later still shows it */ const SEEN_SLOTS = 5;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.

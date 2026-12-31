@@ -36,10 +36,10 @@ test("a hold costs about ten transactions more than where the stamps land, all f
   }
   const one = await chain({ slots: 7_876 }), lands = await chain({ slots: 7_876, held: 0, free: 1 }); assert.ok(one.txs <= lands.txs + 10, `one hold: ${one.txs} held, ${lands.txs} landing`);
 });
-test("where the price lives under 9,000 slots a mark is asked for as before: with most transactions lost no stamp gets older than the price lives", async () => {
+test("where the price lives under 9,000 slots a mark is asked for as before: at 4,500 and 1,500, with 90 and 95 % of transactions lost, this run's stamps stay younger than the price", async () => {
   for (const life of [4_500n, 1_500n]) for (const lost of [0.9, 0.95]) { const r = await chain({ life, held: 0, free: 1, lost, slots: 200_000 }); assert.ok(r.oldest < Number(life) && r.high > 5_000, `life ${life}, lost ${lost}: oldest ${r.oldest}, up to ${r.high}`); }
 });
-test("a held market beside others with funding goes along in their transactions: it is asked for more often; beside four or more there are no more transactions than if its stamp landed", async () => {
+test("a held market beside others with funding goes along in their transactions: it is asked for more often; in these mixes there are no more transactions than if its stamp landed", async () => {
   for (const [held, free] of [[1, 7], [4, 4], [8, 0]] as const) { const a = await chain({ held, free, slots: 7_876 }), b = await chain({ held: 0, free: held + free, slots: 7_876 }); assert.ok(a.txs <= b.txs, `${held} held beside ${free}: ${a.txs} transactions, all landing ${b.txs}`); assert.ok(Math.max(...a.asked) <= 85, `asked ${a.asked}`); }
   const two = await chain({ free: 1, slots: 7_876 }), lands = await chain({ held: 0, free: 2, slots: 7_876 }); assert.ok(two.txs <= lands.txs + 10, `${two.txs}, both landing ${lands.txs}`);
 });
