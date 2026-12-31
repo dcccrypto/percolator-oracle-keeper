@@ -29,10 +29,10 @@ export function watchUrl(env: Env, cluster: string): string | null {
   if (!/^wss?:\/\//.test(raw)) throw new Error("LEAN_WS_URL must start with wss:// or ws://"); if (cluster === "mainnet" && !/^wss:\/\//.test(raw) && !/^ws:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(raw)) throw new Error("LEAN_WS_URL must be wss:// on mainnet"); return raw;
 }
 
-/** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause doubles, up to a minute, until it opens.
- * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once each call fails without waiting, so that goes round for ever and no timer of the process runs again. So a call that fails waits first: then the news that the socket is closed comes.
+/** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause of that retry doubles, up to a minute, until it opens.
+ * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So a call that fails waits first: timers run, and the news that the socket is closed can come.
  * That wait is chained to the call, so the answer of a call that works is also handed on a step later, and a price that was read together with the answer would come before web3.js has stored the subscription: it drops such a price
- * without a word. So every price is handed to its listeners only after what is already waiting to run (`setImmediate`) */
+ * without a word. So a price is handed to its listeners by `setImmediate`, when those steps are done */
 export function patient(conn: Connection): Connection {
   const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; if (typeof ws.call === "function") { const call = ws.call.bind(ws); ws.call = (...a: unknown[]) => call(...a).catch((e: unknown) => new Promise((_, no) => setTimeout(() => no(e), 250))); } const set = (x: number) => { ms = ws.reconnect_interval = x; };
   if (typeof c._handleServerNotification === "function") { const tell = c._handleServerNotification.bind(c); c._handleServerNotification = (...a: unknown[]) => void setImmediate(tell, ...a); }
