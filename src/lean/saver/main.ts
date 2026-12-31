@@ -1,10 +1,12 @@
 /**
- * saver/main.ts — starts the saver, the helper or the outsider (LEAN_KEEPER). The guards about cluster, live and key are those of rewrite/main.ts, which comes here.
+ * saver/main.ts — starts the saver, the helper, the outsider or the poster of wishes (LEAN_KEEPER). The guards about cluster, live and key are those of rewrite/main.ts, which comes here.
  *
  *   LEAN_RPC_URL, LEAN_RPC_FALLBACKS   its nodes, best three or more; each has a worker of its own (lanes.ts), none is used before it has shown the genesis hash of the cluster. Saver and helper have different ones: a node that one of them wears out must not stop the other
  *   LEAN_RPC_PER_MIN   requests a minute that it may make of each node over a longer time (default 60). It sets the pace, nothing else: docs/lean-saver.md says how many seats fit into it
  *   LEAN_KEYPAIR       a key of its own (saver, helper). LEAN_WATCH_KEYS: addresses whose SOL is watched (outsider)
- *   LEAN_HEALTH_FILE   saver, helper: facts about itself; outsider: its verdict
+ *   LEAN_HEALTH_FILE   saver, helper, wishes: facts about itself; outsider: its verdict
+ *   LEAN_WISH_WS       wishes: the websockets of its nodes, one for each and in the same order, where they are not at the same address
+ *   LEAN_WISH_BEHIND   wishes: times 0.4 s that this one leaves to its twin on the other machine (default 0; 8 on the second)
  */
 import { Connection, PublicKey, type Keypair } from "@solana/web3.js";
 import { writeHealthSnapshot } from "../../cross-cluster/health-file.ts";
@@ -19,8 +21,10 @@ import { Purse } from "./purse.js";
 import type { Pins } from "./reader.js";
 import { Helper } from "./helper.js";
 import { Saver, factsOf } from "./saver.js";
+import { socketOf, sockets } from "./wishes/ears.js";
+import { Wishes } from "./wishes/wishes.js";
 
-/** the three processes of the public launch */ export type Part = "saver" | "helper" | "outsider";
+/** the processes of the public launch */ export type Part = "saver" | "helper" | "outsider" | "wishes";
 type Env = Readonly<Record<string, string | undefined>>;
 const HANG_MS = 15_000;
 /** a node that is only used once it has shown that it is on the right chain */
@@ -36,8 +40,22 @@ export function nodesFrom(env: Env, cluster: string, genesis: string | null, log
 }
 export function pinsOf(cfg: RewriteConfig): Pins { const { percolator, dex, launcher, launcherCfgs, feedRelay, riskController } = cfg.pins; if (!launcher || !feedRelay || !riskController) throw new Error("the saver needs programs.launcher, programs.feed_relay and programs.risk_controller in the manifest"); return { percolator, dex, launcher, launcherCfgs, feedRelay, riskController }; }
 
+/** the websocket of each node */
+export function earsFrom(env: Env, cluster: string, nodes: readonly Pick<Connection, "rpcEndpoint">[]): string[] {
+  const named = (env.LEAN_WISH_WS ?? "").split(",").map((x) => x.trim()).filter(Boolean), urls = named.length ? named : nodes.map((c) => socketOf(c.rpcEndpoint)); if (urls.length !== nodes.length) throw new Error(`LEAN_WISH_WS names ${urls.length} websocket(s) for ${nodes.length} node(s)`);
+  for (const u of urls) if (!/^wss?:\/\//.test(u) || (cluster === "mainnet" && !/^wss:\/\//.test(u) && !/^ws:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(u))) throw new Error("a websocket (LEAN_WISH_WS, or the address of the node) must start with wss://"); return urls;
+}
+async function runWishes(a: Parameters<typeof runSaver>[0], list: readonly Connection[], pins: Pins, stop: AbortSignal): Promise<void> {
+  const { env, log, cfg } = a, raw = env.LEAN_WISH_BEHIND?.trim() || "0", behind = Number(raw); if (!Number.isInteger(behind) || behind < 0 || behind > 60) throw new Error(`LEAN_WISH_BEHIND must be 0 to 60 (times 0.4 s), got "${raw}"`);
+  const listen = sockets({ urls: earsFrom(env, a.cluster, list), program: pins.riskController, clock: realClock, log }), k = new Wishes({ nodes: list, listen, pins, clock: realClock, payer: a.payer!, live: a.live, perMin: cfg.perMin, behind, log }), file = env.LEAN_HEALTH_FILE?.trim(), health = () => JSON.stringify({ keeper: "wishes", mode: a.live ? "live" : "dry", ...k.facts() });
+  log(`wishes "${cfg.name}" ${a.live ? "LIVE" : "DRY"}, key ${a.payer!.publicKey.toBase58()}, ${cfg.perMin} requests/min a node in one budget, ${behind} x 0.4 s behind: controller ${pins.riskController.toBase58()}`);
+  const timers = [setInterval(() => log(health().slice(0, 1_500)), 60_000), ...(file ? [setInterval(() => void writeHealthSnapshot(async () => health(), file, "lean-keeper"), Number(env.LEAN_HEALTH_MS ?? 2_000))] : [])]; for (const t of timers) t.unref();
+  try { await Promise.race([k.run(stop), new Promise<void>((f) => stop.addEventListener("abort", () => f()))]); } finally { for (const t of timers) clearInterval(t); } log("stopped");
+}
+
 export async function runSaver(a: { kind: Part; cfg: RewriteConfig; cluster: string; genesis: string | null; env: Env; live: boolean; payer: Keypair | null; sol: (name: string, def: number) => number; log: (l: string) => void }): Promise<void> {
   const { env, log, cfg } = a, list = nodesFrom(env, a.cluster, a.genesis, log), pins = pinsOf(cfg), ac = new AbortController(), clock = realClock; for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); ac.abort(); });
+  if (a.kind === "wishes") return runWishes(a, list, pins, ac.signal);
   const keys = (env.LEAN_WATCH_KEYS ?? "").split(",").map((x) => x.trim()).filter(Boolean).map((x) => new PublicKey(x)), named = (i: number) => (l: string) => log(list.length > 1 ? `[${i + 1}] ${l}` : l);
   // (what a key pays above the lowest fee is one sum for the process: each worker has its part of it, and a new one goes on with that of the one before)
   const helps = a.kind === "helper", purses = (helps ? [0] : list).map((_, __, l) => new Purse(a.sol("LEAN_FEE_DAY_SOL", 1) / l.length, clock));
