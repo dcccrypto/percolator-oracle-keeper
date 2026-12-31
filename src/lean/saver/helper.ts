@@ -45,6 +45,7 @@ export class Helper extends Saver {
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
+    if (!this.counts) await this.grew().catch(() => false); // (also the first list of a new helper is held against the launcher's own count)
     const all = await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows), shown = new Set(all.map((x) => x.market.toBase58()));
     // (a record never goes away: a list without one that we know, or with fewer than the launcher counts, is short. What it shows is taken all the same)
     if (all.length >= this.told && [...this.records.keys()].every((k) => shown.has(k))) this.shortMs = null; else { this.shortMs ??= this.now; this.say("short", `LIST short: ${all.length} markets, the launcher counts ${this.told}`); }
