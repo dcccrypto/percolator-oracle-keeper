@@ -34,7 +34,7 @@ const DOLLAR = 1_000_000n, /** a creator without a token account that can take t
 
 export class Helper extends Saver {
   /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, how many that are, and since when the list has fewer or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; /** so many nodes further on is one that shows what ours leaves out; 0: none */ onward = 0; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
-  /** for the places of a round of payouts: when a market's fees were last looked at, or sent, and not paid. It is forgotten when they no longer wait */ private readonly unpaid = new Map<string, number>();
+  /** for the places of a round of payouts: when a market's payout was last sent, or could not be made up. It is forgotten when its fees no longer wait */ private readonly unpaid = new Map<string, number>();
 
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
@@ -126,7 +126,9 @@ export class Helper extends Saver {
     }
   }
   private payRounds = 0;
-  protected override refused(jobs: readonly Job[]): void { for (const j of jobs) if (j.kind === "pay") this.unpaid.set(j.market, this.now); }
+  protected override tried(jobs: readonly Job[]): void { for (const j of jobs) if (j.kind === "pay") this.unpaid.set(j.market, this.now); }
+  // (a payout without a place in a round still waits: how often it was sent decides through which node it goes next, so that is not forgotten)
+  protected override kept(id: string): boolean { return id.startsWith("pay:") && this.unpaid.has(id.slice(4)); }
 
   // ---- what is due
   protected override wants(): Job[] {
