@@ -8,7 +8,7 @@ import { PublicKey } from "@solana/web3.js";
 import { CLOCK } from "../rewrite/answers.js";
 import { errText, isOpen, keyOf, mkt, portfolioDexFilters, readMarket, readPortfolio, type Mkt, type Pfl } from "../rewrite/core.js";
 import { feedPrice, pushPrice } from "../rewrite/answers.js";
-import { LEG_SIZE, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
+import { LEG_SIZE, MAGIC, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
 import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
 import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
@@ -101,9 +101,16 @@ export class Reader {
     for (const k of new Set(parts.flatMap((x) => x.own.map((y) => y.market)))) { const slot = this.shown.get(k) ?? 0; if (!bad.has(k) && slot > (this.read.get(k)?.slot ?? 0)) this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); }
     this.sums();
   }
-  /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it */
+  /** the market of our dex at an address; null = something else is there. After a close its key can put anything there, a market of another dex too, and anybody can send it lamports */
+  private marketAt(key: string, raw: NonNullable<Acct>): Mkt | null {
+    if (!raw.owner.equals(this.o.pins.percolator) || raw.data.length < 4 || raw.data.readUInt32LE(0) !== MAGIC.MARKET) return null;
+    const m = readMarket(key, raw.data); return m.dex.equals(this.o.pins.dex) ? m : null;
+  }
+  private nobody(market: string): boolean { return ![...this.rows.values()].some(({ p }) => p.legs.some((l) => mkt(l) === market && isOpen(l))); }
+  /** An answer that shows no account where the market still counts its position is wrong. A market that is gone itself was closed, if nobody we know holds a position in it.
+   * A lower market number than the record's is an earlier launch (the node is behind); a higher one has other accounts, which come with its record */
   private adds(market: string, a: Answer): boolean {
-    const raw = a.of.get(market); if (!raw) return ![...this.rows.values()].some(({ p }) => p.legs.some((l) => mkt(l) === market && isOpen(l))); let m: Mkt; try { m = readMarket(market, raw.data); } catch { return false; } const x = this.places.get(market)!; if (x.marketId !== undefined && m.marketId !== x.marketId) return m.marketId > x.marketId; if (!m.rawBasisLong && !m.rawBasisShort) return true; for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
+    const raw = a.of.get(market); let m: Mkt | null; try { m = raw ? this.marketAt(market, raw) : null; } catch { return false; } if (!m) return this.nobody(market); const x = this.places.get(market)!, was = x.marketId ?? m.marketId; if (m.marketId < was) return false; if (!m.rawBasisLong && !m.rawBasisShort) return true; if (m.marketId === was) for (const k of [x.relay, x.cfg, x.source, x.lp]) if (k && a.of.get(k.toBase58()) === null && (k !== x.cfg || isUserMarket(m))) return false; // (a market on a public feed can do without a pool)
     let gone = false, long = 0n, short = 0n; for (const [k, { p }] of this.rows) for (const l of p.legs) if (mkt(l) === market && isOpen(l)) if (a.of.get(k) === null) gone = true; else if (l.side === 1) long += l.rawBasis; else short += l.rawBasis; return !gone || (long >= m.rawBasisLong && short >= m.rawBasisShort);
   }
   private use(a: Answer, markets: readonly string[]): void {
@@ -114,8 +121,10 @@ export class Reader {
   private row(key: string, x: NonNullable<Acct>, slot: number, at = this.rows.get(key)?.at ?? -1): void { try { if (!x.owner.equals(this.o.pins.percolator)) throw new Error(); const p = readPortfolio(key, x.data); if (!p.dex.equals(this.o.pins.dex)) throw new Error(); this.rows.set(key, { p, slot, at }); } catch { this.rows.delete(key); } }
   /** gives back whether the market can be judged by what was shown: its price and its pool too, if somebody holds a position in it */
   private market(key: string, a: Answer): boolean {
-    const { pins } = this.o, x = this.places.get(key)!, get = (k: PublicKey | null) => (k ? a.of.get(k.toBase58()) ?? null : null), raw = get(x.market), relay = get(x.relay), cfg = get(x.cfg); if (!raw) { this.empty.delete(key); return true; } if (!raw.owner.equals(pins.percolator)) return false; const m = readMarket(key, raw.data), held = m.rawBasisLong > 0n || m.rawBasisShort > 0n;
-    if (x.marketId !== undefined && m.marketId !== x.marketId) { if (m.marketId > x.marketId) { this.pools.delete(key); this.empty.delete(key); this.aged.add(key); } return false; }
+    const { pins } = this.o, x = this.places.get(key)!, get = (k: PublicKey | null) => (k ? a.of.get(k.toBase58()) ?? null : null), raw = get(x.market), relay = get(x.relay), cfg = get(x.cfg); if (!raw) { this.empty.delete(key); return true; } const m = this.marketAt(key, raw);
+    if (!m) { if (!this.nobody(key)) return false; this.pools.delete(key); this.empty.delete(key); this.aged.delete(key); return true; }
+    const held = m.rawBasisLong > 0n || m.rawBasisShort > 0n;
+    if (x.marketId !== undefined && m.marketId !== x.marketId) { if (m.marketId < x.marketId) return false; this.pools.delete(key); this.empty.delete(key); if (held) this.aged.add(key); else this.aged.delete(key); return !held; }
     if (held) this.empty.delete(key); else this.empty.set(key, m); if (!a.of.has(x.cfg.toBase58())) return !held;
     let feed: Feed | null = null; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
       if (!m.oracleAuth.equals(x.authority)) this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); else if (r.halt === 1 || typeof f === "string" || f.ageS > r.maxSourceAge || (!push && f.conf !== undefined && f.conf * 10_000n > f.price * r.maxConfBps)) { if (typeof f === "string") this.say(`feed:${key}`, `MARKET ${key}: ${f}`); } else { const room = push && held ? paceRoom(r, m.markPrice, { aggCount: f.aggCount! }, BigInt(a.slot)) : 0n; feed = { target: held ? f.price : f.limited ?? f.price, price: f.price, age: f.ageS, still: push && held && (room + 1n) * PACE <= m.markPrice * PAID_SLOTS, /* (Core moves it by `maxMoveBps` at most in one go) */ room: room * 10_000n < m.markPrice * m.maxMoveBps ? room : (m.markPrice * m.maxMoveBps) / 10_000n }; } }
