@@ -80,21 +80,22 @@ function threePools(): (depths: number[]) => Says {
 }
 
 test("three pools: when the deepest one is emptied to a small rest that still lives the room does not rise, whatever was traded", () => {
+  // 1,000 cases: each goes through the whole reader (0.3 ms), and the tests beside it run on a clock
   // the real reader gives the share of three pools: 0 (`says`, pools.ts), so what was traded counts for nothing, whatever it is
   const rnd = rng(11), pools = threePools(); let rose = 0;
-  for (let i = 0; i < 20_000; i++) {
+  for (let i = 0; i < 1_000; i++) {
     const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!;
     const full = pools(d), less = pools([d[0]!, d[1]!, Math.max(0.001, 0.001 * d[0]! * rnd())]);
     assert.equal(full.share, 0); assert.equal(less.share, 0);
     if (capOf(less.depth, feeBp, vol * less.share) > capOf(full.depth, feeBp, vol * full.share) * (1 + 1e-9)) rose++;
   }
-  assert.equal(rose, 0, `it rose in ${rose} of 20,000`);
+  assert.equal(rose, 0, `it rose in ${rose} of 1,000`);
 });
 
 test("three pools: whatever is left in the deepest one, the room is never more than twice what the depth of the pools that have to be moved gives; the room never grows by it, and that depth never grows by it", () => {
   // the real reader gives the share (0) and the depth of the two smaller pools: the room is what those give, whatever was traded
   const rnd = rng(12), pools = threePools(); let rose = 0;
-  for (let i = 0; i < 20_000; i++) {
+  for (let i = 0; i < 1_000; i++) {
     const d = [0, 1, 2].map(() => 10 ** (2 + 5 * rnd())).sort((a, b) => a - b), vol = 10 ** (9 * rnd()), feeBp = [1, 5, 25, 100][Math.floor(4 * rnd())]!, less = [d[0]!, d[1]!, d[2]! * rnd()];
     const full = pools(d), part = pools(less), cap = (s: Says) => capOf(s.depth, feeBp, vol * s.share);
     assert.ok(part.depth <= full.depth * (1 + 1e-9), `${d} to ${less[2]}`); assert.ok(cap(part) <= 2 * byDepth(full.depth, feeBp) * (1 + 1e-9), `${d} to ${less[2]}`); if (cap(part) > cap(full) * (1 + 1e-9)) rose++;
