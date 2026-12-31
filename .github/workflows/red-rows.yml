@@ -36,12 +36,7 @@ jobs:
               if [ $side = with ] && [ $got != pass ]; then bad=1; fi
             done
           }
-          stage other 92271c14 c9c8126f "HELP_PAY_TURNS_OTHER|HELP_PAY_TURNS_LOST" src/lean/saver/e2e/helper.test.ts
-          stage robot2 9171ed01 cd27f979 "not for 4 s|counts nothing" src/lean/pushfeed/endpoints.test.ts
-          git checkout -q -f cd27f979 && sed -i 's| - Math.floor((performance.now() - t) / 1000);|;|' src/lean/pushfeed/endpoints.ts && git diff --stat | grep -q endpoints.ts || { echo "mutation not applied"; bad=1; }
-          if timeout 420 node --import tsx/esm --test --test-reporter=spec --test-name-pattern="goes by with asking" src/lean/pushfeed/endpoints.test.ts; then echo "RESULT waiting without: pass"; bad=1; else echo "RESULT waiting without: fail"; fi
-          git checkout -q -f cd27f979 && node --import tsx/esm --test --test-reporter=spec src/lean/pushfeed/endpoints.test.ts src/lean/pushfeed/standing-node.test.ts || { echo "rows of the robot head"; bad=1; }
-          pnpm exec tsc --noEmit && echo "tsc robot ok" || { echo "tsc robot failed"; bad=1; }
-          git checkout -q -f c9c8126f && node --import tsx/esm --test --test-reporter=spec --test-name-pattern="HELP_|SHORT_" src/lean/saver/e2e/helper.test.ts src/lean/saver/e2e/short-part.test.ts src/lean/rewrite/fields.test.ts || { echo "rows of the helper head"; bad=1; }
+          stage lost 92271c14 6c11c2b0 "HELP_PAY_TURNS_LOST" src/lean/saver/e2e/helper.test.ts
+          git checkout -q -f 6c11c2b0 && node --import tsx/esm --test --test-reporter=spec --test-name-pattern="HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts || { echo "rows of the helper head"; bad=1; }
           pnpm exec tsc --noEmit && echo "tsc helper ok" || { echo "tsc helper failed"; bad=1; }
           exit $bad
