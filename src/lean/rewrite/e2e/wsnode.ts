@@ -6,16 +6,18 @@ function price(id: number, slot: number, program: string | null) {
   const account = { data: ["", "base64"], executable: false, lamports: 1, owner: "11111111111111111111111111111111", rentEpoch: 0 };
   return { jsonrpc: "2.0", method: program ? "programNotification" : "accountNotification", params: { subscription: id, result: { context: { slot }, value: program ? { pubkey: program, account } : account } } };
 }
-export async function wsNode(refuse: number, then?: "hangUp" | "close"): Promise<{ url: string; asked: () => number; soonest: () => number; stop: () => void }> {
-  let asked = 0, soonest = Infinity; const open = new Set<Socket>(), refused = new Map<string, number>(), s = http.createServer();
+export async function wsNode(refuse: number, then?: "hangUp" | "close" | "refuseUnsub"): Promise<{ url: string; asked: () => number; soonest: () => number; unsubscribed: () => string[]; stop: () => void }> {
+  let asked = 0, soonest = Infinity, sockets = 0; const open = new Set<Socket>(), refused = new Map<string, number>(), unsub: string[] = [], s = http.createServer();
   s.on("upgrade", (q, k: Socket) => {
-    open.add(k); k.on("error", () => undefined); k.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash("sha1").update(q.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64")}\r\n\r\n`);
+    const n = ++sockets; open.add(k); k.on("error", () => undefined); k.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash("sha1").update(q.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64")}\r\n\r\n`);
     let buf = Buffer.alloc(0); k.on("data", (d: Buffer) => {
       buf = Buffer.concat([buf, d]);
       for (;;) {
         if (buf.length < 6) return; let len = buf[1]! & 127, at = 2; if (len === 126) { len = buf.readUInt16BE(2); at = 4; } if (buf.length < at + 4 + len) return;
         const text = (buf[0]! & 15) === 1, mask = buf.subarray(at, at + 4), body = Buffer.from(buf.subarray(at + 4, at + 4 + len)).map((x, i) => x ^ mask[i % 4]!); buf = buf.subarray(at + 4 + len);
-        if (!text) continue; const r = JSON.parse(Buffer.from(body).toString()) as { id?: number; method: string; params: unknown[] }; if (!r.id || !/Subscribe$/.test(r.method)) continue;
+        if (!text) continue; const r = JSON.parse(Buffer.from(body).toString()) as { id?: number; method: string; params: unknown[] };
+        if (then === "refuseUnsub" && /Unsubscribe$/.test(r.method)) { unsub.push(`${n}:${r.params[0]}`); k.write(frame(n === 1 ? { jsonrpc: "2.0", id: r.id, error: { code: -32005, message: "too many" } } : { jsonrpc: "2.0", id: r.id, result: true })); if (n === 1) setTimeout(() => k.end(Buffer.from([0x88, 2, 0x03, 0xe8])), 100); continue; }
+        if (!r.id || !/Subscribe$/.test(r.method)) continue;
         const of = String(r.params[0]), told = refused.get(of); if (told !== undefined) soonest = Math.min(soonest, performance.now() - told); refused.delete(of);
         if (++asked <= refuse) {
           const no = () => { refused.set(of, performance.now()); if (!k.destroyed && k.writable) k.write(frame({ jsonrpc: "2.0", id: r.id, error: { code: -32005, message: "too many" } })); };
@@ -28,5 +30,5 @@ export async function wsNode(refuse: number, then?: "hangUp" | "close"): Promise
     });
   });
   await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
-  return { url: `ws://127.0.0.1:${(s.address() as { port: number }).port}`, asked: () => asked, soonest: () => soonest, stop: () => { for (const k of open) k.destroy(); s.close(); } };
+  return { url: `ws://127.0.0.1:${(s.address() as { port: number }).port}`, asked: () => asked, soonest: () => soonest, unsubscribed: () => [...unsub], stop: () => { for (const k of open) k.destroy(); s.close(); } };
 }
