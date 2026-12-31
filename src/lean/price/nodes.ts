@@ -16,10 +16,6 @@ export interface Picture { slot: number; at: Map<string, Account | null> }
 const CALL_MS = 1_500;
 /** after "too many calls" a provider is left alone for as long as it says, but for no less and no more than this: api.mainnet-beta says 10 s, and stays shut for whoever asks it in them (26 Dec 2026) */
 export const REST_MS = 700, MOST_REST_MS = 10_000;
-/** whoever refuses so often in a row, whatever the reason, is left alone for REST_MS, then twice as long each time, up to this: about as often as it is asked when all is well (READ_MS in index.ts). Not whoever gives no answer: CALL_MS has gone by then, so it is asked little as it is */
-export const FAILS = 3, FAILING_REST_MS = 3_000;
-/** ...and only one that has given no good answer for this long. Whoever answers now and then is asked as ever: its answers are prices, and two places of one operator refusing most calls together must not stop them */
-export const QUIET_MS = 30_000;
 /** unused calls are kept, but no more than these */
 export const BURST = 3;
 /** the most text that is read for an account (the largest that is asked for has 10,240 bytes, in base64 and with its frame), and for what is around them */
@@ -34,9 +30,9 @@ async function text(r: Response, most: number): Promise<string> {
 
 export class Node {
   ok = 0; failed = 0; /** of the last failure: the HTTP status, the number of a JSON-RPC error, 1 = no answer in time, 2 = not an answer, 3 = too long */ code = 0;
-  private inRow = 0; /** failures that were counted in the row so far */ private counted = 0; private rests = 0; private answeredAt: number; private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
+  private restUntil = -Infinity; private left = 0; private filledAt: number; private full = false;
   /** (it starts with none kept and asks only when they are all there: a process that starts again and again makes no more calls than one that runs) */
-  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = this.answeredAt = env.now(); }
+  constructor(readonly name: string, private env: Env, private cfg: ProviderCfg) { this.filledAt = env.now(); }
   get most(): number { return this.cfg.maxAccounts ?? 100; }
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
@@ -45,9 +41,8 @@ export class Node {
     this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
   }
 
-  /** `read`: what the answer says; bad() when it is none */
-  private async call<T>(method: string, params: unknown[], most: number, read: (result: unknown) => T): Promise<T> {
-    const { env, cfg, counted } = this, stop = new AbortController(); this.left--;
+  private async call(method: string, params: unknown[], most: number): Promise<unknown> {
+    const { env, cfg } = this, stop = new AbortController(); this.left--;
     try {
       const ask = (async () => {
         const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal });
@@ -57,25 +52,23 @@ export class Node {
         return j?.result;
       })();
       const got = await Promise.race([ask, env.sleep(CALL_MS).then(() => { throw new Refused(1); })]);
-      const said = read(got); this.ok++; this.inRow = this.rests = 0; this.answeredAt = env.now(); return said;
+      this.ok++; return got;
     } catch (e) {
       stop.abort(); // nothing more of it is read
-      this.failed++; this.code = e instanceof Refused ? e.code : 2; const said = this.code !== 429 ? 0 : Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0)), /* calls that were out together and fail together are one failure */ again = this.code !== 1 && counted === this.counted, row = !again || (this.counted++, ++this.inRow) < FAILS || env.now() - this.answeredAt < QUIET_MS ? 0 : Math.min(FAILING_REST_MS, REST_MS * 2 ** this.rests++);
-      if (said || row) this.restUntil = env.now() + Math.max(said, row);
+      this.failed++; this.code = e instanceof Refused ? e.code : 2; if (this.code === 429) this.restUntil = env.now() + Math.min(MOST_REST_MS, Math.max(REST_MS, e instanceof Refused ? e.restMs : 0));
       throw new Refused(this.code);
     }
   }
 
   /** the newest slot that it knows of */
-  async slot(): Promise<number> { return this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS, (s) => (isSlot(s) ? s : bad())); }
+  async slot(): Promise<number> { const s = await this.call("getSlot", [{ commitment: "processed" }], FRAME_CHARS); return isSlot(s) ? s : this.bad(); }
 
   /** these accounts, all of one moment */
   async picture(keys: string[]): Promise<Picture> {
-    return this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }], FRAME_CHARS + keys.length * ACCOUNT_CHARS, (x) => {
-      const r = x as { context?: { slot?: unknown }; value?: unknown } | undefined, slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return bad();
-      return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
-    });
+    const r = (await this.call("getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }], FRAME_CHARS + keys.length * ACCOUNT_CHARS)) as { context?: { slot?: unknown }; value?: unknown } | undefined;
+    const slot = r?.context?.slot, v = r?.value; if (!isSlot(slot) || !Array.isArray(v) || v.length !== keys.length) return this.bad();
+    return { slot, at: new Map(keys.map((k, i) => { const a = v[i]; if (a === null) return [k, null]; if (typeof a?.owner !== "string" || typeof a?.data?.[0] !== "string") return this.bad(); return [k, { owner: a.owner, data: Buffer.from(a.data[0], "base64") }]; })) };
   }
+  private bad(): never { this.failed++; this.code = 2; throw new Refused(2); }
 }
-const bad = (): never => { throw new Refused(2); };
 const isSlot = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0;
