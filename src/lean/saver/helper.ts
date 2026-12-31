@@ -22,7 +22,7 @@ import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
 import { STUCK_MS } from "./lanes.js";
 import { BEHIND, KEYS, newerRec, type Rec } from "./reader.js";
-import { Saver } from "./saver.js";
+import { SEEN_SLOTS, Saver } from "./saver.js";
 import { creatorTo, further, nothingThere, takes } from "./payto.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
@@ -90,11 +90,13 @@ export class Helper extends Saver {
   /** `Distribute` pays all fees of a market at once, a part to its pool if the config that it was launched under says so. A token account of the protocol or the buffer that can not take them (frozen, of somebody else) holds up this market alone; for the creator another one of theirs is taken (payto.ts) */
   private async fees(): Promise<void> {
     this.pays = []; const { pins, payer } = this.o, waits = new Map([...this.pools].filter(([k, { pool: { m } }]) => this.records.has(k) && m.rewardAccrued >= DOLLAR && m.bufferAuth));
-    for (const k of this.unpaid.keys()) if (!waits.has(k)) this.unpaid.delete(k);
+    for (const k of this.unpaid.keys()) if (!waits.has(k)) this.unpaid.delete(k); if (!waits.size) return;
+    const cfgs = new Map([...(await this.get([...this.cfgs.values()])).of].map(([k, a]) => [k, a && parseLauncherCfg(a.data)]));
+    // Only who could be sent now is in line: who was read since the last try (one that was closed after its last look never is), and whose config the node did not leave out. The others would keep places and use none
+    const ready = [...waits].filter(([k, { slot }]) => slot >= (this.due.get(`pay:${k}`)?.sent ?? -Infinity) + SEEN_SLOTS && cfgs.get(this.records.get(k)!.cfg.toBase58()) !== null);
     // 25 places in a round, and who can not be paid by what we see here takes none of them. In the line: first who never had a place, the largest first; then whose place is longest ago, paid or not.
     // The first 25 of it are looked at in every round, so each has its turn after (markets / 25) rounds at the latest. More are looked at while there are places and somebody is left who was not tried in vain, those first
-    const last = (k: string) => this.had.get(k) ?? -1, line = [...waits].sort(([k, a], [l, b]) => last(k) - last(l) || Number(b.pool.m.rewardAccrued - a.pool.m.rewardAccrued)), vain = (k: string) => Number(this.unpaid.has(k)); line.push(...line.splice(25).sort(([k], [l]) => vain(k) - vain(l))); if (!line.length) return;
-    const cfgs = new Map([...(await this.get([...this.cfgs.values()])).of].map(([k, a]) => [k, a && parseLauncherCfg(a.data)]));
+    const last = (k: string) => this.had.get(k) ?? -1, line = ready.sort(([k, a], [l, b]) => last(k) - last(l) || Number(b.pool.m.rewardAccrued - a.pool.m.rewardAccrued)), vain = (k: string) => Number(this.unpaid.has(k)); line.push(...line.splice(25).sort(([k], [l]) => vain(k) - vain(l))); if (!line.length) return;
     // (in pieces that one request holds beside the clock: with 25 creators whose usual account is gone there are a hundred further ones)
     const read = async (keys: PublicKey[]) => { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, { data: Buffer; owner: PublicKey } | null>(); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1))).of) of.set(k, a); return of; };
     const look = async (due: typeof line) => {
@@ -115,12 +117,12 @@ export class Helper extends Saver {
       return found;
     };
     const plans: Awaited<ReturnType<typeof look>> = [];
-    for (let i = 0; plans.length < 25 && i < line.length && (!i || !this.unpaid.has(line[i][0])); i += 25) plans.push(...(await look(line.slice(i, i + 25))));
+    for (let i = 0; plans.length < 25 && i < line.length && (!i || !this.unpaid.has(line[i][0])); i += 25) try { plans.push(...(await look(line.slice(i, i + 25)))); } catch (e) { if (!i) throw e; this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break; }
     plans.splice(25);
-    // a further account can be made only once: of the markets of one creator that would make it, the one does that was tried longest ago (so one that is refused for something else keeps no other waiting); the others follow when it is there. They had their place all the same: they stand before nobody else. Who does it counts as tried from here on, sent or not
+    // a further account can be made only once: of the markets of one creator that would make it, the one does that was tried longest ago (so one that is refused for something else keeps no other waiting). Its first try goes through the node after those of the others (or one that turns all down would get each of them); they follow when it is there. They had their place all the same: they stand before nobody else
     const makes = new Map<string, string>(), tried = (k: string) => this.unpaid.get(k) ?? -1; this.payRounds++; for (const { k, him } of plans) if (him.once) { const at = him.at.toBase58(), other = makes.get(at); if (other === undefined || tried(k) < tried(other)) makes.set(at, k); }
     for (const { k, pool, r, c, split, to, got, him } of plans) {
-      const m = pool.m; if (him.once) { if (makes.get(him.at.toBase58()) !== k) { this.had.set(k, this.now); continue; } this.place(k); }
+      const m = pool.m; if (him.once) { if (makes.get(him.at.toBase58()) !== k) { this.had.set(k, this.now); continue; } this.unpaid.set(k, this.now); const tries = [...waits.keys()].filter((l) => this.records.get(l)!.creator.equals(r.creator) && this.due.get(`pay:${l}`)?.tries).length; if (!this.due.has(`pay:${k}`)) this.due.set(`pay:${k}`, { since: this.slot, first: null, sent: -Infinity, tries }); }
       const own = (i: number) => (nothingThere(got[i]) ? [createAssociatedTokenAccountIdempotentInstruction(payer.publicKey, to[i].at, to[i].owner, c.quoteMint)] : []), make = [...own(0), ...him.make, ...own(2)];
       this.pays.push(job("pay", k, k, m.rewardAccrued, `pay ${pool.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, () => [...make, distribute(pins.launcher, { cfg: r.cfg, record: r.key, percolator: pins.percolator, dex: pins.dex, market: r.market, splitPda: split, mint: c.quoteMint, dexVault: deriveDexVault(pins.percolator, pins.dex)[0], protocolTok: to[0].at, creatorTok: him.at, tokenProgram: TOKEN_PROGRAM_ID, bufTok: to[2].at, bufPool: m.bufferAuth!, ...(r.liquidityBps ? { liquidity: { cfg: this.places.get(k)!.cfg, portfolio: this.places.get(k)!.lp } } : {}) })]));
     }
