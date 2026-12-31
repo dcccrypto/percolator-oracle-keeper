@@ -55,16 +55,18 @@ export async function ensureLut(o: EnsureLutOpts): Promise<AddressLookupTableAcc
       try { return await f(a); } catch (e) { if (a >= attempts) throw e; o.log(`PFP LUT retry step=${what} attempt=${a} err=${errText(e)}`); await sleep(Math.min(1000 * a, 8000)); }
     }
   };
+  // the file keeps the table's address for later: not writing it holds nothing up, but a new table that is not written down is made again at the next start, and at the next change of the list that needs an address it lacks. Written beside and renamed, so a failed write leaves the address that was there
+  const keep = (a: PublicKey) => { try { fs.writeFileSync(`${o.file}.new`, JSON.stringify({ address: a.toBase58() }), { mode: 0o600 }); fs.renameSync(`${o.file}.new`, o.file); } catch (e) { o.log(`PFP LUT address not written (${(e as NodeJS.ErrnoException).code}): a start reads what the file held before`); } };
   let address: PublicKey, rest: TransactionInstruction[][];
   if (existing) { address = existing.address; rest = lutPlan({ authority, recentSlot: 0, existing: { address, have: existing.have }, want }).groups; }
   else {
     // a fresh recent slot on every attempt, a few slots behind the finalized tip
     const plan = await tryN("create", async (a) => { const p = lutPlan({ authority, recentSlot: (await o.conn.getSlot("finalized")) - 2 * (a - 1), existing: null, want }); await o.send(p.groups[0]!); return p; });
     address = plan.address; rest = plan.groups.slice(1);
-    fs.writeFileSync(o.file, JSON.stringify({ address: address.toBase58() }), { mode: 0o600 });
+    keep(address);
   }
   for (const [i, g] of rest.entries()) await tryN(`extend${i}`, () => o.send(g));
-  fs.writeFileSync(o.file, JSON.stringify({ address: address.toBase58() }), { mode: 0o600 });
+  keep(address);
   // an address added to a table is usable from the next slot on
   for (let i = 0; i < 60; i++) {
     const acct = (await o.conn.getAddressLookupTable(address, { commitment: "confirmed" })).value;

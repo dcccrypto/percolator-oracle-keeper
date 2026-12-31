@@ -48,6 +48,8 @@ const MAX_KEYS_PER_READ = 100;
 export const PENDING_MAX = 1_000, PENDING_TTL_SEC = 900, RETRY_PER_POLL = 200;
 /** wake memos waiting for their signer check, and checks (one getTransaction each) per poll */
 export const WAKES_MAX = 500, WAKE_CHECKS_PER_POLL = 20;
+/** the newest version of a transaction that web3.js reads, and the node's error for one of a newer version than was asked for */
+const TX_VERSION = 1, VERSION_UNSUPPORTED = -32015;
 const PAGES_PER_POLL = 20;
 
 export const feedLogAddress = (program: PublicKey, set: PublicKey): PublicKey => PublicKey.findProgramAddressSync([Buffer.from(FEED_LOG_SEED), set.toBuffer()], program)[0];
@@ -286,11 +288,13 @@ export class UserFeeds {
     const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
     if (!info || !info.owner.equals(this.o.programId) || info.data.length !== ROOT_SIZE) throw new Said("PushFeed root account missing");
     const admin = parseRoot(Buffer.from(info.data)).admin;
+    let unread = 0, why: unknown;
     for (const w of todo) {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      const tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+      // that error is about this one transaction, and asking again changes nothing: it is let go and the next is looked at. Any other failure ends the round, and the wake is kept
+      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: TX_VERSION }); } catch (e) { if ((e as { code?: unknown } | null)?.code !== VERSION_UNSUPPORTED) throw e; this.wakes.delete(w.sig); this.dirty = true; unread++; why = e; continue; }
       if (!tx) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;
@@ -298,6 +302,7 @@ export class UserFeeds {
       a.wokenAt = w.at;
       this.o.log(pfp("WAKE", { feed: w.feed, market: a.lp.policy.market }));
     }
+    if (unread) this.fail("feedwake", why); // once a round, however many
   }
 
   private authOf(adapter: PublicKey): PublicKey {
