@@ -16,9 +16,9 @@
     }
   ],
   "poolsNode": {
-    "url": "https://<node of one operator>/",
+    "url": "https://<node of a third operator>/",
     "header": "x-api-key",
-    "keyFile": "node-1.key"
+    "keyFile": "node-3.key"
   },
   "keyFiles": {
     "jupiter": "jupiter.key",

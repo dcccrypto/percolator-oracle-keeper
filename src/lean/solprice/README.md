@@ -31,7 +31,9 @@ Else there is **no price**, and the robot posts nothing. It never falls back on 
 
 **Why 1 % and not 0.5 %:** on 10 Oct 2025 a robot would have had a price in 80 % of the worst hour instead of 56 %. On calm days there is no difference.
 
-**No price also when:** USDC is off its peg by more than that (the pools are in USDC), the chain stands still (the pools are read with the chain's clock), or this machine's clock is wrong.
+**USDC off its peg** (the pools are in USDC) is the pools lying: with Pyth they are one maker against two and the price goes on in USD; without Pyth the two makers part and there is no price.
+
+**No price also when:** the chain stands still (the pools are read with the chain's clock), or this machine's clock is wrong.
 
 ## Files
 `sources.ts` reads, `prices.ts` keeps the newest word of each, `settings.ts` decides whether it may start. `watch.ts` records what the sources say (no key, sends nothing), `replay.ts` plays a recording through three robots and the program's arithmetic with each source wrong in eight ways. `chain.test.ts` runs three real processes against the real program on a local chain; `PUSH_FEED_SO` takes another file of the program.

@@ -11,7 +11,7 @@ npx tsx src/lean/solprice/replay.ts out.jsonl         # three robots over it, wi
 ## 2. What must be there first
 - The PushFeed program, a set with **exactly** the three robots' keys, and a feed for SOL. Set: k 2, `maxAgeSlots` **75**, `maxAgeSecs` 30, `bandBps` 100, `confCapBps` 100. (Not 100 slots: when one robot stops, its last post holds the feed back until it is `maxAgeSlots` old, and the risk controller takes no price of more than 100. With 75 the feed got 87 old at most, with 100 it got 109 to 137. The robots refuse a set with more than 80.)
 - Three new keys, each made in its own home and never copied. None is admin, guardian or pauser of the program. SOL on each: see "Cost".
-- For each home: two nodes of two operators, a Jupiter key, a Pyth key. Best if no two homes read the pools at the same operator.
+- For each home: two nodes of two operators, a Jupiter key, a Pyth key. Best if no two homes read the pools at the same operator. The order price (ORDERS.md) needs `poolsNode` at a third operator: it starts only if that is none of the two that date its blocks. Operators are told apart by the last two names of the host, within one home; nothing compares one home with another.
 
 ## 3. Settings, one file for all three
 Copy `example/settings.json`, fill in what is in `<...>`. Then
