@@ -58,7 +58,7 @@ export class Reader {
 
   private newest(slot: number): void { if (slot > this.slot) { this.moved = this.slot > 0; this.slot = slot; this.slotMs = this.now; } }
 
-  /** -32603, "internal error": mostly a bad moment, so it is asked again. A request that got one and no answer within its time is split, and a later one with one of its markets takes the first -32603 as a refusal, until a look in which that market got none and an unsplit request with it was answered */ private readonly means = new Set<string>();
+  /** -32603, "internal error": mostly a bad moment, so it is asked again. A request that got one and no answer within its time is split, and a later one with one of its markets takes the first -32603 as a refusal, until a look in which that market got none and a request with it was answered */ private readonly means = new Set<string>();
   /** accounts from one bank, with the time of that bank. `good`: what else has to be true of the answer; if there is no such one, the last is used */
   protected async get(keys: readonly PublicKey[], good: (a: Answer) => boolean = () => true, no = refused, only?: number): Promise<Answer> {
     const parse = (r: { context: { slot: number }; value: any[] }): Answer => {
@@ -90,10 +90,10 @@ export class Reader {
     for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
     // (the node refuses what these ask for together: each half alone, so that one account that nobody may read hides no market but its own)
-    const bad = new Set<string>(), inners = new Set<string>(), answered = new Set<string>(), halves = (l: { keys: PublicKey[]; market: string }[], keys: PublicKey[], part = false): Promise<boolean> => {
+    const bad = new Set<string>(), inners = new Set<string>(), answered = new Set<string>(), halves = (l: { keys: PublicKey[]; market: string }[], keys: PublicKey[]): Promise<boolean> => {
       let saw = false; /* (whatever the last answer of the four seconds was) */ const markets = l.map((y) => y.market), no = (e: unknown) => { saw ||= inner(e); return refused(e) || (saw && markets.some((k) => this.means.has(k))); };
-      return this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no).then((a) => { this.use(a, markets); if (!part) for (const k of markets) answered.add(k); return true; }, async (e) => {
-        if (saw) for (const k of markets) { this.means.add(k); inners.add(k); } const n = Math.ceil(l.length / 2); if ((refused(e) || saw) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => halves(y, y.flatMap((z) => z.keys), true)))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; });
+      return this.get(keys, (a) => markets.every((k) => this.adds(k, a)), no).then((a) => { this.use(a, markets); for (const k of markets) answered.add(k); return true; }, async (e) => {
+        if (saw) for (const k of markets) { this.means.add(k); inners.add(k); } const n = Math.ceil(l.length / 2); if ((refused(e) || saw) && l.length && (l.length > 1 || l[0].keys.length < keys.length)) return (await Promise.all((n < l.length ? [l.slice(0, n), l.slice(n)] : [l]).map((y) => halves(y, y.flatMap((z) => z.keys))))).some(Boolean); for (const y of l) bad.add(y.market); this.say("look", `LOOK failed: ${errText(e).slice(0, 160)}`); return false; });
     };
     if ((await Promise.all(parts.map(async (x, i) => { if (i) await this.o.nodes.clock.sleep(i * this.apart); return halves(x.own, x.keys); }))).some(Boolean)) this.lookMs = this.now; for (const k of answered) if (!inners.has(k)) this.means.delete(k); /* (a market can be in several requests of a look) */ this.stats.looks++; if (bad.size) this.stats.failed++;
     for (const k of new Set(parts.flatMap((x) => x.own.map((y) => y.market)))) { const slot = this.shown.get(k) ?? 0; if (!bad.has(k) && slot > (this.read.get(k)?.slot ?? 0)) this.read.set(k, { slot, ms: this.moved ? this.now : -Infinity }); }

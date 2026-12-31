@@ -14,12 +14,13 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
+import { isOpen, keyOf, mkt, portfolioDexFilters, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, deadLegs, shortOf } from "../rewrite/plan.js";
 import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refreshPortfolio, resolveMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
+import { STUCK_MS } from "./lanes.js";
 import { BEHIND, type Rec } from "./reader.js";
 import { Saver } from "./saver.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
@@ -39,7 +40,8 @@ export class Helper extends Saver {
   override async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2);
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
-    const asked = nodes.asked - from, all = Math.max(EVERY_MS, (asked * 2 * 60_000) / perMin); this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) - asked));
+    const asked = nodes.asked - from, all = Math.max(EVERY_MS, (asked * 2 * 60_000) / perMin); // (one that is about to be replaced for a short list sends nothing more: its successor does)
+    if (this.onward && this.stuckMs > STUCK_MS) return NEW_MS; this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) - asked));
     // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close, or what had no place in this one. Never faster than our requests allow
     const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(this.now >= pace() && ([...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) { const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } return Math.max(50, pace() - this.now);
   }
@@ -54,9 +56,15 @@ export class Helper extends Saver {
   }
   /** as many as the launcher counts, and every one that we know */
   private complete(l: readonly Rec[]): boolean { const shown = new Set(l.map((x) => x.market.toBase58())); return l.length >= this.told && [...this.records.keys()].every((k) => shown.has(k)); }
-  /** how many nodes further on is the first that shows a whole list and, now, accounts? Nothing is taken from it: we only do not give up what ours shows for a node that shows no more */
+  /** how many nodes further on is the first that shows what we live off: a whole list of markets, every portfolio that we know to hold a position, the list of records and, now, accounts? No record and no account is taken from it: we only do not give up what ours shows for a node that shows less */
   private async better(): Promise<number> {
-    for (let i = 1; i < this.o.nodes.list.length; i++) try { if (this.complete(await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }], undefined, i)).rows)) && (await this.get([...this.cfgs.values()], undefined, undefined, i)).slot >= this.slot - BEHIND) return i; } catch { /* that one is of no more use */ }
+    const { pins } = this.o, none = { offset: 0, length: 0 }, holds = [...this.rows].filter(([, r]) => r.p.legs.some(isOpen)).map(([k]) => k);
+    for (let i = 1; i < this.o.nodes.list.length; i++) try {
+      if (!this.complete(await this.ours((await this.many(pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }], undefined, i)).rows))) continue;
+      const seats = new Set((await this.many(pins.percolator, portfolioDexFilters(pins.dex), none, i)).rows.map((x) => x.key)); if (!holds.every((k) => seats.has(k))) continue;
+      await this.many(pins.riskController, [{ dataSize: REC_SIZE }], none, i);
+      if ((await this.get([...this.cfgs.values()], undefined, undefined, i)).slot >= this.slot - BEHIND) return i;
+    } catch { /* that one is of no more use */ }
     return 0;
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */

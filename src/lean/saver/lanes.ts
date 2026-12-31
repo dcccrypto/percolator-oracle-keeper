@@ -2,12 +2,12 @@
  * saver/lanes.ts — one worker for each node, and nothing between them. Each sees what its own node shows, at its own pace, and sends what follows from that, first through its own node, then through the others. So no node has to be believed, compared or
  * outvoted: one good node is enough, whatever the others say. What a wrong picture asks for the programs refuse; it costs a request, at worst a fee. Several who see the same thing send it several times: only one of them can land with an effect.
  *
- * A worker whose node shows nothing newer for a minute is replaced by a new one that remembers nothing. `inTurn`: a single worker, whose successor takes the next node (the helper: what it does can wait, and should not be done twice).
+ * A worker whose node shows nothing newer for a minute is replaced by a new one that remembers nothing. `inTurn`: a single worker, whose successor takes the next node, or the one that it names (`onward`) (the helper: what it does can wait, and should not be done twice).
  */
 import type { Connection } from "@solana/web3.js";
 import { Nodes, type Clock } from "./nodes.js";
 
-const STUCK_MS = 60_000, LOOK_MS = 1_000;
+export const STUCK_MS = 60_000; const LOOK_MS = 1_000;
 export interface Worker { run(stop: AbortSignal): Promise<void>; /** for so long its node has shown nothing newer */ readonly stuckMs: number; /** so many nodes further on is the one that its successor shall listen to, if it knows one */ readonly onward?: number }
 
 export class Lanes<T extends Worker> {

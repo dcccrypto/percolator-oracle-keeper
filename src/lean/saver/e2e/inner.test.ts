@@ -24,3 +24,10 @@ test("INNER_TWO a market in two requests, one of which gets -32603 every time: a
   const runs: number[] = []; for (const [i, t] of times.entries()) if (i && t - times[i - 1] < 2_000) runs[runs.length - 1]++; else runs.push(1);
   c.diagnostic(`asked ${times.length} times, in runs of ${runs.join(", ")}`); assert.ok(runs.length >= 5); assert.ok(Math.max(...runs.slice(2)) <= 2, `${runs}`);
 });
+
+test("INNER_NEIGHBOUR a market that shared a request with a refused one and one -32603 is asked again as before, once an answer for it came", T, async (c) => {
+  const s = new Sim(11); s.slotMs = [400, 400]; const p = await s.market("T0", 50_000); s.sit(p, 500, true, 9_000); const q = await s.market("T1", 50_000), bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); let from = Infinity, moments = 0;
+  const h = s.saver([s.node({ also: (m, a) => { if (m !== "getMultipleAccounts" || !a[0].some((k: any) => k.toBase58() === bad)) return undefined; if (s.t >= from && s.t < from + 4_500 && a[0].some((k: any) => k.equals(p.l.market))) { moments++; throw inner(); } throw new Error("403 excluded"); } })], { perMin: 120, as: Helper });
+  await s.run(100); from = s.t; await s.run(400); const means = (h.is[0] as unknown as { means: Set<string> }).means; c.diagnostic(`-32603 given ${moments} times; marked: ${[...means].map((k) => k.slice(0, 6))}`);
+  assert.ok(moments > 0); assert.ok(!means.has(p.l.market.toBase58()));
+});
