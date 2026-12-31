@@ -100,7 +100,7 @@ jobs:
         run: |
           cp $KEEPER/lab-away/away.spec.ts page/e2e/lean-devnet/away.spec.ts
           cd page; npx playwright install --with-deps chromium >/dev/null
-          LEAN_E2E_HOSTMAP=1 LEAN_E2E_BASE_URL=https://devnet.percolator.trade:3443 LEAN_E2E_OUT=$WORK/out STACK=$KEEPER/lab-away/stack.sh MARKET=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json) npx playwright test -c e2e/lean-devnet away.spec
+          ROWS=1,2 LEAN_E2E_HOSTMAP=1 LEAN_E2E_BASE_URL=https://devnet.percolator.trade:3443 LEAN_E2E_OUT=$WORK/out STACK=$KEEPER/lab-away/stack.sh MARKET=$(python3 -I -c "import json,sys;print(json.load(open(sys.argv[1]))['pool']['market'])" $KEEPER/lab-away/market.json) npx playwright test -c e2e/lean-devnet away.spec
       - if: always()
         run: |
           mkdir -p up; cp -r $WORK/out $WORK/logs up/ 2>/dev/null; cp $WORK/run/*.json up/ 2>/dev/null; rm -f up/s[0-9].json

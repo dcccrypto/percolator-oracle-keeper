@@ -9,6 +9,10 @@ const p: any = Object.fromEntries(Object.entries(row.pool).map(([k, v]) => [k, p
 const kp = (n: string) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(fs.readFileSync(`${W}/keys/${n}.json`, "utf8")))), admin = kp("admin");
 const TOKEN = pk("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), ATAP = pk("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"), mint = pk(man.mint), m = (pubkey: any, isSigner = false, isWritable = true) => ({ pubkey, isSigner, isWritable });
 const names = new Map(["pusher-0", "pusher-1", "pusher-2", "saver", "helper", "wishes"].map((n) => [kp(n).publicKey.toBase58(), n]));
+async function bal(wallet: any) {
+  const ata = PublicKey.findProgramAddressSync([wallet.toBuffer(), TOKEN.toBuffer(), mint.toBuffer()], ATAP)[0];
+  return { usdc: Number((await c.getTokenAccountBalance(ata, "confirmed")).value.amount) / 1e6 };
+}
 async function fund(wallet: any) {
   await c.confirmTransaction(await c.requestAirdrop(wallet, 2_000_000_000), "confirmed");
   const ata = PublicKey.findProgramAddressSync([wallet.toBuffer(), TOKEN.toBuffer(), mint.toBuffer()], ATAP)[0], d = Buffer.alloc(9); d[0] = 7; d.writeBigUInt64LE(2_500_000_000n, 1);
@@ -46,7 +50,7 @@ await announce();
 http.createServer(async (q, s) => {
   const u = new URL(q.url!, "http://x"), w = u.searchParams.get("wallet"); s.setHeader("content-type", "application/json");
   try {
-    const r = u.pathname === "/fund" ? await fund(pk(w!)) : u.pathname === "/pos" ? await pos(pk(w!)) : u.pathname === "/wishes" ? await wishes(pk(w!), Number(u.searchParams.get("since") ?? 0)) : { slot: await c.getSlot("confirmed"), mark: await (async () => { const a = await c.getAccountInfoAndContext(p.market); const mk = core.parseMarket(a.value.data); return { price: Number(mk.markPrice), age: a.context.slot - Number(mk.lastOracleSlot) }; })() };
+    const r = u.pathname === "/fund" ? await fund(pk(w!)) : u.pathname === "/bal" ? await bal(pk(w!)) : u.pathname === "/pos" ? await pos(pk(w!)) : u.pathname === "/wishes" ? await wishes(pk(w!), Number(u.searchParams.get("since") ?? 0)) : { slot: await c.getSlot("confirmed"), mark: await (async () => { const a = await c.getAccountInfoAndContext(p.market); const mk = core.parseMarket(a.value.data); return { price: Number(mk.markPrice), age: a.context.slot - Number(mk.lastOracleSlot) }; })() };
     s.end(JSON.stringify(r));
   } catch (e: any) { s.writeHead(500); s.end(JSON.stringify({ error: String(e?.message ?? e).slice(0, 300) })); }
 }).listen(9190, "127.0.0.1", () => console.log("scene up"));

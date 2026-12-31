@@ -24,8 +24,21 @@ const listen = (page: Page) => page.addInitScript(`(() => {
   setInterval(() => { for (const id of ids) {
     const text = [...document.querySelectorAll('[data-testid="' + id + '"]')].filter((e) => e.getClientRects().length || id === "seat-status").map((e) => (e.innerText || e.textContent || "").replace(/\\s+/g, " ").trim()).join(" | ");
     const k = text.replace(/[0-9.,]+/g, "#"); if (last[id] !== k) { last[id] = k; window.__said.push({ at: Date.now(), id, text }); }
-  } }, 100);
+  } const live = ((document.body && document.body.innerText) || "").match(/Live price stopped[^\\n]*/g), t = live ? [...new Set(live)].join(" | ") : "", lk = t.replace(/[0-9]+/g, "#"); if (last.live !== lk) { last.live = lk; window.__said.push({ at: Date.now(), id: "live-price", text: t }); }
+  }, 100);
 })()`);
+
+/** once the page says the close is asked: is the wallet button there and live, and if so what does a press of it do */
+const AGAIN = `(() => {
+  const said = [...document.querySelectorAll('[data-testid="seat-status"]')].map((e) => e.textContent || "").join(" ");
+  if (!said.includes("Your close is asked")) return null;
+  const b = [...document.querySelectorAll('[data-testid="seat-ask-close"]')].find((e) => e.getClientRects().length);
+  const askedShown = !!document.querySelector('[data-testid="seat-asked"]');
+  if (!b) return { drawn: false, askedShown };
+  const live = !b.disabled && b.getAttribute("aria-disabled") !== "true";
+  if (live) b.click();
+  return { drawn: true, live, askedShown, label: (b.textContent || "").trim() };
+})()`;
 
 async function connect(p: Page) {
   const b = p.getByRole("button", { name: /^connect/i }).first();
@@ -72,11 +85,18 @@ async function row(browser: Browser, base: string, plan: Plan) {
     await wallet.click(); r.ageAtPress = (tWallet - tOpen) / 1000; r.pressSlot = before.slot; await sleep(400); await shot("3-pressed");
     let tFlat = 0, again = 0;
     for (const end = Date.now() + 120_000; Date.now() < end && !tFlat;) {
+      if (!r.again) {
+        const g: any = await page.evaluate(AGAIN).catch(() => null);
+        if (g) {
+          r.again = { ...g, at: (Date.now() - tWallet) / 1000 };
+          if (g.live) { await sleep(1_500); await shot("3b-again"); r.again.status = await page.getByTestId("seat-status").allTextContents(); r.again.toast = await page.getByTestId("order-toast").allInnerTexts(); r.again.approvalsSinceFirst = signer.approvals - approvals; }
+        }
+      }
       const x = await scene(`/pos?wallet=${w}`).catch(() => null);
       if (x && !x.open) { tFlat = Date.now(); r.flatSlot = x.slot; break; }
       const retry = page.getByTestId("seat-ask-again").first();
       if (again < 2 && (await retry.isVisible().catch(() => false))) { await shot("4-ran-out"); (r.ranOutAfter ??= []).push((Date.now() - tWallet) / 1000); await retry.click().catch(() => {}); again++; }
-      await sleep(250);
+      await sleep(100);
     }
     r.pressedAgain = again; r.approvals = signer.approvals - approvals;
     r.secondsPressToFlat = tFlat ? (tFlat - tPress) / 1000 : null; r.secondsWalletPressToFlat = tFlat ? (tFlat - tWallet) / 1000 : null;
@@ -84,7 +104,16 @@ async function row(browser: Browser, base: string, plan: Plan) {
     await sleep(1_000); await shot("5-after"); await sleep(12_000); await shot("6-later");
     r.wishes = await scene(`/wishes?wallet=${w}&since=${before.slot}`);
     const after = await scene(`/pos?wallet=${w}`); r.after = after; r.posterAfter = poster();
-    r.ok = !!tFlat && !after.open;
+    // the money: the page's own "Send to wallet", the servers still stopped
+    for (const p of PORTS) expect(await listening(p), `port ${p} still answers`).toBe(false);
+    const send = page.getByTestId("seat-withdraw").first(); await expect(send).toBeVisible({ timeout: 45_000 });
+    const had = (await scene(`/bal?wallet=${w}`)).usdc, approvalsBefore = signer.approvals, sendWords = (await send.locator("xpath=..").innerText()).replace(/\s+/g, " ").trim(), tSend = Date.now();
+    await send.click(); let now = had;
+    while (Date.now() - tSend < 60_000 && now <= had) { await sleep(250); now = (await scene(`/bal?wallet=${w}`)).usdc; }
+    r.send = { words: sendWords, usdcBefore: had, usdcAfter: now, seconds: now > had ? (Date.now() - tSend) / 1000 : null, approvals: signer.approvals - approvalsBefore };
+    await sleep(3_000); await shot("7-sent"); r.send.toast = await page.getByTestId("order-toast").allInnerTexts(); r.send.stillWaiting = await page.getByTestId("seat-withdraw").count();
+    r.wishes = await scene(`/wishes?wallet=${w}&since=${before.slot}`);
+    r.ok = !!tFlat && !after.open && now > had;
   } catch (e) { r.error = String((e as Error).message).split("\n").slice(0, 12).join(" ").slice(0, 900); await shot("FAIL"); r.after = await scene(`/pos?wallet=${w}`).catch(() => null); }
   finally {
     const said: { at: number; id: string; text: string }[] = await page.evaluate("window.__said").catch(() => []) as never;
