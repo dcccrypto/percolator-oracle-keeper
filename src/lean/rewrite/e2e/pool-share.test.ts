@@ -47,8 +47,10 @@ test("SHARE_NONE a launch under a config without a pool share, on the same progr
 test("SHARE_BARE_SOL a token account that is not made yet, with only SOL at its address, is made and paid", {}, async () => {
   const w = new World(LAUNCH), { k, list: [l], a, b } = await stage(w), split = LC.deriveSplitPda(w.ids.launcher, l.record)[0], at = [split, l.creator.publicKey].map((o) => getAssociatedTokenAddressSync(w.mint, o, true));
   for (const x of at) { assert.equal(w.get(x), null, "not made yet"); w.set(x, Buffer.alloc(0), SystemProgram.programId, 890_880); }
-  earn(w, l, a, b, 8n); const all = waits(w, l);
-  await w.run(k, 120_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool: false })); assert.equal(w.conserved(), 0n);
+  // under $5 the creator's account is not made yet, with the SOL there as without it
+  earn(w, l, a, b, 2n); const little = waits(w, l); assert.ok(little < 5n * U, `${little}`); await w.run(k, 60_000, () => false); assert.equal(waits(w, l), little);
+  earn(w, l, a, b, 6n); const all = waits(w, l);
+  await w.run(k, 400_000, () => waits(w, l) === 0n); assert.equal(waits(w, l), 0n, w.lines.slice(-20).join("\n")); assert.deepEqual(sums(w, l), LC.feeParts(record(w, l), all, { buffer: false, pool: false })); assert.equal(w.conserved(), 0n);
 });
 
 for (const kind of ["full", "launch"] as const) for (const [name, make] of [["without", World], ["with", Shared]] as const) test(`SHARE_ENDED ${kind} keeper, ${name} a pool share: a market that ended while nobody ran is paid out, then dropped`, { timeout: 300_000 }, async () => {
