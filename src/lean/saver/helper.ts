@@ -29,7 +29,7 @@ import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 /** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
-const DOLLAR = 1_000_000n, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
+const DOLLAR = 1_000_000n, /** so many looks at the token accounts of up to 25 markets are made in a round of payouts: one that is refused among 25 is found with 11 */ LOOKS = 16, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
 export class Helper extends Saver {
@@ -100,7 +100,7 @@ export class Helper extends Saver {
     const last = (k: string) => this.had.get(k) ?? -1, line = ready.sort(([k, a], [l, b]) => last(k) - last(l) || Number(b.pool.m.rewardAccrued - a.pool.m.rewardAccrued)), vain = (k: string) => Number(this.unpaid.has(k)); line.push(...line.splice(25).sort(([k], [l]) => vain(k) - vain(l))); if (!line.length) return;
     // (in pieces that one request holds beside the clock: with 25 creators whose usual account is gone there are a hundred further ones)
     const read = async (keys: PublicKey[], no?: (e: unknown) => boolean) => { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, { data: Buffer; owner: PublicKey } | null>(); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1), undefined, no)).of) of.set(k, a); return of; };
-    const look = async (due: typeof line, no?: (e: unknown) => boolean) => {
+    const look = async (due: typeof line, no: (e: unknown) => boolean) => {
       const ways = due.flatMap(([k, { pool }]) => { const r = this.records.get(k)!, c = cfgs.get(r.cfg.toBase58()); if (!c) return []; const split = deriveSplitPda(pins.launcher, r.key)[0]; return [{ k, pool, r, c, split, to: [c.protocolOwner, r.creator, split].map((owner) => ({ owner, at: getAssociatedTokenAddressSync(c.quoteMint, owner, true) })) }]; });
       const has = await read(ways.flatMap((w) => w.to.map((x) => x.at)), no); for (const [k] of due) this.odd.delete(k); // (answered: the node shows their accounts)
       // the creator's usual account can be somebody else's by now, or frozen: then their further ones are read
@@ -117,19 +117,23 @@ export class Helper extends Saver {
       for (const [k] of due) if (!found.some((p) => p.k === k)) this.place(k);
       return found;
     };
-    // a look whose request the node refuses, or that answers -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone. Within a split a -32603 is a refusal at once. A market refused alone waits, and is asked for by itself from now on (`odd`), where a -32603 is a refusal at once too: many of them must not wait four seconds each. Any other error is not split
-    const quick = (e: unknown) => refused(e) || inner(e), lookPiece = async (due: typeof line, got: Awaited<ReturnType<typeof look>>, inside: boolean): Promise<void> => {
-      try { got.push(...(await look(due, inside ? quick : undefined))); } catch (e) {
-        if (!(refused(e) || inner(e))) throw e;
-        if (due.length > 1) { const n = Math.ceil(due.length / 2); await lookPiece(due.slice(0, n), got, true); await lookPiece(due.slice(n), got, true); return; }
-        const [k, { pool }] = due[0]; this.odd.add(k); this.place(k); this.say(`pay:${k}`, `FEES of ${pool.name} wait: the node does not show one of its token accounts`);
+    // A look whose request the node refuses, or answers with -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone: that one waits, and is asked for by itself from now on (`odd`). Inside a split, and for those, the first -32603 is a refusal: they must not wait four seconds each. Any other error is not split.
+    // The protocol's token account is in every look: when a look is refused before any was answered it is asked for by itself, and while the node does not show that one nobody can be paid and nothing is split. And a round has LOOKS looks: who is not reached keeps the turn
+    const plans: Awaited<ReturnType<typeof look>> = []; let looks = 0, /** does the node show the protocol's account? Any look that is answered says so */ common: Promise<boolean> | undefined;
+    const shared = async (): Promise<boolean> => { const l = [...cfgs.values()].flatMap((c) => (c ? [getAssociatedTokenAddressSync(c.quoteMint, c.protocolOwner, true)] : [])); try { await read(l, (e) => refused(e) || inner(e)); return true; } catch (e) { if (!refused(e) && !inner(e)) throw e; this.say("pays", "FEES wait: the node does not show the protocol's token account"); return false; } };
+    /** false: enough for this round */
+    const piece = async (due: typeof line, quick: boolean): Promise<boolean> => {
+      if (!due.length) return true; if (looks++ >= LOOKS) return false; let saw = false;
+      try { plans.push(...(await look(due, (e) => { saw ||= inner(e); return refused(e) || (quick && inner(e)); }))); common = Promise.resolve(true); return true; } catch (e) {
+        if (!saw && !refused(e)) throw e; if (!(await (common ??= shared()))) return false;
+        if (due.length > 1) { const n = Math.ceil(due.length / 2); return (await piece(due.slice(0, n), true)) && piece(due.slice(n), true); }
+        const [k, { pool }] = due[0]; this.odd.add(k); this.place(k); this.say(`pay:${k}`, `FEES of ${pool.name} wait: the node does not show one of its token accounts`); return true;
       }
     };
-    const plans: Awaited<ReturnType<typeof look>> = [];
-    for (let i = 0; plans.length < 25 && i < line.length && (!i || !this.unpaid.has(line[i][0])); i += 25) {
-      const piece = line.slice(i, i + 25), got: Awaited<ReturnType<typeof look>> = [];
-      try { for (const u of [piece.filter(([k]) => !this.odd.has(k)), ...piece.filter(([k]) => this.odd.has(k)).map((x) => [x])]) if (u.length) await lookPiece(u, got, u.length === 1 && this.odd.has(u[0][0])); } catch (e) { if (!i && !got.length) throw e; plans.push(...got); this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break; }
-      plans.push(...got);
+    let go = true; for (let i = 0; go && plans.length < 25 && i < line.length && (!i || !this.unpaid.has(line[i][0])); i += 25) {
+      const l = line.slice(i, i + 25), alone = l.filter(([k]) => this.odd.has(k)); let one: string | undefined;
+      try { go = await piece(l.filter(([k]) => !this.odd.has(k)), false); for (const x of alone) { if (!go) break; one = x[0]; go = await piece([x], true); } }
+      catch (e) { if (one) this.place(one); /* (no answer: the next round begins with another one) */ if (!i && !plans.length) throw e; this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break; }
     }
     plans.splice(25);
     // a further account can be made only once: of the markets of one creator that would make it, the one does that was tried longest ago (so one that is refused for something else keeps no other waiting). Its first try goes through the node after those of the others (or one that turns all down would get each of them); they follow when it is there. They had their place all the same: they stand before nobody else
