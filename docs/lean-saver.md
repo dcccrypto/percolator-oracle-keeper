@@ -67,7 +67,7 @@ A seat that is calm costs nothing: its owner alone can change it, and the list s
 
 Above that they are closed too, later: 200 at 120 a minute took 82 slots. With more than **400 seats** that have a position, on all markets together, the outsider says 1. The limit for the launch should be there.
 
-These numbers are for seats in one market. **The number of markets that fall together counts too**: each needs a mark of its own about every 25 slots, and only two to four of them fitted into one transaction. The same 160 seats, with $4,000 of positions in all, spread over more markets, whose prices all fall together towards 60 % of where they were (a run ends when all are closed, or after 600 slots); one worker, two seeds, the longest time that a seat was under its line (`e2e/spread.ts M SEATS_PER_MARKET …`):
+These numbers are for seats in one market. **The number of markets that fall together counts too**: each needs a mark of its own about every 25 slots, and only a few of them fit into one transaction (3.7 on average in the run with 40 markets at 120 a minute). The same 160 seats, with $4,000 of positions in all, spread over more markets, whose prices all fall together towards 60 % of where they were (a run ends when all are closed, or after 600 slots); one worker, two seeds, the longest time that a seat was under its line (`e2e/spread.ts M SEATS_PER_MARKET …`):
 
 | markets | 120 a minute | 240 a minute |
 |---|---|---|
@@ -77,7 +77,7 @@ These numbers are for seats in one market. **The number of markets that fall tog
 | 20 | 152 to 158 | 48 to 52 |
 | 40 | 258 to 264, and 88 of 160 still open after 600 slots | 80 to 102 |
 
-(Measured by 0x-SquidSol with the change of #644, before the other changes here; not measured again.) Nobody was broke at the mark in these runs and no buffer paid, but with 40 markets at 120 a minute the marks were up to 35 % above their prices. So in these runs, at 120 a minute five markets took 76 to 84 slots, about the time of one (70 to 88); at 240 twenty took 48 to 52, against 22 to 32 for one.
+(Measured by 0x-SquidSol on `ca5122ef`, before the changes of #643 and #644; not measured again.) Nobody was broke at the mark in these runs and no buffer paid. But at 120 a minute seats owed more than they had at the real price: 16 and 12 of 160 with 20 markets, 160 and 156 with 40, where the marks were up to 35 % above their prices. The outsider says nothing about the number of markets. So in these runs, at 120 a minute five markets took 76 to 84 slots, about the time of one (70 to 88); at 240 twenty took 48 to 52, against 22 to 32 for one.
 
 Winners of a pool past its stop: with 400 small ones beside a large one, at 120 a minute, one of them is served within 8 slots all the time, the large one is marked after 4 and closed after 23 (`CROWD_WINS`). To close all 400 takes many minutes; the mark waits meanwhile. Small seats on the pool's own side, 400 and 600 of them, with somebody who opens more elsewhere all the time: 19 to 21 slots (`REVIEW_S1`; 1,303 with the head before).
 
@@ -166,7 +166,7 @@ The outsider's verdict follows from one rule: **for each market it holds the tim
 
 Saver and helper write facts about themselves, no verdict. `nodes` in their health file has a line for each worker; `sinceLookMs` is the time since a look showed anything at a slot that had grown, and the only thing to end a process for; `unread` names the markets with positions that were not read for a minute. That is for the outsider to judge, not a reason to end a process that serves the others.
 
-A helper lives off lists. It uses what a short list of the launcher's markets shows (fewer than the launcher counts, or a known one lacking). When that has been so for about a minute and another of its nodes shows a whole list, gives the lists of seats (every portfolio that we know to hold a position) and of records, and answers for accounts, that node takes over, and the old worker sends nothing more; while no other does, it stays (`SHORT_LIST`, `SHORT_PART`).
+A helper lives off lists. It uses what a short list of the launcher's markets shows (fewer than the launcher counts, or a known one lacking). When that has been so for about a minute and another of its nodes shows a whole list, gives the lists of seats (every portfolio that we know to hold a position) and of records, and answers for accounts, that node takes over, and the old worker starts no further transaction (one that it has already handed to a node is not taken back); while no other does, it stays (`SHORT_LIST`, `SHORT_PART`).
 
 ## What they remember
 Nothing here decides whether somebody is served. A restart loses nothing.

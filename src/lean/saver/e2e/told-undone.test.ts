@@ -35,3 +35,10 @@ test("TOLD_ASK a node that fails the question for the relays is asked again afte
   const { s, w, feed } = await stage(27, fails); now = () => s.t; relay = w.launchUser(feed).relay.toBase58(); await s.run(800);
   const began = times.filter((t, i) => !i || t - times[i - 1] > 3_000); const gaps = began.slice(1).map((t, i) => Math.round((t - began[i]) / 1_000)); c.diagnostic(`asked ${times.length} times; seconds between the attempts: ${gaps.join(", ")}`); assert.ok(gaps.length >= 3 && gaps.every((g) => g >= 20), `${gaps}`);
 });
+
+test("TOLD_ORDER of five finished markets without a price the line names the newest three, and it comes after the other warnings", T, async (c) => {
+  const key = Keypair.fromSeed(new Uint8Array(32).fill(7)).publicKey, { s, w, feed, b } = await stage(28, {}, [key]);
+  const all: string[] = []; for (let i = 0; i < 5; i++) { all.push(w.launchUser(feed).market.toBase58().slice(0, 6)); await s.run(20); }
+  await s.run(600); const r = b.verdict().reasons; c.diagnostic(`${all.join(" ")} | ${r.join("; ")}`);
+  assert.ok(r.length > 1); assert.match(r.at(-1)!, new RegExp(`^5 market.*, ${all[4]}, ${all[3]}, ${all[2]}:`));
+});
