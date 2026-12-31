@@ -258,12 +258,13 @@ test("a market offers room while the last post of its robots is at most 150 slot
     assert.equal(await o.room(0), SHUT, "the first price after a start"); assert.equal(await o.room(1), OPEN, "a start closes no market whose robots post");
   } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
-test("a post grows old also while the node stands still or does not show the price feed, and while the robots' files are not there it is read all the same", { timeout: 120_000 }, async () => {
+test("a post grows old also while the node stands still or does not show the price feed; while the lists of pools hang or the robots' files are not there it is read all the same", { timeout: 180_000 }, async () => {
   const w = await world(1), bots = robots(w); bots.age[0] = 130; const r = run({ ...w.env, OF_ROOM_SHARE: "0" }); try {
     await r.listen(); const o = roomOf(w, r); await o.turns(0, OPEN, "20 slots to go");
     bots.stop(); await o.turns(0, SHUT, "the node stands still"); bots.go(); await o.turns(0, OPEN, "it goes on");
     bots.age[0] = 20; await sleep(3_500); w.chain.feeds = "refused"; await o.stays(0, OPEN, 4_000, "not shown for 4 s, and the post was young"); w.chain.feeds = "shown";
     bots.age[0] = 130; await sleep(3_500); w.chain.feeds = "refused"; await o.turns(0, SHUT, "not shown for longer than the post had left"); w.chain.feeds = "shown"; await o.turns(0, OPEN, "shown again");
+    bots.age[0] = 100; await sleep(3_500); w.chain.pools = "hangs"; await o.stays(0, OPEN, 30_000, "the lists of pools and relays hang"); w.chain.pools = "shown";
     bots.age[0] = 120; await sleep(3_500); fs.rmSync(w.env.OF_FEEDS); await o.stays(0, OPEN, 11_000, "the robots' files are gone, their posts go on"); bots.silent(0, 151); await o.turns(0, SHUT, "silent, and their files gone");
   } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
@@ -274,13 +275,12 @@ test("behind a relay, which says with the accounts the slot of their oldest writ
     assert.equal(await o.room(0), SHUT, "the first price after a start"); assert.equal(await o.room(1), SHUT, "the first price after a start, the one silent since a moment");
   } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
-test("an older post than one that was shown opens nothing again, a post from far beyond the chain's slot is not believed, hanging lists take no room, and without the chain's slot a post grows old", { timeout: 150_000 }, async () => {
+test("an older post than one that was shown opens nothing again, a post from far beyond the chain's slot is not believed, and without the chain's slot a post grows old", { timeout: 120_000 }, async () => {
   const w = await world(1), bots = robots(w), r = run({ ...w.env, OF_ROOM_SHARE: "0" }); try {
     await r.listen(); const o = roomOf(w, r); await o.turns(0, OPEN, "posted"); bots.silent(0, 151); await o.turns(0, SHUT, "silent");
     bots.stop(); w.chain.slot -= 400; bots.post(0, w.chain.slot - 10); await o.stays(0, SHUT, 7_000, "a node that is 400 slots behind answers");
     bots.age[0] = 10; bots.go(); await o.turns(0, OPEN, "posted again");
     bots.stop(); bots.post(0, w.chain.slot + 1_000_000); await sleep(4_000); bots.age[0] = 120; bots.go(); await o.stays(0, OPEN, 12_000, "posts go on after one from far beyond");
-    bots.age[0] = 100; await sleep(3_500); w.chain.pools = "hangs"; await o.stays(0, OPEN, 30_000, "the lists of pools and relays hang"); w.chain.pools = "shown";
     bots.age[0] = 130; await sleep(3_500); w.chain.slots = "refused"; await o.turns(0, SHUT, "the slot is not said for longer than the post had left"); w.chain.slots = "shown"; await o.turns(0, OPEN, "said again");
   } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
