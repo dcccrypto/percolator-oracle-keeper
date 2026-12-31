@@ -20,7 +20,7 @@ import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refresh
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
-import type { Rec } from "./reader.js";
+import { BEHIND, type Rec } from "./reader.js";
 import { Saver } from "./saver.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
@@ -31,11 +31,11 @@ const DOLLAR = 1_000_000n, /** a creator without a token account gets one from u
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
 export class Helper extends Saver {
-  /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, how many that are, and since when the list has fewer or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; private leave = false; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
+  /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, how many that are, and since when the list has fewer or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; /** so many nodes further on is one that shows what ours leaves out; 0: none */ onward = 0; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
 
-  /** (it lives off lists: a node that gives none is of no use to it; nor is one that for a minute has left markets out, if another shows them) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.leave ? this.now - this.shortMs! : 0); }
+  /** (it lives off lists: a node that gives none is of no use to it; nor is one that for a minute has left markets out, if another shows them) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.onward ? this.now - this.shortMs! : 0); }
   override async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2);
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
@@ -48,16 +48,16 @@ export class Helper extends Saver {
   private async launched(): Promise<void> {
     const all = await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows);
     // (a record never goes away: a list without one that we know, or with fewer than the launcher counts, is short. What it shows is taken all the same)
-    if (this.complete(all)) { this.shortMs = null; this.leave = false; } else { this.shortMs ??= this.now; this.say("short", `LIST short: ${all.length} markets, the launcher counts ${this.told}`); }
+    if (this.complete(all)) { this.shortMs = null; this.onward = 0; } else { this.shortMs ??= this.now; this.say("short", `LIST short: ${all.length} markets, the launcher counts ${this.told}`); }
     for (const x of all) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x);
-    if (this.shortMs !== null && this.now - this.shortMs >= ASK_MS) this.leave = await this.better();
+    if (this.shortMs !== null && this.now - this.shortMs >= ASK_MS) this.onward = await this.better();
   }
   /** as many as the launcher counts, and every one that we know */
   private complete(l: readonly Rec[]): boolean { const shown = new Set(l.map((x) => x.market.toBase58())); return l.length >= this.told && [...this.records.keys()].every((k) => shown.has(k)); }
-  /** does another node show a whole list? Each is asked for one, and nothing is taken from it: we only do not give up what ours shows for a node that shows no more */
-  private async better(): Promise<boolean> {
-    for (let i = 1; i < this.o.nodes.list.length; i++) try { if (this.complete(await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }], undefined, i)).rows))) return true; } catch { /* that one is of no more use */ }
-    return false;
+  /** how many nodes further on is the first that shows a whole list and, now, accounts? Nothing is taken from it: we only do not give up what ours shows for a node that shows no more */
+  private async better(): Promise<number> {
+    for (let i = 1; i < this.o.nodes.list.length; i++) try { if (this.complete(await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }], undefined, i)).rows)) && (await this.get([...this.cfgs.values()], undefined, undefined, i)).slot >= this.slot - BEHIND) return i; } catch { /* that one is of no more use */ }
+    return 0;
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */
   private async grew(): Promise<boolean> {

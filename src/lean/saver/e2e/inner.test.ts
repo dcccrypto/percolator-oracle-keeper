@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { test } from "../../rewrite/e2e/world.js";
+import { Helper } from "../helper.js";
 import { Saver } from "../saver.js";
 import { Sim, Watch, type Habit } from "./sim.js";
 
@@ -15,4 +16,11 @@ for (const then of ["the same each time", "429 as the last answer"] as const) te
   else as = class extends Saver { protected override async get(keys: readonly any[], good?: any, refuses?: (e: unknown) => boolean): Promise<any> { if (!has(keys)) return super.get(keys, good, refuses); if (refuses?.(inner())) throw inner(); await s.clock.sleep(4_000); throw new Error("429 Too Many Requests"); } };
   s.saver([s.node(no)], { perMin: 240, as }); await s.run(60); const was = Number(s.w.M(p.l.market).markPrice); s.price(p, 0.35); await s.run(900); const mark = Number(s.w.M(p.l.market).markPrice) / was;
   c.diagnostic(`mark at ${mark.toFixed(3)}, under the line for ${see.under} slots at most, ${see.broke.size} broke`); /* (blind, the mark stands at 1) */ assert.ok(mark <= 0.7, `${mark}`); assert.ok(see.under <= 20, `${see.under}`); assert.equal(see.broke.size, 0);
+});
+
+test("INNER_TWO a market in two requests, one of which gets -32603 every time: after the first time it is asked once, the other's answer does not make it forget", T, async (c) => {
+  const s = new Sim(12); s.slotMs = [400, 400]; const p = await s.market("T0", 200_000), seats = Array.from({ length: 60 }, () => s.sit(p, 100, true, 9_000)), bad = seats[59].pfl.toBase58(), times: number[] = [];
+  s.saver([s.node({ also: (m, a) => { if (m !== "getMultipleAccounts" || !a[0].some((k: any) => k.toBase58() === bad)) return undefined; times.push(s.t); throw inner(); } })], { perMin: 120, as: Helper }); await s.run(600);
+  const runs: number[] = []; for (const [i, t] of times.entries()) if (i && t - times[i - 1] < 2_000) runs[runs.length - 1]++; else runs.push(1);
+  c.diagnostic(`asked ${times.length} times, in runs of ${runs.join(", ")}`); assert.ok(runs.length >= 5); assert.ok(Math.max(...runs.slice(2)) <= 2, `${runs}`);
 });
