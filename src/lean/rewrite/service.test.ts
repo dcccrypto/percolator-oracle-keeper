@@ -5,11 +5,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { Keypair } from "@solana/web3.js";
 import { Connection } from "@solana/web3.js";
 import { patient, watchUrl } from "./main.js";
 import { Watch } from "./watch.js";
+import { wsNode } from "./e2e/wsnode.js";
 
 const ROOT = path.resolve(import.meta.dirname, "../../.."), key = () => Keypair.generate().publicKey.toBase58();
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "lean-rewrite-")), manifest = (o: Record<string, unknown> = {}) => { const f = path.join(dir(), "manifest.json"); fs.writeFileSync(f, JSON.stringify({ network: "devnet", coreRules: "rewrite-v1", genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", dex: key(), programs: { percolator: { id: key() } }, markets: {}, ...o }, null, 1)); return f; };
@@ -60,4 +61,46 @@ test("a websocket that is refused is opened again less and less often, and every
   const on = new Map<string, () => void>(), ws: any = { on: (e: string, f: () => void) => on.set(e, f), reconnect_interval: 1_000 }; patient({ _rpcWebSocket: ws } as any); const seen: number[] = []; for (let i = 0; i < 8; i++) { on.get("error")!(); seen.push(ws.reconnect_interval); }
   assert.deepEqual(seen, [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]); on.get("open")!(); assert.equal(ws.reconnect_interval, 1_000);
   const real = new Connection("http://127.0.0.1:1") as any; assert.equal(typeof real._rpcWebSocket.on, "function"); assert.equal(real._rpcWebSocket.reconnect_interval, 1_000); assert.doesNotThrow(() => patient({} as any));
+});
+test("a node that takes the websocket and cuts it at once does not stop the process", async () => {
+  const run = (...a: string[]) => new Promise<string>((ok) => execFile(process.execPath, ["--import", "tsx/esm", path.join(import.meta.dirname, "e2e/cut.ts"), ...a], { timeout: 60_000 }, (_, out) => ok(out))), [now, bare] = await Promise.all([run(), run("bare")]);
+  assert.match(now, /^alive after 3 sockets/); assert.match(bare, /^HANGS/, "without our pause it does"); assert.equal(typeof (new Connection("http://127.0.0.1:1") as any)._rpcWebSocket.call, "function");
+});
+/** our websocket with the two price subscriptions, at the node of e2e/wsnode.ts; `seen` are the prices that reached the watch, in the order they came */
+async function watching(refuse: number, end: "hangUp" | "close" | undefined, then: (seen: string[], asked: () => number, soonest: () => number) => Promise<void>) {
+  const node = await wsNode(refuse, end), c = patient(new Connection("http://127.0.0.1:1", { wsEndpoint: node.url, commitment: "processed" })), seen: string[] = [], said = console.error; console.error = () => undefined;
+  const push = Keypair.generate().publicKey, one = Keypair.generate().publicKey;
+  try { new Watch({ conn: c, push, now: () => 0, log: () => undefined, hit: (k, a) => seen.push(`${k === push.toBase58() ? "feeds" : "one"} ${a.slot}`) }).keep([one]); await then(seen, node.asked, node.soonest); }
+  // a client left behind asks no more: without the pause it would do so for ever and take the rows after this one with it
+  finally { const ws = (c as any)._rpcWebSocket; ws.call = () => new Promise(() => undefined); ws.reconnect = false; ws.socket?.close(); node.stop(); console.error = said; }
+}
+const until = async (ok: () => boolean) => { for (const end = Date.now() + 5_000; !ok() && Date.now() < end;) await new Promise((r) => setTimeout(r, 20)); };
+const both = (seen: string[], when: string) => { for (const of of ["feeds", "one"]) assert.deepEqual(seen.filter((x) => x.startsWith(of)), [`${of} 1`, `${of} 2`], `${of}, ${when}`); };
+test("a price that is read together with the answer is not lost: at the first ask, after a refused one, and when the node hangs up behind it", async () => {
+  for (const [refuse, end] of [[0, undefined], [2, undefined], [0, "hangUp"]] as const) await watching(refuse, end, async (seen, asked) => {
+    await until(() => seen.length >= 4); both(seen, `after ${refuse} refused, ${end}`);
+    if (end) assert.equal(asked(), 2, "the prices came over the socket that hung up, not over a new one");
+  });
+});
+test("a subscription refused just before the node closes the socket cleanly is asked again on the next one", async () => {
+  await watching(2, "close", async (seen) => { await until(() => seen.length >= 4); both(seen, "over the next socket"); });
+});
+test("a node that refuses every subscription is asked again at a pace, each one 250 ms after its own refusal", async () => {
+  await watching(Infinity, undefined, async (_, asked, soonest) => {
+    await new Promise((r) => setTimeout(r, 1_500)); assert.ok(asked() >= 4 && asked() <= 30, `asked ${asked()} times in 1.5 s`); assert.ok(soonest() >= 240, `asked again after ${Math.round(soonest())} ms`);
+  });
+});
+test("only a failed ask is held back, each for its own 250 ms; calls and prices are left as web3.js has them", async () => {
+  const call = () => undefined, tell = () => undefined, subs: Record<string, { state: string }> = {}; let rounds = 0;
+  const conn: any = { _rpcWebSocket: { on: () => undefined, call }, _rpcWebSocketConnected: true, _subscriptionsByHash: subs, _handleServerNotification: tell, _setSubscription: (h: string, next: { state: string }) => { subs[h] = next; }, _updateSubscriptions: async () => { rounds++; } };
+  patient(conn); assert.equal(conn._rpcWebSocket.call, call, "one step more and the price that comes with the answer is dropped"); assert.equal(conn._handleServerNotification, tell, "a price held back can meet an id that the node has given again");
+  const set = (h: string, state: string) => conn._setSubscription(h, { state }), sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  for (const h of ["a", "b", "off", "gone"]) subs[h] = { state: "pending" };
+  set("a", "subscribing"); assert.equal(subs.a!.state, "subscribing"); set("b", "subscribing"); set("b", "subscribed"); assert.equal(subs.b!.state, "subscribed", "an ask that worked is not held");
+  subs.off = { state: "unsubscribing" }; subs.gone = { state: "subscribing" };
+  set("a", "pending"); set("gone", "pending"); await sleep(100); set("off", "subscribed"); subs.gone = { state: "pending" }; const closed = subs.gone;
+  assert.deepEqual([subs.a!.state, subs.off!.state, rounds], ["subscribing", "unsubscribing", 0], "too early");
+  await sleep(200); assert.deepEqual([subs.a!.state, subs.off!.state, rounds], ["pending", "unsubscribing", 1], "each has its own time");
+  await sleep(150); assert.deepEqual([subs.off!.state, rounds], ["subscribed", 2]); assert.equal(subs.gone, closed, "the close has said what it is");
+  conn._rpcWebSocketConnected = false; subs.a = { state: "subscribing" }; set("a", "pending"); assert.equal(subs.a.state, "pending", "what a close says is not held");
 });
