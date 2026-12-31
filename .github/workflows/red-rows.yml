@@ -1,0 +1,40 @@
+# Throwaway proof, not for merging: each commit's rows on the commit before it (must fail) and on itself (must pass).
+name: red-rows
+on:
+  push:
+    branches: ['red/**']
+permissions:
+  contents: read
+jobs:
+  rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with: { version: 10.33.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 25.6.1, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: rows
+        env:
+          TSX_DISABLE_CACHE: "1"
+        run: |
+          F=src/lean/pushfeed; bad=0
+          pnpm exec tsc --noEmit || bad=1
+          stage() { # name, commit before, commit, row files...
+            name=$1 prev=$2 c=$3; shift 3
+            for side in without with; do
+              if [ $side = without ]; then git checkout -q -f "$prev"; git checkout -q "$c" -- "$@"; else git checkout -q -f "$c"; fi
+              echo "=================== $name $side ($(git rev-parse --short HEAD))"
+              if node --import tsx/esm --test --test-reporter=spec "$@"; then got=pass; else got=fail; fi
+              git reset -q --hard
+              echo "RESULT $name $side: $got"
+              if [ $side = without ] && [ $got != fail ]; then bad=1; fi
+              if [ $side = with ] && [ $got != pass ]; then bad=1; fi
+            done
+          }
+          stage C2 d44e04f9 88e66596 $F/ours.test.ts $F/misc.test.ts src/lean-orders-feed.test.ts
+          stage C3 88e66596 32ae5814 $F/user-feeds.test.ts $F/misc.test.ts
+          exit $bad
