@@ -174,10 +174,10 @@ Nothing here decides whether somebody is served. A restart loses nothing.
 | field | what for |
 |---|---|
 | `Reader.rows`, `Reader.marks`, `Reader.pools` | the newest answer about each portfolio, seat and market; never an older one |
-| `Reader.places` | where the accounts of a market are: they never change |
+| `Reader.places` | where the accounts of a market are: they change only if a closed market is launched again at the same address |
 | `Reader.slot`, `Reader.slotMs`, `Reader.moved` | the newest slot of its node, when that grew last, and whether it ever did |
 | `Reader.means` | markets of a request that failed and had got a -32603: a later request with one of them is split at once on a -32603, until a look in which that market got none and a request with it was answered (`AW6_F4_INNER`) |
-| `Reader.cfgs`, `Reader.others`, `Reader.sought` | the configs of our launcher for our exchange and those for another one; when the record of a market was asked for last |
+| `Reader.cfgs`, `Reader.others`, `Reader.sought`, `Reader.aged` | the configs of our launcher for our exchange and those for another one; when the record of a market was asked for last; markets with positions whose market number moved past the record we knew |
 | `Reader.read`, `Reader.shown`, `Reader.whole` | when all of a market was read last, by itself, and when its seats added up |
 | `Reader.listed`, `Reader.listMs`, `Reader.listing`, `Reader.more` | when all seats were listed; one list at a time; a market whose price has to be asked for in a second look |
 | `Reader.empty` | the markets without a position, as last read |

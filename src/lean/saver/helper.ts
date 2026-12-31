@@ -21,7 +21,7 @@ import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLaun
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
 import { STUCK_MS } from "./lanes.js";
-import { BEHIND, type Rec } from "./reader.js";
+import { BEHIND, newerRec, type Rec } from "./reader.js";
 import { Saver } from "./saver.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
@@ -52,7 +52,12 @@ export class Helper extends Saver {
     const all = await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows);
     // (a record never goes away: a list without one that we know, or with fewer than the launcher counts, is short. What it shows is taken all the same)
     if (this.complete(all)) { this.shortMs = null; this.onward = 0; } else { this.shortMs ??= this.now; this.say("short", `LIST short: ${all.length} markets, the launcher counts ${this.told}`); }
-    for (const x of all) if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(x.market.toBase58(), x);
+    for (const [k, x] of this.take(all)) {
+      const cur = this.places.get(k), had = this.records.get(k);
+      if ((cur && newerRec(cur, x)) || (had && !newerRec(x, had))) continue;
+      if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(k, x);
+      else this.records.delete(k);
+    }
     if (this.shortMs !== null && this.now - this.shortMs >= ASK_MS) this.onward = await this.better();
   }
   /** as many as the launcher counts, and every one that we know */
