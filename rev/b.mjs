@@ -1,0 +1,9 @@
+/** table 4: what the library reads of each version of a transaction */
+import http from "node:http"; import { Connection, Keypair } from "@solana/web3.js";
+const k = Keypair.generate().publicKey.toBase58(), h = Keypair.generate().publicKey.toBase58();
+const s = http.createServer((q, r) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => { const j = JSON.parse(t), most = j.params[1].maxSupportedTransactionVersion, version = s.v; r.setHeader("content-type", "application/json");
+  if (typeof version === "number" && version > most) return r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, error: { code: -32015, message: `Transaction version (${version}) is not supported by the requesting client.` } }));
+  r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result: { slot: 5, blockTime: 1, version, meta: { err: null, fee: 5000, preBalances: [1], postBalances: [1], innerInstructions: [], logMessages: [] }, transaction: { signatures: ["1".repeat(64)], message: { header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0 }, accountKeys: [k], recentBlockhash: h, instructions: [], ...(version === "legacy" ? {} : { addressTableLookups: [] }), ...(version === 1 ? { transactionConfig: {}, config: {} } : {}) } } } })); }); });
+await new Promise((ok) => s.listen(0, "127.0.0.1", ok)); const c = new Connection(`http://127.0.0.1:${s.address().port}`);
+for (const v of ["legacy", 0, 1, 2]) { s.v = v; try { const x = await c.getTransaction("1".repeat(88), { commitment: "confirmed", maxSupportedTransactionVersion: 1 }); console.log(`E version ${v}: read, ${x.transaction.message.constructor.name}, first key right ${x.transaction.message.staticAccountKeys[0].toBase58() === k}, signers ${x.transaction.message.header.numRequiredSignatures}`); } catch (e) { console.log(`E version ${v}: code ${e.code} ${String(e.message).slice(0, 160)}`); } }
+s.close(); process.exit(0);
