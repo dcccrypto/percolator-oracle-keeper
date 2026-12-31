@@ -166,7 +166,7 @@ What is worse than before, all of it only where the price lives at least 9,000 s
 
 The age of a price is that of the last agreement (`aggTime` of the feed), not that of the posts: a pusher keeps only its last post, so the posts can all be newer than what they agreed on (`AW10_AGREED`).
 
-Op 23 closes what a side is worth above half of the pool's money; while the agreed price is more than 1 % from the mark, only what is above all of it. Saver and outsider count the same way, so op 22 waits for op 23 only when it does something (`WORK_TWO`, `AW3_WORLD_05`).
+Op 23 closes what a side is worth above half of the pool's money; while the agreed price is more than 1 % from the mark, only what is above all of it, but from a day after a pool's end on again what is above half. Saver and outsider count the same way, so op 22 waits for op 23 only when it does something (`WORK_TWO`, `AW3_WORLD_05`).
 
 The FeedRelay has to be told once which RiskController it belongs to (`setControl`, after `initRelayRoot`), else it refuses every mark of a market with positions (984). It takes the RiskController of c40 or later only.
 
