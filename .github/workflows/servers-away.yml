@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: keeper, persist-credentials: false }
       - uses: actions/checkout@v4
-        with: { repository: dcccrypto/percolator-oracle-keeper, ref: f742b09dacc8a36f42c14988709e3d26751cb7a3, path: feed, persist-credentials: false }
+        with: { repository: dcccrypto/percolator-oracle-keeper, ref: b33f2793a0d67e6973ca41fb60b860fa07863728, path: feed, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { repository: dcccrypto/percolator-lean, ref: f3bdb8cd6408c82b5cf234c5bcb917e257c33754, path: lean, persist-credentials: false }
       - uses: actions/checkout@v4
@@ -39,7 +39,7 @@ jobs:
         run: |
           (cd keeper && npx --yes pnpm@10.33.0 install --frozen-lockfile)
           (cd feed && npx --yes pnpm@10.33.0 install --frozen-lockfile)
-          (cd lean/companions && npm ci --no-audit --no-fund)
+          (cd lean/companions && npm ci --no-audit --no-fund && npx esbuild orders-server/server.ts --bundle --platform=node --format=esm --packages=external --log-level=warning --outfile=orders-server.mjs)
           (cd page && npx --yes pnpm@9 install --frozen-lockfile)
       - name: Chain
         run: |
