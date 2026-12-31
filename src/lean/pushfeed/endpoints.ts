@@ -11,11 +11,15 @@ export interface PusherConn {
   getLatestBlockhashAndContext?(commitment?: Commitment): Promise<{ context: { slot: number }; value: { blockhash: string; lastValidBlockHeight: number } }>;
   sendRawTransaction(raw: Buffer | Uint8Array, o?: { skipPreflight?: boolean; maxRetries?: number }): Promise<string>;
   getSignatureStatuses(sigs: string[]): Promise<{ value: (SignatureStatus | null)[] }>;
-  /** the node that answers seems to be behind: it named this slot. Is another one further on? (EndpointRing) */
-  behind?(slot: number): Promise<void>;
+  /** the node that answers seems to be behind: this is the chain's time (unix s) in its answer. Is another one later? (EndpointRing) */
+  behind?(sec: number): Promise<void>;
 }
-/** a node so many slots behind another one is left for it: about 10 s, a third of the age that the program takes a price at */
-export const FAR_SLOTS = 30;
+/** another node takes over when the chain's time in its answer is so many seconds later: a third of the age that the program takes a price at */
+export const FAR_SEC = 10;
+/** an answer of another node is waited for so long */
+export const ASK_MS = 5_000;
+/** the chain's time in the bytes of its clock account */
+export const unixOf = (a: AccountInfo<Buffer> | null | undefined): number | undefined => (a && a.data.length >= 40 ? Number(a.data.readBigInt64LE(32)) : undefined);
 /** and that is looked at so often at most: a wrong clock of our own, or a chain that stands, is no fault of the node and may last */
 export const COMPARE_MS = 30_000;
 export const MAINNET_GENESIS = GENESIS_HASH.mainnet, DEVNET_GENESIS = GENESIS_HASH.devnet;
@@ -29,7 +33,9 @@ export function expectedGenesis(override?: string): string {
 
 export class EndpointRing implements PusherConn {
   private i = 0; private fails = 0; private conns: PusherConn[]; private comparedAt = -Infinity;
-  constructor(private urls: string[], private expected: string, private getGenesis: (url: string) => Promise<string>, private make: (url: string) => PusherConn = (u) => new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true }), private log: (l: string) => void = () => {}, private sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), private compareMs = COMPARE_MS) {
+  /** after failed calls: how far from the one in use the next one to be asked is */ private step = 1;
+  /** questions to other nodes that have no answer yet */ private readonly open = new Map<string, Promise<unknown>>();
+  constructor(private urls: string[], private expected: string, private getGenesis: (url: string) => Promise<string>, private make: (url: string) => PusherConn = (u) => new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true }), private log: (l: string) => void = () => {}, private sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), private compareMs = COMPARE_MS, private askMs = ASK_MS) {
     if (!urls.length) throw new Said("no rpc endpoint");
     this.conns = urls.map((u) => this.make(u));
   }
@@ -44,24 +50,34 @@ export class EndpointRing implements PusherConn {
     for (let i = 0; i < this.urls.length; i++) if (!(await this.genesisOk(i, 6))) throw new Said(`refusing to run: rpc endpoint #${i} does not report the expected devnet genesis (or is unreachable)`);
   }
   get index() { return this.i; }
+  /** `none` when the answer does not come in `askMs`, or is an error. While one question is open, the same is not sent again: who asks then waits for that one */
+  private inTime<T>(what: string, ask: () => Promise<T>, none: T): Promise<T> {
+    let a = this.open.get(what) as Promise<T> | undefined;
+    if (!a) this.open.set(what, (a = Promise.resolve().then(ask).catch(() => none).finally(() => this.open.delete(what))));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([a, new Promise<T>((r) => { timer = setTimeout(() => r(none), this.askMs); })]).finally(() => clearTimeout(timer));
+  }
+  private shown(i: number): Promise<boolean> { return this.inTime(`genesis ${i}`, () => this.genesisOk(i), false); }
   private async call<T>(f: (c: PusherConn) => Promise<T>): Promise<T> {
     try { const r = await f(this.conns[this.i]!); this.fails = 0; return r; }
     catch (e) {
       this.fails++;
       if (this.fails >= 2 && this.urls.length > 1) {
-        const next = (this.i + 1) % this.urls.length;
-        if (await this.genesisOk(next)) { this.i = next; this.fails = 0; this.log(`PFP RPC switch endpoint=#${next}`); } else this.log(`PFP RPC no-switch endpoint=#${next} (does not report the devnet genesis, or unreachable)`);
+        const next = (this.i + this.step) % this.urls.length;
+        if (await this.shown(next)) { this.i = next; this.fails = 0; this.step = 1; this.log(`PFP RPC switch endpoint=#${next}`); }
+        else { this.step = (this.step % (this.urls.length - 1)) + 1; this.log(`PFP RPC no-switch endpoint=#${next} (does not report the devnet genesis, or unreachable)`); } // the one after it is asked next time
       }
       throw e;
     }
   }
-  /** A node that has stopped following the chain answers every call, so no call fails. Only another node can tell it from a chain that stands or a clock of ours that is wrong: the first one that is further on takes over */
-  async behind(slot: number): Promise<void> {
+  /** A node that has stopped following the chain answers every call, so no call fails. Only another node can tell it from a chain that stands or a clock of ours that is wrong: the first one that shows a later time of the chain takes over.
+   * The slot that a node names beside its answer is not asked about: a node that names too high a one would be taken, and never left */
+  async behind(sec: number): Promise<void> {
     const t = performance.now(), from = this.i; if (this.urls.length < 2 || t - this.comparedAt < this.compareMs) return; this.comparedAt = t;
     for (let k = 1; k < this.urls.length; k++) {
-      const next = (from + k) % this.urls.length; let at = 0; try { at = (await this.conns[next]!.getMultipleAccountsInfoAndContext([SYSVAR_CLOCK_PUBKEY], "confirmed")).context.slot; } catch { continue; }
-      if (at - slot < FAR_SLOTS || !(await this.genesisOk(next))) continue;
-      if (this.i === from) { this.i = next; this.fails = 0; this.log(`PFP RPC switch endpoint=#${next} (#${from} is ${at - slot} slots behind it)`); } return;
+      const next = (from + k) % this.urls.length, at = await this.inTime(`clock ${next}`, async () => unixOf((await this.conns[next]!.getMultipleAccountsInfoAndContext([SYSVAR_CLOCK_PUBKEY], "confirmed")).value[0]), undefined);
+      if (at === undefined || at - sec < FAR_SEC || !(await this.shown(next))) continue;
+      if (this.i === from) { this.i = next; this.fails = 0; this.step = 1; this.log(`PFP RPC switch endpoint=#${next} (#${from} is ${at - sec} s behind it)`); } return;
     }
   }
   getMultipleAccountsInfoAndContext(k: PublicKey[], c?: Commitment) { return this.call((x) => x.getMultipleAccountsInfoAndContext(k, c)); }
