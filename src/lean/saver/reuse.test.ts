@@ -117,9 +117,9 @@ for (const [name, what] of [["LAMPORTS", lamports], ["OTHER_DEX", market(1n, { d
 // (100 seats without their owners, or 60 with them, are more than one request holds)
 for (const [name, n, how] of [["WITHOUT_OWNERS", 100, 1], ["WITH_OWNERS", 60, 2]] as const)
   for (const [of, what] of [["LAMPORTS", lamports], ["OTHER_DEX", market(1n, { dex: other })]] as const) {
-    test(`REUSE_SPLIT_${name}_${of} traders in two requests, all gone: forgotten, and the market is quiet from the next look on`, async () => {
+    test(`REUSE_SPLIT_${name}_${of} traders in two requests, all gone: each is asked once, they are forgotten, and the market is read in that look`, async () => {
       const t = await held(); many(t, n); t.now.market = what; t.now.closed = true;
-      const first = t.now.asked; await lookAll(t, how); assert.ok(t.now.asked > first);
+      const first = t.now.asked, was = t.z.read.get(k).slot; assert.equal(await lookAll(t, how), 100, "the pause between two requests, and no more"); assert.equal(t.now.asked - first, 2); assert.ok(t.z.read.get(k).slot > was);
       assert.equal(t.z.rows.size, 0); assert.equal(t.z.pools.has(k), false);
       const asked = t.now.asked; assert.equal(await lookAll(t, how), 0); assert.equal(t.now.asked - asked, 1);
     });
@@ -133,10 +133,12 @@ for (const [name, n, how] of [["WITHOUT_OWNERS", 100, 1], ["WITH_OWNERS", 60, 2]
 test("REUSE_NOT_ASKED traders whom a request did not ask for still count: something else at the address is not believed over them", async () => {
   const t = await held(), time = t.z.o.nodes.clock as Time, pool = t.z.pools.get(k), { p } = t.z.rows.get(K("long").toBase58()), far = PublicKey.unique();
   for (const r of t.z.rows.values()) r.at = 1e9; // read last, so the others go first and no request has room for them
-  for (let i = 0; i < 60; i++) { const key = PublicKey.unique().toBase58(); t.z.rows.set(key, { p: { ...p, key, owner: PublicKey.unique(), legs: p.legs.map((l: { market: PublicKey }) => ({ ...l, market: far })) }, slot: 1e9, at: -1 }); }
+  for (let i = 0; i < 60; i++) { const key = PublicKey.unique().toBase58(); t.z.rows.set(key, { p: { ...p, key, owner: PublicKey.unique(), legs: p.legs.map((l: { market: PublicKey }) => ({ ...l, market: far })) }, slot: t.z.slot, at: -1 }); }
   t.z.places.set(far.toBase58(), { ...t.z.places.get(k), market: far });
-  t.now.market = lamports; t.now.show.set(K("short").toBase58(), flat("short")); await time.drive(t.z.see(() => 0)); // (the pool is asked for with the market, and holds nothing now; `long` is not asked for)
-  assert.equal(t.z.pools.get(k), pool); assert.ok(t.z.rows.has(K("long").toBase58()));
+  t.z.rows.delete(K("short").toBase58()); // (so no request asks for any trader of this market: the pool's account is asked for, and it is nobody's row here)
+  t.now.show.set(far.toBase58(), lamports); // (the other market is closed and its traders are gone, so that nothing about it asks for another answer)
+  const asked = t.now.asked; t.now.market = lamports; await time.drive(t.z.see(() => 0));
+  assert.ok(t.now.asked - asked > 1, "nobody who was asked for is gone: another answer is asked for"); assert.equal(t.z.pools.get(k), pool); assert.ok(t.z.rows.has(K("long").toBase58()));
 });
 
 test("REUSE_LATER_EMPTY a later empty market is not believed over an answer that shows traders holding there", async () => {
