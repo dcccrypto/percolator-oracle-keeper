@@ -30,15 +30,18 @@ export function watchUrl(env: Env, cluster: string): string | null {
 }
 
 /** web3.js opens a refused websocket again every second, for ever, and the refusals count against our address: here the pause of that retry doubles, up to a minute, until it opens.
- * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So after a call has failed,
- * web3.js's next round over its subscriptions starts 250 ms later: timers run, and the news that the socket is closed can come. A round whose socket has closed meanwhile is dropped: the next open, or a clean close, starts its own.
- * The call itself and the prices are left to web3.js. One step more on the call, and it drops without a word a first price that was read together with the answer; a price held back can meet an id that the node has given again */
+ * And it asks for a subscription again the moment that fails. On a socket that a node takes and cuts at once calls fail without waiting, so that can go round for ever and no timer of the process runs again. So a failed ask is held back:
+ * the one change by which web3.js puts that subscription back to be asked (or, after a failed unsubscribe, back to subscribed) is made 250 ms later, unless web3.js has changed the subscription meanwhile (the socket closed). Timers run,
+ * and the news of a closed socket can come. The call itself and the prices are left to web3.js: one step more on the call and it drops, without a word, a first price read together with the answer; a price held back can meet an id that the node
+ * has given again */
 export function patient(conn: Connection): Connection {
   const c = conn as any, ws = c._rpcWebSocket, first = 1_000; if (typeof ws?.on !== "function") return conn; let ms = first; const set = (x: number) => { ms = ws.reconnect_interval = x; };
-  if (typeof ws.call === "function" && typeof c._updateSubscriptions === "function") {
-    const call = ws.call.bind(ws), round = c._updateSubscriptions.bind(c); let after = 0;
-    ws.call = (...a: unknown[]) => { const sent = call(...a); sent.catch(() => { after = performance.now() + 250; }); return sent; };
-    c._updateSubscriptions = () => { const left = after - performance.now(), socket = c._rpcWebSocketGeneration; return left <= 0 ? round() : new Promise((ok) => setTimeout(ok, left)).then(() => (socket === c._rpcWebSocketGeneration ? round() : undefined)); };
+  if (typeof c._setSubscription === "function") {
+    const set = c._setSubscription.bind(c);
+    c._setSubscription = (hash: string, next: { state: string }) => {
+      const now = c._subscriptionsByHash[hash], failed = c._rpcWebSocketConnected && ((now?.state === "subscribing" && next.state === "pending") || (now?.state === "unsubscribing" && next.state === "subscribed"));
+      if (!failed) set(hash, next); else setTimeout(() => { if (c._subscriptionsByHash[hash] === now) { set(hash, next); void c._updateSubscriptions(); } }, 250);
+    };
   }
   ws.on("error", () => set(Math.min(60_000, ms * 2))); ws.on("open", () => set(first)); return conn;
 }
