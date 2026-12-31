@@ -48,6 +48,8 @@ const MAX_KEYS_PER_READ = 100;
 export const PENDING_MAX = 1_000, PENDING_TTL_SEC = 900, RETRY_PER_POLL = 200;
 /** wake memos waiting for their signer check, and checks (one getTransaction each) per poll */
 export const WAKES_MAX = 500, WAKE_CHECKS_PER_POLL = 20;
+/** a failed read that took this long ends the round's reading: a node that hangs or holds us back is asked once, and the markets are not kept waiting */
+const SLOW_READ_SEC = 3;
 const PAGES_PER_POLL = 20;
 
 export const feedLogAddress = (program: PublicKey, set: PublicKey): PublicKey => PublicKey.findProgramAddressSync([Buffer.from(FEED_LOG_SEED), set.toBuffer()], program)[0];
@@ -295,7 +297,8 @@ export class UserFeeds {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1 }); } catch (e) { failed ??= e; this.unread.set(w, ++this.reads); continue; } // a stranger's may be of a version that cannot be read: the others are still looked at
+      const asked = this.nowSec();
+      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 1 }); } catch (e) { failed ??= e; this.unread.set(w, ++this.reads); if (this.nowSec() - asked >= SLOW_READ_SEC) break; continue; } // a stranger's may be of a version that cannot be read: the others are still looked at
       if (!tx) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;

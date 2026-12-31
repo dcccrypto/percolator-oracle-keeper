@@ -622,3 +622,23 @@ test("the list: whatever a node leaves out, for however long: a robot without on
   }
   console.log(`worlds ${from} to ${to}: ${n.started} started and served everybody; not started: ${n.short} the log and the feeds differ, ${n.half} it may be half full, ${n.node} the node refused; ${n.full} of the houses were half full or more`); assert.ok(n.started > (to - from) / 10 && n.short > (to - from) / 20 && n.half > (to - from) / 5);
 });
+
+test("a node that hangs on getTransaction holds a round for one such read, not for all twenty", async () => {
+  const { chain, clock, uf } = setup(), e = chain.create(); await uf.poll();
+  clock.sec += AWAKE_SEC + 1; await uf.poll();
+  for (let i = 0; i < 30; i++) chain.send(memoText({ pf: 1, op: "wake", f: e.f }), clock.sec, Keypair.generate().publicKey);
+  let reads = 0; chain.getTransaction = (async () => { reads++; clock.sec += 30; throw new Error("request timed out"); }) as never;
+  await uf.poll().catch(() => {}); assert.equal(reads, 1);
+});
+
+test("and the admin's wake is still reached, round by round, when the node hangs on a stranger's", async () => {
+  const { chain, clock, uf } = setup(), e = chain.create(); await uf.poll();
+  clock.sec += AWAKE_SEC + 1; await uf.poll();
+  const theirs = new Set<string>(), wake = (at: number, signer?: PublicKey) => chain.send(memoText({ pf: 1, op: "wake", f: e.f }), at, signer), base = chain.getTransaction.bind(chain);
+  for (let i = 0; i < 3; i++) theirs.add(wake(clock.sec - 1, Keypair.generate().publicKey));
+  wake(clock.sec - 2);
+  for (let i = 0; i < 3; i++) theirs.add(wake(clock.sec - 3, Keypair.generate().publicKey));
+  chain.getTransaction = (async (sig: string) => { if (theirs.has(sig)) { clock.sec += 30; throw new Error("request timed out"); } return base(sig); }) as never;
+  for (let i = 0; i < 8 && !feeds(uf).length; i++) await uf.poll().catch(() => {});
+  assert.deepEqual(feeds(uf), [e.f]);
+});
