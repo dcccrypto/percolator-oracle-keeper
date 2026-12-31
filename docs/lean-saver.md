@@ -28,6 +28,14 @@ Only what does not have to be believed is asked of the other nodes too: a transa
 
 Two savers, and the workers of one, do the same work several times; the program refuses or leaves out all but the first. That costs fees and nothing else (see "What it costs").
 
+### A pool that has ended
+The creator of a locked pool gives a public notice, and 7 days later the pool ends (`docs/creator-lock.md` of percolator-lean). `Pool.ended` says so by the clock of the answer. From then on, until nobody holds anything there:
+- **Saver:** op 22 for every seat, up to 7 in a transaction, while the mark is within 1 % of the source, or together with our next mark when that brings it there. No liquidation fee is taken then. A seat that is still open after `END_SLOTS` (100) is asked for every `END_ASK` (12) only: op 22 leaves a seat out without an error, and each try costs a fee. When it does not get empty for `LATE` slots, the losses that are not booked yet are booked (Core's Refresh, the pool's too). Seats of running pools that are under their line weigh 8 times as much in the draw.
+- **Helper:** clears units that are worth no contract and the records behind them, pays out the last fees from 1 cent on, and starts the wind-down when the price is older than the market allows.
+- **The mark goes on as before** as long as somebody holds a position.
+
+How fast (`e2e/ended.test.ts`): the numbers of each case are in the output of the run.
+
 ## What it promises
 > Whatever strangers do, and whatever all nodes of a saver but one do, a pool past its stop has one of its winners marked or closed within **75 slots**, always, and seats under their line are closed.
 

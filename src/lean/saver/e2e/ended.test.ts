@@ -1,0 +1,59 @@
+/** Pools whose creator's lock has ended (docs/creator-lock.md of percolator-lean): the saver closes every seat that is left, then the creator takes the pool's money. On the programs of the first update. */
+import assert from "node:assert/strict";
+import { Keypair, SystemProgram } from "@solana/web3.js";
+import { missingPush } from "../../rewrite/e2e/pushworld.js";
+import { LOCKED, test } from "../../rewrite/e2e/world.js";
+import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { deriveDexVault, refreshPortfolio } from "../../rewrite/vendor/core2/index.js";
+import { deriveRcPda, lockEnded, lockOf, lpWithdraw, notice } from "../../rewrite/vendor/companions/risk.js";
+import { Helper } from "../helper.js";
+import { Sim, U, crankOf, type Habit } from "./sim.js";
+
+const T = { skip: missingPush, timeout: 900_000 }, DAY = 86_400_000;
+/** a market whose creator holds every key of its pool, as the site makes it */
+async function locked(s: Sim, name: string, money: number, buffer = 5_000): Promise<Pool> {
+  const { w } = s, f = w.pushFeed(name, U), l = w.launchUser(f), who = l.creator.publicKey; w.set(who, Buffer.alloc(0), SystemProgram.programId, 10_000_000_000);
+  for (let i = 0; i < 40 && w.M(l.market).markPrice === 0n; i++) { await s.run(5); w.send([crankOf(w, l)]); }
+  w.buffer(l.market, BigInt(buffer) * U); const p = w.pool(l, BigInt(money) * U, { riskAuth: who, lpAuth: who }); assert.deepEqual(lockOf(w.get(p.cfg)!.data), { end: null }, "born locked"); return p;
+}
+const says = (s: Sim, p: Pool) => s.w.must([notice(s.w.ids.risk_controller, { cfg: p.cfg, creator: p.l.creator.publicKey })], [p.l.creator]);
+/** time goes by without slots, as if nobody had looked; the servers agree again at once */
+const later = async (s: Sim, days: number, post = true) => { s.w.ms += days * DAY; await s.run(1); if (post) for (const f of s.w.feeds) if (f.live) s.w.post(f, f.price); };
+const ended = (s: Sim, p: Pool) => lockEnded(s.w.get(p.cfg)!.data, s.w.unix), left = (s: Sim, l: readonly Seat[]) => l.filter((x) => s.open(x)).length;
+/** the creator takes everything; gives back the refusal, or what is left */
+function takes(s: Sim, p: Pool): number | string | null {
+  const { w } = s, P = w.ids, to = Keypair.generate().publicKey, b = Buffer.alloc(165), lp = w.P(p.lp); w.mint.toBuffer().copy(b, 0); p.l.creator.publicKey.toBuffer().copy(b, 32); b[108] = 1; w.set(to, b, TOKEN_PROGRAM_ID);
+  const r = w.send([...(lp.legs.length ? [refreshPortfolio(P.percolator, { dex: w.dex.publicKey, portfolio: p.lp.pfl, markets: [p.l.market] })] : []), lpWithdraw(P.risk_controller, { cfg: p.cfg, percolator: P.percolator, dex: w.dex.publicKey, lpPortfolio: p.lp.pfl, rcPda: deriveRcPda(P.risk_controller, p.cfg)[0], lpAuth: p.l.creator.publicKey, destTok: to, mint: w.mint, vault: deriveDexVault(P.percolator, w.dex.publicKey)[0], tokenProgram: TOKEN_PROGRAM_ID, market: p.l.market, amount: lp.capital })], [p.l.creator]);
+  return r.ok ? "paid" : (r.code as any);
+}
+/** longs and shorts of many sizes, more of the first */
+const crowd = (s: Sim, p: Pool, n: number, usd = (i: number) => 20 + 37 * i) => Array.from({ length: n }, (_, i) => s.sit(p, usd(i), i % 3 !== 2, 5_000));
+
+test("ENDED_ALL nobody is closed before the end; from it on every seat is, near the mark, and the creator gets the pool", T, async (c) => {
+  const s = new Sim(5, LOCKED), p = await locked(s, "T0", 50_000), l = crowd(s, p, 12); s.saver([s.node()]); says(s, p); await s.run(200); assert.equal(left(s, l), 12); await later(s, 6.99); await s.run(200); assert.equal(left(s, l), 12, "a quarter of an hour before the end"); assert.equal(takes(s, p), 1056);
+  const was = l.map((x) => s.money(x)); await later(s, 0.02); assert.ok(ended(s, p)); const n = await s.run(400, () => !left(s, l)); c.diagnostic(`all closed after ${n} slots`); assert.equal(left(s, l), 0); assert.ok(n <= 75, `${n}`);
+  l.forEach((x, i) => { const lost = was[i] - s.money(x), size = 20 + 37 * i; assert.ok(lost <= size * 0.0115 + 0.01, `seat ${i} of $${size} lost $${lost}`); }); assert.equal(takes(s, p), "paid");
+});
+test("ENDED_NOT_OTHERS a pool without a notice beside it keeps its seats", T, async () => {
+  const s = new Sim(6, LOCKED), p = await locked(s, "T0", 50_000), q = await locked(s, "T1", 50_000), l = crowd(s, p, 4), o = crowd(s, q, 4); s.saver([s.node()]); says(s, p); await later(s, 7.01); await s.run(300); assert.equal(left(s, l), 0); assert.equal(left(s, o), 4);
+});
+test("ENDED_300 three hundred seats, 120 requests a minute", T, async (c) => {
+  const s = new Sim(7, LOCKED); s.slotMs = [240, 240]; const p = await locked(s, "T0", 200_000), l = crowd(s, p, 300, (i) => 5 + (i % 7)), k = s.saver([s.node({ perSec: 2 })], { perMin: 120 }); await s.run(60); says(s, p); await later(s, 7.01); const n = await s.run(3_000, () => !left(s, l)); c.diagnostic(`all closed after ${n} slots, ${JSON.stringify(k.sends)}`); assert.equal(left(s, l), 0); assert.ok(n <= 1_500, `${n}`); assert.equal(takes(s, p), "paid");
+});
+const habits: [string, Habit[][]][] = [["two savers beside each other", [[{}], [{}]]], ["a node that is 35 slots behind", [[{ lag: 35 }]]], ["a node that refuses, one that is silent and one that loses", [[{ fails: 0.4 }, { hangs: 1 }, { loses: 0.5 }]]], ["a node that leaves seats out of its lists", [[{ short: 0.5 }]]]];
+for (const [name, nodes] of habits) test(`ENDED_NODES ${name}`, T, async (c) => {
+  const s = new Sim(8, LOCKED), p = await locked(s, "T0", 50_000), l = crowd(s, p, 20), k = nodes.map((h) => s.saver(h.map((x) => s.node(x)))); await s.run(60); says(s, p); await later(s, 7.01); const n = await s.run(1_500, () => !left(s, l)); c.diagnostic(`all closed after ${n} slots, ${k.map((x) => JSON.stringify(x.sends)).join(" ")}`); assert.equal(left(s, l), 0); await s.run(60); assert.equal(takes(s, p), "paid");
+});
+test("ENDED_RESTART the saver is stopped in the middle and another one starts with nothing", T, async () => {
+  const s = new Sim(9, LOCKED); s.slotMs = [240, 240]; const p = await locked(s, "T0", 100_000), l = crowd(s, p, 60, () => 20), a = s.saver([s.node({ perSec: 1 })], { perMin: 60 }); await s.run(60); says(s, p); await later(s, 7.01); await s.run(1_000, () => left(s, l) < 40); s.kill(a); const at = left(s, l); assert.ok(at > 0 && at < 60, `${at}`); await s.run(100); s.saver([s.node()]); await s.run(1_500, () => !left(s, l)); assert.equal(left(s, l), 0);
+});
+test("ENDED_AGAIN nobody can open after the end, and what is closed stays closed", T, async () => {
+  const s = new Sim(10, LOCKED), p = await locked(s, "T0", 50_000), l = crowd(s, p, 5); s.saver([s.node()]); says(s, p); await later(s, 7.01); const r = s.w.fill(l[0], true, 10n * U); assert.equal(r.ok ? "opened" : r.code, 1057); await s.run(300, () => !left(s, l)); assert.equal(left(s, l), 0); for (const x of l) assert.equal(s.w.fill(x, true, 10n * U).code, 1057); assert.equal(takes(s, p), "paid");
+});
+test("ENDED_WINS the price has gone up by 40 %: the losers pay first, then the winners get theirs", T, async (c) => {
+  const s = new Sim(11, LOCKED), p = await locked(s, "T0", 20_000), l = [s.sit(p, 3_000, true, 9_000), s.sit(p, 2_000, false, 9_000), s.sit(p, 500, false, 9_000)]; s.saver([s.node()]); says(s, p); for (let x = 1.05; x < 1.41; x += 0.05) { s.price(p, x); await s.run(150); } const was = l.map((x) => s.money(x)); await later(s, 7.01); const n = await s.run(1_500, () => !left(s, l)); c.diagnostic(`closed after ${n} slots: ${was.map((x) => x.toFixed(2)).join()} -> ${l.map((x) => s.money(x).toFixed(2)).join()}`); assert.equal(left(s, l), 0); assert.equal(takes(s, p), "paid");
+});
+test("ENDED_DEAD no price since a day: the helper starts the wind-down, and the creator gets the pool", T, async (c) => {
+  const s = new Sim(12, LOCKED), p = await locked(s, "T0", 50_000), l = crowd(s, p, 5); s.saver([s.node()]); s.saver([s.node()], { as: Helper }); await s.run(60); says(s, p); (p.l.feed as any).live = false; await later(s, 7.01, false); const n = await s.run(6_000, () => s.w.M(p.l.market).statusName !== "Active"); c.diagnostic(`wound down after ${n} slots, ${left(s, l)} seats open`); assert.equal(s.w.M(p.l.market).statusName, "WindDown"); await s.run(400); assert.equal(takes(s, p), "paid");
+});

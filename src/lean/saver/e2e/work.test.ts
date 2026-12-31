@@ -12,7 +12,7 @@ import { Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
 import { Bench, Outsider, TOLD } from "../outsider.js";
 import { Saver } from "../saver.js";
-import { ASK_SLOTS, FUND_SLOTS, LATE, UNDER_MOST, due, moneyOf, pastStop, sizeOf, standing, waits, type Pool, type Seat } from "../work.js";
+import { ASK_SLOTS, END_ASK, END_SLOTS, FUND_SLOTS, LATE, UNDER_MOST, due, moneyOf, pastStop, sizeOf, standing, waits, type Pool, type Seat } from "../work.js";
 import { prime } from "./machine.js";
 import { Sim, crankOf } from "./sim.js";
 
@@ -31,6 +31,15 @@ const money = (x: Pool, key: string, d: bigint): Pool => ({ ...x, seats: x.seats
 /** he has nothing left and owes `d` */
 const owes = (x: Pool, key: string, d: bigint): Pool => ({ ...x, seats: x.seats.map((s) => (s.p.key === key ? { ...s, p: { ...s.p, capital: 0n, legs: s.p.legs.map((l) => (mkt(l) === x.m.key ? { ...l, posPnl: -s.p.totalLockedMm - d } : l)) } } : s)) });
 const idOf = (b: Set, n: string) => Object.entries(b.who).find(([, y]) => y === n)![0], seat = (b: Set, x: Pool, n: string) => x.seats.find((y) => y.p.key === idOf(b, n))!;
+
+test("WORK_ENDED which seats of an ended pool are closed, when, and how often one is asked for", T, async () => {
+  const b = await base(), x = { ...b.x, ended: true }, { kinds } = b, mark = x.m.markPrice, all = ["under a", "under b", "under c", "under z"], at = (price: bigint, room = 0n, age = 1n) => ({ ...x, feed: { target: price, price, age, room } }), unders = (y: Pool, late = () => 0) => kinds(y, late).filter((k) => k.startsWith("under"));
+  const jobs = (y: Pool, late: number) => due(y, b.s.pins.percolator, b.s.pins.dex, b.at, (id) => (id.startsWith("under:") ? late : 0)), under = (y: Pool, late = 0) => jobs(y, late).filter((j) => j.kind === "under");
+  assert.deepEqual(kinds(b.x), [], "not ended: nobody"); assert.deepEqual(kinds(x), all, "every seat, and not the pool"); assert.deepEqual(unders(at(mark, 0n, PUSH_LIFE)), all); assert.deepEqual(unders(at(mark, 0n, PUSH_LIFE + 1n)), [], "no price that op 22 takes"); assert.deepEqual(unders({ ...x, feed: null }), []);
+  for (const way of [1n, -1n]) { const one = mark / 100n; assert.deepEqual(unders(at(mark + way * one)), all, "1 % is near"); assert.deepEqual(unders(at(mark + way * (one + 1n))), [], "further is not, and our mark may not go on"); const y = at(mark + way * (one + one / 2n), (mark * 9n) / 1_000n); assert.deepEqual(unders(y), all); assert.ok(under(y).every((j) => j.first), "together with the mark that brings it near"); assert.deepEqual(unders(at(mark + way * 5n * one, (mark * 9n) / 1_000n)), [], "that mark is not enough"); }
+  assert.ok(under(x, END_SLOTS - 1).every((j) => j.every === undefined && !j.sure)); assert.ok(under(x, END_SLOTS).every((j) => j.every === END_ASK && !j.sure));
+  const worst = owes(x, idOf(b, "a"), 0n), refreshed = (late: number) => jobs(worst, late).filter((j) => j.kind === "refresh").length; assert.equal(refreshed(LATE - 1), 0); for (const y of [x, worst]) { const ids = jobs(y, LATE).map((j) => j.id); assert.equal(new Set(ids).size, ids.length, "nothing twice"); }
+});
 
 test("WORK_MARK when a mark is moved", T, async () => {
   const b = await base(), { x, at, kinds } = b, mark = x.m.markPrice, to = (target: bigint) => ({ ...x, feed: { ...x.feed!, target } }), age = (y: Pool, n: bigint) => kinds({ ...y, m: { ...y.m, lastOracleSlot: at - n } });
