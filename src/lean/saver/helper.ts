@@ -48,7 +48,9 @@ export class Helper extends Saver {
     const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(this.now >= pace() && ([...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) { const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } return Math.max(50, pace() - this.now);
   }
 
-  /** replaced for a short list: what it has not handed to a node yet is its successor's to send */ protected override get leaving(): boolean { return !!this.onward && this.stuckMs > STUCK_MS; }
+  /** replaced for a short list: what it has not handed to a node yet is its successor's to send. Once it is left this stays so, whatever a list that comes in late says */ protected override get leaving(): boolean { return !!this.left?.aborted || (!!this.onward && this.stuckMs > STUCK_MS); }
+  /** ends when this worker is left, or the process ends */ private left?: AbortSignal;
+  override run(stop: AbortSignal): Promise<void> { this.left = stop; return super.run(stop); }
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
