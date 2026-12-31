@@ -139,6 +139,12 @@ test("the file of the markets that are ours can not be written, at a start witho
     assert.equal(r.me.out.match(/can not be written \(EISDIR\)/g)?.length, 1, r.me.out); assert.ok(!fs.existsSync(file)); fs.rmdirSync(`${file}.new`); await until("written", () => json(file)?.mine.length === 3, 8_000); });
   } finally { w.close(); }
 });
+test("the list for the price servers can not be written either, at a start without the file of what is ours: the markets are asked about all the same and have their price", { timeout: 60_000 }, async () => {
+  const w = await world(2), list = w.env.OF_MARKETS; fs.mkdirSync(`${list}.ours.new`); fs.mkdirSync(`${list}.new`); try { await started(w, async (r) => {
+    await r.listen(); const ticked = () => w.ids.every((m) => r.me.ticks.some((t) => t.m === m)); await until("both", ticked, 15_000);
+    w.ids.push(w.market(new PublicKey(w.feeds[0]!.event.f)).id); await until("the launch", ticked, 15_000); assert.equal(fs.readFileSync(list, "utf8"), "[]", r.me.out); });
+  } finally { w.close(); }
+});
 test("a launch from a fork that was dropped, and then another one with its number, or with its number and key: that one is served, also after a start; and an answer that never comes holds nobody up for long", { timeout: 90_000 }, async () => {
   const w = await world(2), feed = new PublicKey(w.feeds[0]!.event.f), third = async (at: object) => { w.ids.push(w.market(feed, { marketId: 8n, ...at }).id); await until("the third", () => own(w).join() === "0,1,2", 10_000); }; try {
     await started(w, async () => { await until("both", () => served(w).join() === "0,1"); await third({}); w.cfgs.pop(); w.records.pop(); w.relays.pop(); w.ids.pop(); const at = K(); await third({ market: at }); w.cfgs.pop(); w.records.pop(); w.relays.pop(); w.ids.pop(); const again = w.market(feed, { marketId: 8n, market: at }); w.ids.push(again.id); await until("its own relay", () => fs.readFileSync(w.env.OF_MARKETS, "utf8").includes(again.relay), 10_000); });

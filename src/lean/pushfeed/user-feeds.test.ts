@@ -601,7 +601,7 @@ test("a wake of the root admin counts in the same poll, whatever versions its ow
   }
 });
 
-test("a transaction that the node cannot give in any version that is read is asked for once, also after a restart, and however many there are the root admin's is reached", async () => {
+test("a transaction that the node cannot give in any version that is read is let go, also over a restart, and however many there are the root admin's is reached", async () => {
   const s = await asleep(); for (let i = 0; i < 60; i++) s.stranger(2); const mine = s.wake(); for (let i = 0; i < 60; i++) s.stranger(2);
   let polls = 0; while (!feeds(s.uf).length && polls < 10) { polls++; await s.uf.poll(); }
   assert.deepEqual(feeds(s.uf), [s.e.f]); assert.equal(polls, 7); assert.equal(new Set(s.asked()).size, s.asked().length, "none twice"); assert.ok(s.asked().includes(mine));

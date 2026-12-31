@@ -58,7 +58,7 @@ export class Ours {
     this.save(); const strange = without.filter((m) => first.has(nameOf(m)) && ![...this.stack.exchanges.keys()].some((dex) => this.get(m, dex))).map((m) => m.market); if (strange.length) this.log(`without a record of our launcher: ${strange.slice(0, 5).join(", ")}${strange.length > 5 ? ` and ${strange.length - 5} more` : ""}`);
     return this.mine.size > was;
   }
-  /** A file that can not be written (a full disk) holds nobody up: what is known stays in memory, it is said once, and every call tries again */
+  /** A file that can not be written holds nobody up: what is known stays in memory, it is said once, and every call tries again */
   save() {
     const text = JSON.stringify({ launcher: this.stack.launcher.toBase58(), core: this.stack.core, mine: [...this.mine.values()] }); if (text === this.kept) return;
     try { fs.writeFileSync(`${this.file}.new`, text); fs.renameSync(`${this.file}.new`, this.file); this.kept = text; this.unwritten = false; } catch (e) { if (!this.unwritten) this.log(`the file of the markets that are ours can not be written (${(e as NodeJS.ErrnoException).code}): a start would not know the newest`); this.unwritten = true; }
