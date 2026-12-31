@@ -239,11 +239,13 @@ test("what the feed remembers of the depth carries its chain and whether its mon
 });
 /** a chain of 400 ms a slot and robots that post to it: the last post of feed `i` is `age[i]` slots behind, and of one without an age it stays where it is */
 function robots(w: Awaited<ReturnType<typeof world>>) {
-  const born = Date.now(), age: (number | undefined)[] = w.feeds.map(() => 10);
+  let born = Date.now(); const age: (number | undefined)[] = w.feeds.map(() => 10);
   const post = (i: number, at: number) => { const a = w.accounts.get(w.feeds[i]!.event.f) as { data: string[] }, d = Buffer.from(a.data[0]!, "base64"); d.writeBigUInt64LE(BigInt(at), 24); a.data[0] = d.toString("base64"); };
   const step = () => { w.chain.slot = 1_000_000 + Math.floor((Date.now() - born) / 400); age.forEach((a, i) => { if (a !== undefined) post(i, w.chain.slot - a); }); };
   let timer: NodeJS.Timeout | undefined; const go = () => { step(); timer = setInterval(step, 100); }, stop = () => clearInterval(timer); go();
-  return { age, go, post, /** the chain that is shown stands still */ stop, /** they post no more, and their last post is so old now */ silent: (i: number, old: number) => { age[i] = undefined; post(i, w.chain.slot - old); } };
+  /** the chain goes on until the last post of feed `i` is `a` slots behind: a chain never takes a post back */
+  const behind = (i: number, a: number) => { const is = Number(Buffer.from((w.accounts.get(w.feeds[i]!.event.f) as { data: string[] }).data[0]!, "base64").readBigUInt64LE(24)); born -= Math.max(0, a - (w.chain.slot - is)) * 400; step(); };
+  return { age, go, post, /** they go on posting, each post so old */ lag: (i: number, a: number) => { age[i] = a; behind(i, a); }, /** the chain that is shown stands still */ stop, /** they post no more, and their last post is so old now */ silent: (i: number, old: number) => { age[i] = undefined; behind(i, old); } };
 }
 /** the room a side that comes with the price for an order in market `i`: the floor of $200, or nothing. A price comes either way */
 const roomOf = (w: Awaited<ReturnType<typeof world>>, r: ReturnType<typeof run>) => { const room = async (i: number) => { const { t } = await r.order(w.ids[i]!); assert.ok(t, `market ${i}: no price. ${r.me.out}`); assert.ok(BigInt(t.px) > 0n); return t.capUsd; }; return { room, turns: async (i: number, to: string, what: string) => { let is = ""; for (const end = Date.now() + 15_000; (is = await room(i)) !== to; await sleep(200)) assert.ok(Date.now() < end, `${what}: room ${is}`); }, stays: async (i: number, to: string, ms: number, what: string) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) assert.equal(await room(i), to, what); } }; };
@@ -251,7 +253,7 @@ const OPEN = "200000000", SHUT = "0";
 test("a market offers room while the last post of its robots is at most 150 slots old, whatever its price does, also after a start", { timeout: 90_000 }, async () => {
   const w = await world(2), bots = robots(w), env = { ...w.env, OF_ROOM_SHARE: "0" }; let r = run(env); try {
     await r.listen(); let o = roomOf(w, r); await o.turns(0, OPEN, "a price at rest, posted"); await o.turns(1, OPEN, "the other one");
-    bots.age[1] = 120; await o.stays(1, OPEN, 12_000, "posts that are 120 slots old and go on coming"); bots.age[1] = 10;
+    bots.lag(1, 120); await o.stays(1, OPEN, 12_000, "posts that are 120 slots old and go on coming"); bots.age[1] = 10;
     bots.silent(0, 151); await o.turns(0, SHUT, "its robots are silent"); assert.equal(await o.room(1), OPEN, "the other one is not touched");
     bots.age[0] = 10; await o.turns(0, OPEN, "they post again");
     bots.silent(0, 151); r.me.p.kill(); await r.over; r = run(env); await r.listen(); o = roomOf(w, r);
@@ -263,9 +265,9 @@ test("a post grows old also while the node stands still or does not show the pri
     await r.listen(); const o = roomOf(w, r); await o.turns(0, OPEN, "20 slots to go");
     bots.stop(); await o.turns(0, SHUT, "the node stands still"); bots.go(); await o.turns(0, OPEN, "it goes on");
     bots.age[0] = 20; await sleep(3_500); w.chain.feeds = "refused"; await o.stays(0, OPEN, 4_000, "not shown for 4 s, and the post was young"); w.chain.feeds = "shown";
-    bots.age[0] = 130; await sleep(3_500); w.chain.feeds = "refused"; await o.turns(0, SHUT, "not shown for longer than the post had left"); w.chain.feeds = "shown"; await o.turns(0, OPEN, "shown again");
+    bots.lag(0, 130); await sleep(3_500); w.chain.feeds = "refused"; await o.turns(0, SHUT, "not shown for longer than the post had left"); w.chain.feeds = "shown"; await o.turns(0, OPEN, "shown again");
     bots.age[0] = 100; await sleep(3_500); w.chain.pools = "hangs"; await o.stays(0, OPEN, 30_000, "the lists of pools and relays hang"); w.chain.pools = "shown";
-    bots.age[0] = 120; await sleep(3_500); fs.rmSync(w.env.OF_FEEDS); await o.stays(0, OPEN, 11_000, "the robots' files are gone, their posts go on"); bots.silent(0, 151); await o.turns(0, SHUT, "silent, and their files gone");
+    bots.lag(0, 120); await sleep(3_500); fs.rmSync(w.env.OF_FEEDS); await o.stays(0, OPEN, 11_000, "the robots' files are gone, their posts go on"); bots.silent(0, 151); await o.turns(0, SHUT, "silent, and their files gone");
   } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
 test("behind a relay, which says with the accounts the slot of their oldest write, a post's age is the chain's all the same, also after a start", { timeout: 120_000 }, async () => {
@@ -280,8 +282,8 @@ test("an older post than one that was shown opens nothing again, a post from far
     await r.listen(); const o = roomOf(w, r); await o.turns(0, OPEN, "posted"); bots.silent(0, 151); await o.turns(0, SHUT, "silent");
     bots.stop(); w.chain.slot -= 400; bots.post(0, w.chain.slot - 10); await o.stays(0, SHUT, 7_000, "a node that is 400 slots behind answers");
     bots.age[0] = 10; bots.go(); await o.turns(0, OPEN, "posted again");
-    bots.stop(); bots.post(0, w.chain.slot + 1_000_000); await sleep(4_000); bots.age[0] = 120; bots.go(); await o.stays(0, OPEN, 12_000, "posts go on after one from far beyond");
-    bots.age[0] = 130; await sleep(3_500); w.chain.slots = "refused"; await o.turns(0, SHUT, "the slot is not said for longer than the post had left"); w.chain.slots = "shown"; await o.turns(0, OPEN, "said again");
+    bots.stop(); bots.post(0, w.chain.slot + 1_000_000); await sleep(4_000); bots.age[0] = 10; bots.go(); bots.lag(0, 120); await o.stays(0, OPEN, 12_000, "posts go on after one from far beyond");
+    bots.lag(0, 130); await sleep(3_500); w.chain.slots = "refused"; await o.turns(0, SHUT, "the slot is not said for longer than the post had left"); w.chain.slots = "shown"; await o.turns(0, OPEN, "said again");
   } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
 test("a setting that is no finite number in its range: it does not start", { timeout: 60_000 }, async () => {
