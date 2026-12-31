@@ -39,10 +39,10 @@ const UNITS = 60_000, MOST_UNITS = 1_400_000, LOSERS = 3, LOSER_UNITS = 40_000, 
 interface Wish {
   key: string; seat: PublicKey; /** as it was told, then as the last look showed it */ is: Seat; /** newest slot in which the chain wrote it, as told */ slot: number; since: number; /** the ears that have told it */ readonly ears: Set<number>; /** later wishes of this seat that each ear has told: one of them follows when this one is over */ readonly newer: Map<number, Seat>;
   /** the node of the next look, and the one that showed it last */ turn: number; from: number; /** answers in a row that did not help */ off: number; next: number; stage: "waits" | "looked at" | "ready" | "sent"; /** when it became ready */ at: number; seen: boolean; last: Why | "go" | null; tries: number; /** refused beside others: goes by itself */ alone: boolean; owed: boolean;
-  /** the nodes that say that nobody asks any more */ readonly noes: Set<number>; /** the least slot in which one of them said so */ goneAt: number; /** looks in a row that showed that it can not be filled as things are */ vain: number; /** the node that showed another portfolio last */ swap: number; /** the newest look at which op 16 would have ended it, an older "go" is not taken */ stop: { slot: number; node: number } | null; /** slot of the last look */ shown: number;
+  /** the nodes that say that nobody asks any more */ readonly noes: Set<number>; /** the least slot in which one of them said so */ goneAt: number; /** looks in a row that showed that it can not be filled as things are */ vain: number; /** the node that showed another portfolio last */ swap: number; /** the newest look at which op 16 would have ended it, or the slot in which a close of ours landed: an older "go" is not taken */ stop: { slot: number; node: number } | null; /** slot of the last look */ shown: number;
   /** left to the twin already */ held: boolean; /** a node has told that our close landed */ landed: { node: number; slot: number; s: Sent } | null; v?: Extract<Verdict, { why: "go" }>;
 }
-interface Sent { raw: string; sig: string; wishes: Wish[]; /** how many instructions are before the end of each one's part */ ends: number[]; /** and before the first one's: nobody's */ shared: number; at: number; node: number; readonly by: Set<number>; /** the least slot that somebody named for its block */ slot: number; over: boolean; /** a second node knows that it landed */ sure: boolean; /** what the program did with each: filled, or ended unfilled. From the first logs that were told */ fate: boolean[] | null; said: boolean; /** another node showed that it had not landed */ denied: boolean; /** when each was asked */ readonly asked: readonly number[] }
+interface Sent { raw: string; sig: string; wishes: Wish[]; /** how many instructions are before the end of each one's part */ ends: number[]; /** and before the first one's: nobody's */ shared: number; at: number; node: number; readonly by: Set<number>; /** the least slot that somebody named for its block */ slot: number; over: boolean; /** a second node knows that it landed */ sure: boolean; /** what the program did with each: filled, or ended unfilled. From the first logs that were told */ fate: { filled: boolean; /** contracts */ qty: bigint }[] | null; said: boolean; /** another node showed that it had not landed */ denied: boolean; /** when each was asked, and what each wanted at the look */ readonly asked: readonly number[]; readonly wants: readonly bigint[] }
 /** What one node has said of a market. Until a close there has landed, looks that can not be right, refusals and owners who hold nothing there make us learn it again from the next node */
 interface Known extends Place { from: number; proven: boolean; bad: number }
 
@@ -103,20 +103,21 @@ export class Wishes implements Told {
     for (const l of logs) { const m = /^Program log: 0xab, 0x1, 0x0, 0x([0-9a-f]+), 0x([0-9a-f]+)$/.exec(l); if (!m) continue; const k = `${slot}/${BigInt(`0x${m[1]}`)}/${BigInt(`0x${m[2]}`)}`, x = this.asks.get(k); if (!x) this.asks.set(k, { sigs: [sig], ms: this.now }); else if (x.sigs.length < 100 && !x.sigs.includes(sig)) x.sigs.push(sig); }
     const s = this.fills.get(sig); if (!s) return; this.posts.confirmed(sig, err); if (err) { if (!s.over) this.refused(s, err, node); return; }
     const news = !s.by.has(node); s.by.add(node); s.slot = Math.min(s.slot, slot); s.over = true; const was = s.sure, cfg = s.wishes[0].is.rcfg.toBase58(), last = this.touched.get(cfg); if (!last || last.sig === sig || s.slot > last.slot) this.touched.set(cfg, { sig, slot: s.slot, ms: this.now });
-    if (!s.fate) { const l = logs.flatMap((x) => { const m = /^Program log: 0xab, 0x([23]), /.exec(x); return m ? [m[1] === "2"] : []; }); if (logs.length) s.fate = l; /* (no line: nobody asked there any more) */ } if (s.by.size >= Math.min(2, this.N)) s.sure = true; this.tell(s);
+    if (!s.fate) { const l = logs.flatMap((x) => { const m = /^Program log: 0xab, 0x([23]), 0x[0-9a-f]+, 0x([0-9a-f]+), /.exec(x); return m ? [{ filled: m[1] === "2", qty: BigInt(`0x${m[2]}`) }] : []; }); if (logs.length) s.fate = l; /* (no line: nobody asked there any more) */ } if (s.by.size >= Math.min(2, this.N)) s.sure = true; this.tell(s);
     // (one node alone may be wrong: a second one that has heard it, or a look at another)
-    if (news) for (const w of s.wishes) if (this.wishes.get(w.key) === w && (!was || w.landed?.s === s)) { if (s.sure) this.landed(w, s.slot); else if (s.by.size === 1) { w.landed = { node, slot, s }; w.stage = "waits"; w.turn = (node + 1) % this.N; w.next = this.now + 600; } }
+    if (news) for (const w of s.wishes) if (this.wishes.get(w.key) === w && (!was || w.landed?.s === s)) { if (s.sure) this.landed(w, s.slot, s); else if (s.by.size === 1) { w.landed = { node, slot, s }; w.stage = "waits"; w.turn = (node + 1) % this.N; w.next = this.now + 600; } }
   }
   /** what became of the wishes of a transaction that landed. A status does not say it, only logs do: they may come later */
   private tell(s: Sent): void {
-    if (!s.sure || !s.fate || s.said) return; s.said = true; const each = s.fate.length === s.wishes.length; s.fate.forEach((filled, i) => { const w = each ? s.wishes[i] : null, who = w ? w.key.slice(0, 6) : "one of several"; if (filled) { this.n.filled++; this.o.log(`FILLED ${who}${w ? ` ${s.slot - s.asked[i]} slots after it was asked` : ""}`); }
+    if (!s.sure || !s.fate || s.said) return; s.said = true; const each = s.fate.length === s.wishes.length; s.fate.forEach(({ filled, qty }, i) => { const w = each ? s.wishes[i] : null, who = w ? w.key.slice(0, 6) : "one of several"; if (filled) { this.n.filled++; this.o.log(`FILLED ${who}${w && qty < s.wants[i] ? ` in part (${qty} of ${s.wants[i]})` : ""}${w ? ` ${s.slot - s.asked[i]} slots after it was asked` : ""}`); }
       else { this.n.ended++; this.o.log(`ALARM ENDED UNFILLED ${who}: the program ended a close in slot ${s.slot}, the price or the pool had changed since we looked`); } });
   }
-  /** our close is in a block, two nodes say so: this wish is over, filled or not */
-  private landed(w: Wish, slot: number): void {
+  /** Our close `s` is in a block, two nodes say so, or a node shows that nobody asks any more (no `s`). The wish is over when its line in the logs says that it was ended, or filled with all he wanted. Else he is looked at again: the pool may have had only a part of it for him */
+  private landed(w: Wish, slot: number, s?: Sent): void {
     if (w.landed) { w.landed.s.sure = true; this.tell(w.landed.s); } const x = this.places.get(w.is.rcfg.toBase58()); if (x) x.proven = true;
-    // (the pool took only a part of it: the seat was written with the rest in that very slot)
-    if (w.slot >= slot) Object.assign(w, { landed: null, stage: "waits", next: this.now, tries: 0 }); else this.drop(w, slot);
+    const i = s ? s.wishes.indexOf(w) : -1, line = s?.fate?.length === s?.wishes.length ? s?.fate?.[i] : undefined, rest = s !== undefined && !(line && (!line.filled || line.qty >= s.wants[i]));
+    // (an ear tells of the rest when it was written, in that very slot. The seat of an owner who asked for "all" stays as it was: no ear tells that. What a node shows from before that slot is not taken)
+    if (rest || w.slot >= slot) Object.assign(w, { landed: null, stage: "waits", next: this.now, tries: 0, ...(rest ? { stop: { slot, node: -1 } } : {}) }); else this.drop(w, slot);
   }
 
   // ---- requests: each has to wait for its place, and goes to the next node when one fails or says nothing
@@ -290,7 +291,7 @@ export class Wishes implements Told {
     for (const w of l) { w.tries++; const v = this.sends.get(w.key); if (v) v.push(t); else this.sends.set(w.key, [t]); }
     if (!live) { this.o.log(`DRY ${l.map((w) => w.key.slice(0, 6)).join()}`); for (const w of l) { w.stage = "waits"; w.next = t + 10_000; } return; }
     tx.sign(payer); const raw = tx.serialize().toString("base64"), sig = bs58.encode(tx.signature!);
-    if (!this.posts.hand(raw)) throw new Error("the poster does not take it"); this.fills.set(sig, { raw, sig, wishes: l, ends, shared, at: this.now, node, by: new Set(), slot: Infinity, over: false, sure: false, fate: null, said: false, denied: false, asked: l.map((w) => Number(w.is.askSlot)) }); this.go();
+    if (!this.posts.hand(raw)) throw new Error("the poster does not take it"); this.fills.set(sig, { raw, sig, wishes: l, ends, shared, at: this.now, node, by: new Set(), slot: Infinity, over: false, sure: false, fate: null, said: false, denied: false, asked: l.map((w) => Number(w.is.askSlot)), wants: l.map((w) => w.v!.wants) }); this.go();
   } private count = 0;
   /** closes that are being signed */ private making = 0;
   private fresh(node: number): string | null { const h = this.hashes[node]; return h && this.now - h.ms < 10_000 ? h.is : null; }
