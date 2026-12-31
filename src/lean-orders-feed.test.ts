@@ -141,7 +141,7 @@ test("the file of the markets that are ours can not be written, at a start witho
 });
 test("the list for the price servers can not be written either, at a start without the file of what is ours: the markets are asked about all the same and have their price", { timeout: 60_000 }, async () => {
   const w = await world(2), list = w.env.OF_MARKETS; fs.mkdirSync(`${list}.ours.new`); fs.mkdirSync(`${list}.new`); try { await started(w, async (r) => {
-    await r.listen(); const ticked = () => w.ids.every((m) => r.me.ticks.some((t) => t.m === m)); await until("both", ticked, 15_000);
+    await heard(r, "no list"); const ticked = () => w.ids.every((m) => r.me.ticks.some((t) => t.m === m)); await until("both", ticked, 15_000);
     w.ids.push(w.market(new PublicKey(w.feeds[0]!.event.f)).id); await until("the launch", ticked, 15_000); assert.equal(fs.readFileSync(list, "utf8"), "[]", r.me.out); });
   } finally { w.close(); }
 });
