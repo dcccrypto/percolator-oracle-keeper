@@ -1,7 +1,7 @@
 /**
  * An address that had a market of our launcher, after its close: whoever has its key can put a market there again, through our launcher or straight on the Core, on our dex or on his own,
  * or something that is no market; and anybody can send it lamports.
- * A fake node on the accounts of fixtures/launch.json, so these run without the programs; the same on the programs: e2e/again.test.ts.
+ * A fake node on the accounts of fixtures/launch.json, so these run without the programs. On the programs, e2e/again.test.ts runs a close and a relaunch by another creator, not the odd cases here.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -9,9 +9,12 @@ import { Keypair, PublicKey, SystemProgram, type Connection } from "@solana/web3
 import { CLOCK } from "../rewrite/answers.js";
 import { Controllers } from "../rewrite/controller.js";
 import { PAY_MIN, Payouts } from "../rewrite/payouts.js";
-import { Registry, type Served } from "../rewrite/registry.js";
+import { GONE, Registry, type Served } from "../rewrite/registry.js";
 import { account, keyOfAccount as K, pins as mkpins, SLOT } from "../rewrite/fixtures/fixture.js";
+import { USER_MARKET } from "../rewrite/vendor/companions/feedrelay.js";
+import { ORACLE_CLASS } from "../rewrite/vendor/companions/launcher.js";
 import { MktOff } from "../rewrite/vendor/core2/constants.js";
+import { PORTFOLIO_HEADER_SIZE } from "../rewrite/vendor/core2/index.js";
 import { Helper } from "./helper.js";
 import { Nodes, type Clock } from "./nodes.js";
 import { Outsider } from "./outsider.js";
@@ -24,15 +27,20 @@ class Time implements Clock {
 
 const other = PublicKey.unique(), k = K("market").toBase58();
 const market = (n: bigint, o: { dex?: PublicKey; held?: boolean } = {}) => account("market", (b) => { b.writeBigUInt64LE(n, MktOff.marketId); o.dex?.toBuffer().copy(b, MktOff.dex); if (!o.held) for (const at of [MktOff.rawBasisLong, MktOff.rawBasisShort]) b.writeBigUInt64LE(0n, at); });
-const record = (id: bigint, pubkey = K("record"), relay?: PublicKey) => ({ pubkey, account: account("record", (b) => { b.writeBigUInt64LE(id, 104); relay?.toBuffer().copy(b, 176); }) });
+const record = (id: bigint, pubkey = K("record"), relay?: PublicKey, o: { launchSlot?: bigint; creator?: PublicKey; class?: number } = {}) => ({ pubkey, account: account("record", (b) => { b.writeBigUInt64LE(id, 104); relay?.toBuffer().copy(b, 176); o.creator?.toBuffer().copy(b, 72); if (o.launchSlot !== undefined) b.writeBigUInt64LE(o.launchSlot, 144); if (o.class !== undefined) b.writeUInt8(o.class, 6); }) });
+/** the risk config of the market's number `id`; the fixture's pool is `short` */
+const cfgOf = (id: bigint) => account("riskCfg", (b) => { K("short").toBuffer().copy(b, 104); b.writeBigUInt64LE(id, 232); });
+const lamports = { data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, slot: SLOT };
+/** a portfolio that holds nothing any more */
+const flat = (n: "long" | "short") => account(n, (b) => { b.fill(0, PORTFOLIO_HEADER_SIZE); });
 
 /** an outsider that learned the market number 50 and reads it; then `set` changes what the node shows */
 async function world() {
-  const pins = mkpins() as unknown as Pins, time = new Time(), now = { market: market(50n) as ReturnType<typeof market> | null, records: [record(50n)], gone: false, closed: false, asked: 0, lists: 0 };
+  const pins = mkpins() as unknown as Pins, time = new Time(), now = { market: market(50n) as ReturnType<typeof market> | null, records: [record(50n)], gone: false, closed: false, asked: 0, lists: 0, show: new Map<string, unknown>() };
   let slot = SLOT;
   const clock = () => { const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(1n, 32); return { data: d, owner: other }; };
   const conn = {
-    getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => { now.asked++; slot++; const m = new Map<string, unknown>([[k, now.market], ...(["relay", "feed", "launcherCfg", "riskCfg", "long", "short"] as const).filter((n) => (!now.gone || (n !== "relay" && n !== "riskCfg")) && (!now.closed || (n !== "long" && n !== "short"))).map((n) => [K(n).toBase58(), account(n)] as const)]); return { context: { slot }, value: keys.map((q) => (q.equals(CLOCK) ? clock() : m.get(q.toBase58()) ?? null)) }; },
+    getMultipleAccountsInfoAndContext: async (keys: PublicKey[]) => { now.asked++; slot++; const m = new Map<string, unknown>([[k, now.market], ...(["relay", "feed", "launcherCfg", "riskCfg", "long", "short"] as const).filter((n) => (!now.gone || (n !== "relay" && n !== "riskCfg")) && (!now.closed || (n !== "long" && n !== "short"))).map((n) => [K(n).toBase58(), n === "riskCfg" ? cfgOf(50n) : account(n)] as const), ...now.show]); return { context: { slot }, value: keys.map((q) => (q.equals(CLOCK) ? clock() : m.get(q.toBase58()) ?? null)) }; },
     getProgramAccounts: async (p: PublicKey) => { if (p.equals(pins.launcher)) now.lists++; return { context: { slot }, value: p.equals(pins.launcher) ? now.records : [] }; },
     getBalance: async () => 1_000_000_000,
   } as unknown as Connection;
@@ -52,7 +60,7 @@ for (const [name, id] of [["LOWER", 1n], ["HIGHER", 999n]] as const)
     assert.equal(t.z.pools.has(k), false); assert.equal(t.z.empty.has(k), false); assert.equal(t.now.lists, lists);
   });
 
-for (const [name, what] of [["LAMPORTS", { data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, slot: SLOT }], ["NO_MARKET", account("long")], ["OTHER_PROGRAM", market(50n)], ["EMPTY_OF_CORE", account("market")]] as const)
+for (const [name, what] of [["LAMPORTS", lamports], ["NO_MARKET", account("long")], ["OTHER_PROGRAM", market(50n)], ["EMPTY_OF_CORE", account("market")]] as const)
   test(`REUSE_${name} something at the address that is no market: read at once, nobody's market, no record asked for`, async () => {
     const t = await world(), lists = t.now.lists;
     t.now.market = name === "OTHER_PROGRAM" ? { ...what, owner: other } : name === "EMPTY_OF_CORE" ? { ...what, data: Buffer.alloc(0) } : what;
@@ -65,7 +73,7 @@ test("REUSE_HELD_ELSE something else at the address while our traders hold posit
   t.now.market = market(50n, { held: true });
   for (const n of ["long", "short"] as const) t.z.row(K(n).toBase58(), account(n), t.z.slot);
   await t.look(); const pool = t.z.pools.get(k); assert.ok(pool);
-  for (const what of [{ data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, slot: SLOT }, market(1n, { dex: other })]) {
+  for (const what of [lamports, market(1n, { dex: other })]) {
     t.now.market = what; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.pools.get(k), pool);
   }
   assert.ok(t.lines.some((l) => l.startsWith(`MARKET ${k}: what is at its address`)), "said");
@@ -73,7 +81,7 @@ test("REUSE_HELD_ELSE something else at the address while our traders hold posit
   t.now.market = null; t.now.closed = true; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.rows.size, 2);
 });
 
-for (const [name, what] of [["LAMPORTS", { data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, slot: SLOT }], ["OTHER_DEX", market(1n, { dex: other })]] as const)
+for (const [name, what] of [["LAMPORTS", lamports], ["OTHER_DEX", market(1n, { dex: other })]] as const)
   test(`REUSE_SEATS_GONE_${name} the traders that we still know are gone in the same answer: it is believed at once and they are forgotten`, async () => {
     const t = await world();
     t.now.market = market(50n, { held: true });
@@ -83,6 +91,91 @@ for (const [name, what] of [["LAMPORTS", { data: Buffer.alloc(0), owner: SystemP
     const x = await t.look(); assert.deepEqual([x.ms, x.asked, x.read], [0, 1, true]); assert.equal(t.z.rows.size, 0); assert.equal(t.z.pools.has(k), false);
     assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true });
   });
+
+/** the market held by `long` and `short`, both read */
+async function held() {
+  const t = await world();
+  t.now.market = market(50n, { held: true });
+  for (const n of ["long", "short"] as const) t.z.row(K(n).toBase58(), account(n), t.z.slot);
+  await t.look(); assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true }); assert.ok(t.z.live().has(k) && t.z.pools.get(k).pool.lp);
+  return t;
+}
+/** `n` traders in place of the two, each with his own keys; the node shows none of them until `now.show` does */
+function many(t: Awaited<ReturnType<typeof world>>, n: number): string[] {
+  const { p } = t.z.rows.get(K("long").toBase58()); t.z.rows.clear();
+  return Array.from({ length: n }, () => { const key = PublicKey.unique().toBase58(); t.z.rows.set(key, { p: { ...p, key, owner: PublicKey.unique() }, slot: t.z.slot, at: t.z.slot }); return key; });
+}
+const lookAll = async (t: Awaited<ReturnType<typeof world>>, how: number) => { const time = t.z.o.nodes.clock as Time, at = time.t; await time.drive(t.z.see(() => how)); return time.t - at; };
+
+for (const [name, what] of [["LAMPORTS", lamports], ["OTHER_DEX", market(1n, { dex: other })], ["NOTHING", null]] as const)
+  test(`REUSE_FLAT_${name} a trader whose account is shown and holds nothing there does not count by what was known before`, async () => {
+    const t = await held();
+    t.now.market = what; for (const n of ["long", "short"] as const) t.now.show.set(K(n).toBase58(), flat(n));
+    assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true }); assert.equal(t.z.live().has(k), false); assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true });
+  });
+
+// (100 seats without their owners, or 60 with them, are more than one request holds)
+for (const [name, n, how] of [["WITHOUT_OWNERS", 100, 1], ["WITH_OWNERS", 60, 2]] as const)
+  for (const [of, what] of [["LAMPORTS", lamports], ["OTHER_DEX", market(1n, { dex: other })]] as const) {
+    test(`REUSE_SPLIT_${name}_${of} traders in two requests, all gone: forgotten, and the market is quiet from the next look on`, async () => {
+      const t = await held(); many(t, n); t.now.market = what; t.now.closed = true;
+      const first = t.now.asked; await lookAll(t, how); assert.ok(t.now.asked > first);
+      assert.equal(t.z.rows.size, 0); assert.equal(t.z.pools.has(k), false);
+      const asked = t.now.asked; assert.equal(await lookAll(t, how), 0); assert.equal(t.now.asked - asked, 1);
+    });
+    test(`REUSE_SPLIT_${name}_${of}_ONE_LEFT one of them is shown holding: he stays, and so does what we knew of the pool`, async () => {
+      const t = await held(), keys = many(t, n), pool = t.z.pools.get(k); t.now.market = what; t.now.closed = true; t.now.show.set(keys[n - 1], account("long"));
+      for (let i = 0; i < 2; i++) await lookAll(t, how);
+      assert.ok(t.z.rows.has(keys[n - 1])); assert.equal(t.z.pools.get(k), pool);
+    });
+  }
+
+test("REUSE_NOT_ASKED traders whom a request did not ask for still count: something else at the address is not believed over them", async () => {
+  const t = await held(), time = t.z.o.nodes.clock as Time, pool = t.z.pools.get(k), { p } = t.z.rows.get(K("long").toBase58()), far = PublicKey.unique();
+  for (const r of t.z.rows.values()) r.at = 1e9; // read last, so the others go first and no request has room for them
+  for (let i = 0; i < 60; i++) { const key = PublicKey.unique().toBase58(); t.z.rows.set(key, { p: { ...p, key, owner: PublicKey.unique(), legs: p.legs.map((l: { market: PublicKey }) => ({ ...l, market: far })) }, slot: 1e9, at: -1 }); }
+  t.z.places.set(far.toBase58(), { ...t.z.places.get(k), market: far });
+  t.now.market = lamports; t.now.show.set(K("short").toBase58(), flat("short")); await time.drive(t.z.see(() => 0)); // (the pool is asked for with the market, and holds nothing now; `long` is not asked for)
+  assert.equal(t.z.pools.get(k), pool); assert.ok(t.z.rows.has(K("long").toBase58()));
+});
+
+test("REUSE_LATER_EMPTY a later empty market is not believed over an answer that shows traders holding there", async () => {
+  const t = await held(), pool = t.z.pools.get(k);
+  t.now.market = market(51n); const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.pools.get(k), pool);
+  t.now.market = market(50n, { held: true }); assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true });
+});
+
+// a user market can not do without a pool, a market on a public feed can: what the earlier config says counts no more than no config at all
+for (const [kind, moves] of [["PUBLIC", undefined], ["USER", USER_MARKET.maxMoveBps]] as const)
+  for (const gone of [false, true])
+    test(`REUSE_SAME_CREATOR_${kind}${gone ? "_POOL_GONE" : ""} launched again by the same creator: the config of the earlier life gives no pool`, async () => {
+      const t = await held(), time = t.z.o.nodes.clock as Time, m = market(51n, { held: true }); if (moves !== undefined) m.data.writeBigUInt64LE(moves, MktOff.maxMoveBps);
+      t.now.records = [record(50n), record(51n, PublicKey.unique())]; await time.drive(t.z.learn());
+      t.now.market = m; if (gone) { t.now.show.set(K("short").toBase58(), null); t.z.rows.delete(K("short").toBase58()); } // (the pool of the earlier life was never a trader of this one)
+      await t.look(); for (let i = 0; i < 3; i++) assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: moves === undefined });
+      assert.equal(t.z.places.get(k).lp, null); assert.equal(t.z.pools.get(k).pool.lp, null); assert.equal(t.z.pools.get(k).pool.cfg.length, 0);
+      t.now.show.set(K("riskCfg").toBase58(), cfgOf(51n)); t.now.show.set(K("short").toBase58(), account("short")); await t.look();
+      assert.equal(t.z.places.get(k).lp?.toBase58(), K("short").toBase58()); assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true });
+    });
+
+test("REUSE_LATER_EMPTY_GONE a later empty market whose traders of before are gone is read at once", async () => {
+  const t = await held(); t.now.market = market(51n); t.now.closed = true;
+  assert.deepEqual(await t.look(), { ms: 0, asked: 1, read: true }); assert.equal(t.z.pools.has(k), false);
+});
+
+test("REUSE_OLDER_ANSWER an answer from a bank before the one a trader was read from does not say that he is gone", async () => {
+  const t = await held(); for (const r of t.z.rows.values()) r.slot = t.z.slot + 1_000;
+  t.now.market = lamports; t.now.closed = true; const x = await t.look(); assert.ok(x.asked > 1); assert.equal(x.read, false); assert.equal(t.z.rows.size, 2);
+});
+
+test("REUSE_TAKEN what was read of the earlier life goes when the newer record is taken", async () => {
+  for (const make of [held, world]) {
+    const t = await make(), time = t.z.o.nodes.clock as Time;
+    assert.ok(make === held ? t.z.pools.has(k) : t.z.empty.has(k));
+    t.now.records = [record(50n), record(51n, PublicKey.unique())]; await time.drive(t.z.learn());
+    assert.equal(t.z.pools.has(k), false); assert.equal(t.z.empty.has(k), false); assert.equal(t.z.places.get(k).marketId, 51n);
+  }
+});
 
 test("REUSE_BEHIND a lower number on our dex is an earlier launch: the node is behind and is asked again, the market does not count as read", async () => {
   const t = await world();
@@ -115,12 +208,28 @@ test("REUSE_LAUNCHED with positions it does not count as read until the newer re
 for (const [name, order] of [["OLD_FIRST", [49n, 50n]], ["NEW_FIRST", [50n, 49n]]] as const)
   test(`REUSE_HELPER_${name} of two records of one address the helper takes the newer one, and a later list with the older one alone does not take it back`, async () => {
     const t = await world(), time = t.z.o.nodes.clock as Time, keys = { 49: PublicKey.unique(), 50: K("record") } as const, row = (n: bigint) => record(n, keys[Number(n) as 49 | 50]);
-    const h = new Helper({ nodes: t.z.o.nodes, pins: t.pins, log: () => undefined, payer: Keypair.generate(), perMin: 60, live: false } as never) as any;
+    const h = helper(t);
     t.now.records = order.map(row); await time.drive(h.launched());
     assert.ok(h.records.get(k).key.equals(keys[50])); assert.equal(h.places.get(k).marketId, 50n);
     t.now.records = [row(49n)]; await time.drive(h.launched());
     assert.ok(h.records.get(k).key.equals(keys[50])); assert.equal(h.places.get(k).marketId, 50n);
   });
+
+const helper = (t: Awaited<ReturnType<typeof world>>) => new Helper({ nodes: t.z.o.nodes, pins: t.pins, log: () => undefined, payer: Keypair.generate(), perMin: 60, live: false } as never) as any;
+
+for (const [name, order] of [["OLD_FIRST", [900n, 901n]], ["NEW_FIRST", [901n, 900n]]] as const)
+  test(`REUSE_HELPER_SAME_NUMBER_${name} of two records with one market number the later launch slot wins`, async () => {
+    const t = await world(), h = helper(t), keys = { 900: PublicKey.unique(), 901: PublicKey.unique() } as const;
+    t.now.records = order.map((at) => record(50n, keys[Number(at) as 900 | 901], undefined, { launchSlot: at })); await (t.z.o.nodes.clock as Time).drive(h.launched());
+    assert.ok(h.records.get(k).key.equals(keys[901])); assert.equal(h.places.get(k).launchSlot, 901n);
+  });
+
+test("REUSE_HELPER_OTHER_CLASS a newer record that is not a FeedRelay market ends the helper's work on the older one", async () => {
+  const t = await world(), h = helper(t), time = t.z.o.nodes.clock as Time;
+  await time.drive(h.launched()); assert.ok(h.records.has(k));
+  t.now.records = [record(50n), record(51n, PublicKey.unique(), undefined, { class: ORACLE_CLASS.feedRelay + 1 })]; await time.drive(h.launched());
+  assert.equal(h.records.has(k), false);
+});
 
 // the full keeper: what it keeps about a market belongs to the launcher record that it was read for
 const served = (record: PublicKey, creator: PublicKey): Map<string, Served> => new Map([[k, { key: k, market: K("market"), name: "m", official: false, record, under: K("launcherCfg"), creator } as unknown as Served]]);
@@ -144,4 +253,35 @@ test("REUSE_REGISTRY a served market is taken out when a newer record of its add
   const read = () => new Map((["launcherCfg", "market", "relay"] as const).map((n) => [K(n).toBase58(), account(n)])), id = account("record").data.readBigUInt64LE(104);
   r.use(new Map([[K("launcherCfg").toBase58(), account("launcherCfg")]])); r.scanResult([row(id, K("record"))]); r.use(read()); assert.equal(r.served.size, 1);
   r.scanResult([row(id, K("record")), row(id + 1n, PublicKey.unique())]); assert.equal(r.served.size, 0); assert.equal(r.launches.get(k)!.state, "wait");
+});
+
+const scanRow = (r: ReturnType<typeof record>) => ({ pubkey: r.pubkey, data: r.account.data });
+const bankOf = (slot: number, over: Partial<Record<"market" | "relay", unknown>> = {}) => new Map((["launcherCfg", "market", "relay"] as const).map((n) => { const a = n in over ? (over as any)[n] : account(n); return [K(n).toBase58(), a && { ...a, slot }] as const; }));
+
+for (const [name, what] of [["LAMPORTS", lamports], ["EARLIER_LIFE", market(1n, { dex: other })]] as const)
+  test(`REUSE_REGISTRY_BEFORE_${name} answers from banks before the launch slot refuse nobody; from the launch slot on they do`, () => {
+    const make = () => { const r = new Registry(mkpins(), () => 1_000_000, () => undefined); r.use(bankOf(999, { market: null, relay: null })); r.scanResult([scanRow(record(1n, K("record"), undefined, { launchSlot: 1_000n }))]); return r; };
+    const late = make(); for (const slot of [100, 101, 998, 999]) late.use(bankOf(slot, { market: what, relay: null })); assert.equal(late.launches.get(k)!.state, "wait");
+    late.use(bankOf(1_100)); assert.equal(late.served.size, 1);
+    const after = make(); after.use(bankOf(1_000, { market: what, relay: null })); after.use(bankOf(1_001, { market: what, relay: null })); assert.equal(after.launches.get(k)!.state, "refused");
+  });
+
+test("REUSE_REGISTRY_SAME_NUMBER of two records with one market number the later launch slot wins, in either order", () => {
+  const a = record(50n, PublicKey.unique(), undefined, { launchSlot: 900n }), b = record(50n, PublicKey.unique(), undefined, { launchSlot: 901n });
+  for (const rows of [[a, b], [b, a]]) { const r = new Registry(mkpins(), () => 1_000_000, () => undefined); r.scanResult(rows.map(scanRow)); assert.ok(r.launches.get(k)!.record!.equals(b.pubkey)); }
+  const r = new Registry(mkpins(), () => 1_000_000, () => undefined); r.scanResult([scanRow(a)]); r.scanResult([scanRow(b)]); assert.ok(r.launches.get(k)!.record!.equals(b.pubkey));
+});
+
+test("REUSE_REGISTRY_OLDER_AFTER_GONE a launch that was dropped as gone is taken back by its own record, not by an older one", () => {
+  const r = new Registry(mkpins(), () => 1_000_000, () => undefined), older = record(49n, PublicKey.unique()), own = record(50n);
+  r.scanResult([scanRow(own)]); r.drop(k, GONE);
+  r.scanResult([scanRow(older)]); assert.equal(r.launches.get(k)!.state, "refused");
+  r.scanResult([scanRow(own)]); assert.equal(r.launches.get(k)!.state, "wait");
+});
+
+test("REUSE_REGISTRY_MANIFEST a market of the manifest takes the newer record of the same relay", () => {
+  const r = new Registry(mkpins({ official: [{ symbol: "BTC", market: K("market"), cfg: K("relay"), oracle: "relay" }] }), () => 1_000_000, () => undefined);
+  const first = PublicKey.unique(), second = PublicKey.unique(), a = record(1n, PublicKey.unique(), K("relay"), { creator: first }), b = record(2n, PublicKey.unique(), K("relay"), { creator: second });
+  r.scanResult([scanRow(a)]); assert.ok(r.launches.get(k)!.creator!.equals(first));
+  r.scanResult([scanRow(a), scanRow(b)]); assert.ok(r.launches.get(k)!.creator!.equals(second)); assert.ok(r.launches.get(k)!.record!.equals(b.pubkey));
 });
