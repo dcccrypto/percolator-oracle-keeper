@@ -66,10 +66,12 @@ export class Helper extends Saver {
     const has = await read(ways.flatMap((w) => w.to.map((x) => x.at)));
     // the creator's usual account can be somebody else's by now, or frozen: then their further ones are read
     const spoilt = ways.filter((w) => { const a = has.get(w.to[1].at.toBase58()) ?? null; return !nothingThere(a) && !takes(a, w.c.quoteMint, w.r.creator); });
-    const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at)) : has;
+    const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at)).catch(() => null) : has;
+    // (they could not be read: those markets wait for the next round, the others are paid)
     const plans = ways.flatMap((w) => {
       const { k, pool, r, c, to } = w, got = to.map((x) => has.get(x.at.toBase58()) ?? null);
-      const bad = [0, 2].find((i) => !nothingThere(got[i]) && !takes(got[i], c.quoteMint, to[i].owner)), him = creatorTo({ payer: payer.publicKey, creator: r.creator, mint: c.quoteMint, usual: to[1].at, has: got[1], others: others.get(k) ?? [], read: (at) => there.get(at.toBase58()) ?? null });
+      if (others.has(k) && !there) { this.say(`pay:${k}`, `FEES of ${pool.name} wait: the creator's further token accounts could not be read`); return []; }
+      const bad = [0, 2].find((i) => !nothingThere(got[i]) && !takes(got[i], c.quoteMint, to[i].owner)), him = creatorTo({ payer: payer.publicKey, creator: r.creator, mint: c.quoteMint, usual: to[1].at, has: got[1], others: others.get(k) ?? [], read: (at) => there?.get(at.toBase58()) ?? null });
       if (bad !== undefined || !him) { this.say(`pay:${k}`, `FEES of ${pool.name} wait: the token account of the ${bad === 0 ? "protocol" : bad === 2 ? "buffer" : "creator"} can not take them`); return []; }
       return him.make.length && pool.m.rewardAccrued < OPEN_MIN ? [] : [{ ...w, got, him }];
     });

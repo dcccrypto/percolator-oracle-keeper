@@ -311,10 +311,10 @@ test("HELPER_FEES the largest 25 first; a creator's missing token account is mad
   const b = await base(0.05), cfg = b.s.w.get(b.s.w.launcherCfg.publicKey)!.data, mint = new PublicKey(cfg.subarray(72, 104)), protocol = new PublicKey(cfg.subarray(104, 136)), key = () => Keypair.generate().publicKey;
   type Bad = { owner?: PublicKey; size?: number; mint?: PublicKey; holder?: PublicKey; state?: number };
   const account = (holder: PublicKey, x: Bad = {}) => { const d = Buffer.alloc(x.size ?? 165); (x.mint ?? mint).toBuffer().copy(d, 0); (x.holder ?? holder).toBuffer().copy(d, 32); if (d.length > 108) d[108] = x.state ?? 1; return { owner: x.owner ?? TOKEN_PROGRAM_ID, data: d }; };
-  const paid = async (markets: { usd: number; cfg?: PublicKey; bad?: Bad; at?: number; missing?: boolean }[]) => {
+  const paid = async (markets: { usd: number; cfg?: PublicKey; bad?: Bad; at?: number; missing?: boolean }[], furtherFails = false) => {
     const { z } = bare(b); z.records = new Map(); z.pools.clear();
     const list = markets.map((x, i) => { const k = `m${i}`, r = { key: key(), cfg: x.cfg ?? b.s.pins.launcherCfgs[0], creator: key(), market: key(), liquidityBps: 0n }; z.records.set(k, r); z.pools.set(k, { slot: 1, pool: { name: k, m: { rewardAccrued: BigInt(x.usd * 100) * (U / 100n), bufferAuth: key() } } }); return { ...x, r }; });
-    z.get = async (keys: PublicKey[]) => { if (keys[0].equals(b.s.pins.launcherCfgs[0])) return { of: new Map([[keys[0].toBase58(), { data: cfg, owner: b.s.pins.launcher }]]) }; const of = new Map<string, unknown>(); for (const x of list) { const holders = [protocol, x.r.creator, deriveSplit(x.r.key)]; holders.forEach((h, j) => { const at = getAssociatedTokenAddressSync(mint, h, true); if (!(x.missing && j === 1) && !of.has(at.toBase58())) of.set(at.toBase58(), account(h, x.at === j ? x.bad : {})); }); } return { of }; };
+    let asked = 0; z.get = async (keys: PublicKey[]) => { if (++asked === 3 && furtherFails) throw new Error("no answer"); if (keys[0].equals(b.s.pins.launcherCfgs[0])) return { of: new Map([[keys[0].toBase58(), { data: cfg, owner: b.s.pins.launcher }]]) }; const of = new Map<string, unknown>(); for (const x of list) { const holders = [protocol, x.r.creator, deriveSplit(x.r.key)]; holders.forEach((h, j) => { const at = getAssociatedTokenAddressSync(mint, h, true); if (!(x.missing && j === 1) && !of.has(at.toBase58())) of.set(at.toBase58(), account(h, x.at === j ? x.bad : {})); }); } return { of }; };
     const lines = told(z); await z.fees(); held = lines; return (z.pays as { id: string; text: string; ixs: () => unknown[] }[]).map((j) => `${j.id} ${j.text} ${j.ixs().length}`);
   };
   let held: string[] = []; const deriveSplit = (record: PublicKey) => deriveSplitPda(b.s.pins.launcher, record)[0], ids = (l: string[]) => l.map((x) => x.split(" ")[0]);
@@ -324,6 +324,8 @@ test("HELPER_FEES the largest 25 first; a creator's missing token account is mad
     // the creator's: a further account of his is made in front of the payout (send the rent, allocate, initialize), from $5 on
     assert.deepEqual(await paid([{ usd: 9, at: 1, bad }, { usd: 2 }]), ["pay:m0 pay m0 $9.00 4", "pay:m1 pay m1 $2.00 1"], `${Object.keys(bad)}`); assert.deepEqual(held, []); assert.deepEqual(await paid([{ usd: 4.99, at: 1, bad }]), []);
   }
+  // the further accounts can not be read: that market waits and says so, the others are paid
+  assert.deepEqual(ids(await paid([{ usd: 9, at: 1, bad: { state: 2 } }, { usd: 2 }], true)), ["pay:m1"]); assert.equal(held.length, 1); assert.match(held[0], /^pay:m0 FEES of m0 wait: the creator's further token accounts could not be read/);
   assert.deepEqual(ids(await paid([{ usd: 9, cfg: key() }, { usd: 2 }])), ["pay:m1"], "a config that is not ours");
   const many = ids(await paid(Array.from({ length: 27 }, (_, i) => ({ usd: 2 + i })))); assert.equal(many.length, 25); assert.equal(many[0], "pay:m26"); assert.ok(!many.includes("pay:m0") && !many.includes("pay:m1"));
 });
