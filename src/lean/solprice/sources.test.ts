@@ -46,8 +46,8 @@ test("each source is asked at its own host, no redirect is followed, a key goes 
 test("Jupiter gives a block and no time: the first block does not count, a new one counts from when it came, one that goes back is none", async () => {
   const clock = { t: T }; let block = 100; const s = makeSource(env(() => json(answer("jupiter", 60, T, block)), clock), { id: "jupiter" });
   assert.equal(await code(s.read()), 2); clock.t += 3_000; assert.equal(await code(s.read()), 2);
-  block = 101; clock.t += 3_000; assert.deepEqual(await s.read(), { px: 60, at: T + 6_000 });
-  clock.t += 30_000; assert.deepEqual(await s.read(), { px: 60, at: T + 6_000 }, "the same block grows old"); block = 100; assert.equal(await code(s.read()), 2);
+  block = 101; clock.t += 3_000; assert.deepEqual(await s.read(), { px: 60, at: T + 6_000, block: 101 });
+  clock.t += 30_000; assert.deepEqual(await s.read(), { px: 60, at: T + 6_000, block: 101 }, "the same block grows old"); block = 100; assert.equal(await code(s.read()), 2);
 });
 test("the pools: real accounts, with the chain's own clock, so a node that is behind or a chain that stands still gives an old time", async () => {
   const fix = fixture("pools-1230.json") as { slot: number; unix: number; accounts: Record<string, [string, string]> };

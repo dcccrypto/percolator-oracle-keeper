@@ -80,22 +80,44 @@ export function checkApproval(x: unknown, s: Settings, sha256: string, live: boo
 }
 
 const operator = (u: URL) => (u.hostname === "127.0.0.1" ? u.host : u.hostname.split(".").slice(-2).join("."));
-export function readHome(x: unknown, file: string, s: Settings): HomeCfg {
-  const o = fields(x, "home", ["v", "robot", "home", "keyFile", "rpc", "poolsNode?", "keyFiles?", "hosts?", "healthFile?", "archiveDir?"]), local = s.cluster === "local", secret = (f: unknown, what: string) => { const k = readSecretFile(path.resolve(path.dirname(file), text(f, what)), { cluster: "mainnet", what }).trim(); return /^((Bearer|Basic) )?[\x21-\x7e]+$/.test(k) ? k : no(`${what} is not one line of text`); }; if (o.v !== 1) no("home: v must be 1");
+/** what every process of a home needs to ask for prices: its nodes and the keys of the services. `index`: which of the three robots lives here */
+interface Asks { index: number; name: string; rpc: ProviderCfg[]; node?: ProviderCfg; /** only for the orders of a pool on another chain than the price's own pools (a test chain): two nodes of THEIR chain, that say how old a block of it is */ slotNodes?: ProviderCfg[]; keys: HomeCfg["keys"]; hosts: HomeCfg["hosts"] }
+const ASKS = ["v", "robot", "home", "rpc", "poolsNode?", "keyFiles?", "hosts?"];
+function readAsks(o: Obj, file: string, s: Settings): Asks {
+  const local = s.cluster === "local", secret = (f: unknown, what: string) => { const k = readSecretFile(path.resolve(path.dirname(file), text(f, what)), { cluster: "mainnet", what }).trim(); return /^((Bearer|Basic) )?[\x21-\x7e]+$/.test(k) ? k : no(`${what} is not one line of text`); }; if (o.v !== 1) no("home: v must be 1");
   const node = (n: unknown, what: string): ProviderCfg => {
     const q = fields(n, what, ["url", "header?", "keyFile?"]), url = text(q.url, `${what}.url`); assertMainnetRpcUrl(url, `${what}.url`); const u = new URL(url); if (u.search || u.hash || u.username || u.password || u.pathname.split("/").some((y) => y.length > 20)) no(`${what}.url has a key in it: give it as header and keyFile`);
     if (!local && u.protocol !== "https:") no(`${what}.url must be https`); if ((q.header === undefined) !== (q.keyFile === undefined)) no(`${what} needs both header and keyFile, or neither`); return { url: u.href, ...(q.header === undefined ? {} : { headers: { [text(q.header, `${what}.header`, 40)]: secret(q.keyFile, `${what}.keyFile`) } }) };
   };
   const index = s.robots.findIndex((r) => r.name === o.robot); if (index < 0) no("home: robot is none of the settings'"); const me = s.robots[index]!; if (o.home !== me.home) no(`home: this is ${JSON.stringify(o.home)}, robot ${me.name} lives in ${JSON.stringify(me.home)}`);
-  const keyFile = path.resolve(path.dirname(file), text(o.keyFile, "home.keyFile")), payer = loadKeypairFile(keyFile, { cluster: "mainnet", what: "home.keyFile" }); if (payer.publicKey.toBase58() !== me.key) no(`home.keyFile is not the key of robot ${me.name}`);
-  // another robot's key beside this one: then the two are one
-  for (const f of fs.readdirSync(path.dirname(keyFile))) { let k: unknown; try { const g = path.join(path.dirname(keyFile), f); if (fs.statSync(g).size > 1_000) continue; k = JSON.parse(fs.readFileSync(g, "utf8")); } catch { continue; } if (Array.isArray(k) && k.length === 64) { const pub = new PublicKey(Uint8Array.from((k as number[]).slice(32))).toBase58(); if (pub !== me.key && s.robots.some((r) => r.key === pub)) no("home: another robot's key lies beside this one; each robot needs a home of its own"); } }
   const rpc = list(o.rpc, "home.rpc", [local ? 1 : 2, 4]).map((n, i) => node(n, `home.rpc[${i}]`)); once(rpc.map((r) => operator(new URL(r.url))), "home.rpc: two nodes of one operator are away together");
+  if (o.slotNodes !== undefined && s.cluster === "mainnet-beta") no("home.slotNodes is for a pool on another chain than mainnet"); const slotNodes = o.slotNodes === undefined ? undefined : list(o.slotNodes, "home.slotNodes", [2, 4]).map((n, i) => node(n, `home.slotNodes[${i}]`)); if (slotNodes) once(slotNodes.map((r) => operator(new URL(r.url))), "home.slotNodes: two nodes of one operator are away together");
   const all = [...s.policy.makers, ...s.policy.witnesses], files = fields(o.keyFiles ?? {}, "home.keyFiles", ["jupiter?", "pyth?"]), keys: HomeCfg["keys"] = {}; if (files.jupiter !== undefined) keys.jupiter = secret(files.jupiter, "home.keyFiles.jupiter"); if (files.pyth !== undefined) keys.pyth = `Bearer ${secret(files.pyth, "home.keyFiles.pyth").replace(/^Bearer /, "")}`;
   if (all.includes("pyth") && !keys.pyth && !local) no("home.keyFiles.pyth is missing: Pyth answers nobody without a key"); if (all.includes("pools") !== (o.poolsNode !== undefined)) no("home.poolsNode is needed for the source pools, and only for it");
   if (o.hosts !== undefined && !local) no("home.hosts is for a local test only"); const hosts = fields(o.hosts ?? {}, "home.hosts", Object.keys(SOURCES).map((k) => `${k}?`)) as HomeCfg["hosts"]; for (const h of Object.values(hosts)) if (new URL(h!).hostname !== "127.0.0.1") no("home.hosts must be on this machine");
-  const at = (k: "healthFile" | "archiveDir") => (o[k] === undefined ? {} : { [k]: path.resolve(path.dirname(file), text(o[k], `home.${k}`)) });
-  return { index, name: me.name, payer, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), keys, hosts, ...at("healthFile"), ...at("archiveDir") };
+  return { index, name: me.name, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), ...(slotNodes ? { slotNodes } : {}), keys, hosts };
+}
+const beside = (o: Obj, file: string, k: string, what = `home.${k}`): string => path.resolve(path.dirname(file), text(o[k], what));
+
+export function readHome(x: unknown, file: string, s: Settings): HomeCfg {
+  const o = fields(x, "home", [...ASKS, "keyFile", "healthFile?", "archiveDir?"]), asks = readAsks(o, file, s), me = s.robots[asks.index]!;
+  const keyFile = beside(o, file, "keyFile"), payer = loadKeypairFile(keyFile, { cluster: "mainnet", what: "home.keyFile" }); if (payer.publicKey.toBase58() !== me.key) no(`home.keyFile is not the key of robot ${me.name}`);
+  // another robot's key beside this one: then the two are one
+  for (const f of fs.readdirSync(path.dirname(keyFile))) { let k: unknown; try { const g = path.join(path.dirname(keyFile), f); if (fs.statSync(g).size > 1_000) continue; k = JSON.parse(fs.readFileSync(g, "utf8")); } catch { continue; } if (Array.isArray(k) && k.length === 64) { const pub = new PublicKey(Uint8Array.from((k as number[]).slice(32))).toBase58(); if (pub !== me.key && s.robots.some((r) => r.key === pub)) no("home: another robot's key lies beside this one; each robot needs a home of its own"); } }
+  const at = (k: "healthFile" | "archiveDir") => (o[k] === undefined ? {} : { [k]: beside(o, file, k) }); return { ...asks, payer, ...at("healthFile"), ...at("archiveDir") };
+}
+
+/** The orders feed (../../lean-sol-orders.ts) of one home. It has no key and signs nothing. `pool`: the one pool that it gives prices for; everything else about it is read from the chain, and has to fit */
+export interface OrdersHome extends Asks { port: number; marketsFile: string; minUsd: number; pool: { controller: string; cfg: string; relay: string; relayCfg: string } }
+export function readOrdersHome(x: unknown, file: string, s: Settings): OrdersHome {
+  const o = fields(x, "home", [...ASKS, "slotNodes?", "port", "marketsFile", "minUsd", "pool"]), p = fields(o.pool, "home.pool", ["controller", "cfg", "relay", "relayCfg"]), at = (k: keyof OrdersHome["pool"]) => address(p[k], `home.pool.${k}`);
+  const pool = { controller: at("controller"), cfg: at("cfg"), relay: at("relay"), relayCfg: at("relayCfg") }; once([...Object.values(pool), s.program, s.set, s.feed], "home.pool: one address stands for two things");
+  return { ...readAsks(o, file, s), port: number(o.port, "home.port", s.cluster === "local" ? 0 : 1_024, 65_535), marketsFile: beside(o, file, "marketsFile"), minUsd: number(o.minUsd, "home.minUsd", 1, 1_000, false), pool };
+}
+/** No approval: it signs nothing, and one that ends must not stand in the way of a close. What binds it is the chain: the feed there carries the hash of these settings' policy (`checkMarket`) */
+export function startOrders(argv: string[]): { settings: Settings; home: OrdersHome; sha256: string } {
+  if (argv.length !== 4 || argv[0] !== "--settings" || argv[2] !== "--home") no("this needs --settings FILE --home FILE"); const s = read(argv[1]!, "settings"), settings = parseSettings(s.json);
+  return { settings, sha256: s.sha256, home: readOrdersHome(read(argv[3]!, "home").json, path.resolve(argv[3]!), settings) };
 }
 
 /** what a settings file is called by: its own hash for the approval, and the hash that the feed on the chain has to carry */

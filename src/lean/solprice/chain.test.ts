@@ -5,24 +5,18 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
-import * as http from "node:http";
-import type { AddressInfo } from "node:net";
 import * as path from "node:path";
 import { test } from "node:test";
 import bs58 from "bs58";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { FailedTransactionMetadata, LiteSVM, Clock } from "litesvm";
 import * as PF from "../rewrite/vendor/companions/pushfeed.js";
-import { parseSettings, policyOf, POOLS } from "./settings.ts";
-import { answer, files } from "./testkit.ts";
+import { parseSettings, policyOf } from "./settings.ts";
+import { answer, files, listen, poolAccounts } from "./testkit.ts";
 import type { SourceId } from "./sources.ts";
 
 /** PUSH_FEED_SO: another file of the program */
 const ELF = process.env.PUSH_FEED_SO || path.join(import.meta.dirname, "../rewrite/e2e/programs/push_feed.so"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"), GENESIS = "LocaLchain1111111111111111111111111111111111", sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
-const listen = (f: (body: string, url: string) => unknown) => new Promise<{ url: string; close(): void }>((done) => {
-  const s = http.createServer((q, r) => { let b = ""; q.on("data", (d) => { b += d; }); q.on("end", () => { const x = f(b, q.url ?? ""); if (x === undefined) { r.statusCode = 503; r.end("busy"); } else { r.setHeader("content-type", "application/json"); r.end(JSON.stringify(x)); } }); });
-  s.listen(0, "127.0.0.1", () => done({ url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, close: () => { s.closeAllConnections(); s.close(); } }));
-});
 
 /** the chain: a slot is 400 ms of this machine's time. (Signatures are checked; the age of a blockhash is not: LiteSVM knows only the newest one) */
 class Chain {
@@ -64,12 +58,6 @@ class Chain {
     const j = JSON.parse(body); return Array.isArray(j) ? j.map(one) : one(j);
   }
 }
-/** the pools of a real picture, moved to a price: root = sqrt of USDC atoms per SOL atom, in 2^-64 */
-function poolAccounts(px: number, unix: number) {
-  const fix = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__/pools-1230.json"), "utf8")) as { accounts: Record<string, [string, string]> }, root = BigInt(Math.round(Math.sqrt(px / 1_000) * 2 ** 40)) << 24n;
-  return Object.fromEntries(Object.entries(fix.accounts).map(([k, [owner, b64]]) => { const d = Buffer.from(b64, "base64"), o = k === POOLS[0]!.pool ? 65 : k === POOLS[1]!.pool ? 253 : undefined; if (o === undefined) d.writeBigInt64LE(BigInt(unix), 32); else { d.writeBigUInt64LE(root & 0xffffffffffffffffn, o); d.writeBigUInt64LE(root >> 64n, o + 8); } return [k, { owner, data: [d.toString("base64"), "base64"] }]; }));
-}
-
 test("three robots on a local chain with the real program: they agree, follow, outlive a source that lies, and say nothing when the sources part", { timeout: 110_000 }, async () => {
   const chain = new Chain(), keys = [0, 1, 2].map(() => Keypair.generate()), px: Record<SourceId, number | undefined> = { pools: 60, jupiter: 60, pyth: 60, coinbase: 60, kraken: 60, bitstamp: 60 }, all = (p: number) => { for (const k of Object.keys(px) as SourceId[]) px[k] = p; };
   const node = await listen((b) => chain.answer(b)), mainnet = await listen((b) => { const q = JSON.parse(b), a = px.pools === undefined ? {} : poolAccounts(px.pools, Math.floor(Date.now() / 1_000)); return px.pools === undefined ? undefined : { jsonrpc: "2.0", id: q.id, result: { context: { slot: 5 }, value: q.params[0].map((k: string) => a[k] ?? null) } }; }), out: Record<string, { url: string; close(): void }> = {};

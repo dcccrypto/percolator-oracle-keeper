@@ -80,7 +80,7 @@ export function makeSource(env: Env, c: SourceCfg): Source {
       if (!node.may()) throw new Away(429);
       const p = await node.picture([clock, ...plan.keys(m)]).catch(() => { throw new Away(node.code); }), t = p.at.get(clock)?.data; if (!t || t.length < 40) return bad();
       let px: number | undefined; try { px = says(m, p.at, plan)?.px; } catch (e) { if (!(e instanceof More)) throw e; } // (a kind of pool that is priced by its vaults needs a second look)
-      if (px === undefined) return unsure(); const at = Number(t.readBigInt64LE(32)) * 1_000, now = env.now(); return { px, at: at > now && at - now <= CHAIN_AHEAD_MS ? now : at };
+      if (px === undefined) return unsure(); const at = Number(t.readBigInt64LE(32)) * 1_000, now = env.now(); return { px, at: at > now && at - now <= CHAIN_AHEAD_MS ? now : at, block: p.slot };
     } };
   }
   if (c.id === "jupiter") {
@@ -89,7 +89,7 @@ export function makeSource(env: Env, c: SourceCfg): Source {
     return { id: c.id, read: async () => {
       const x = (await get(env, `${host}/price/v3?ids=${SOL_MINT}`, headers))?.[SOL_MINT], px = num(x?.usdPrice), b = num(x?.blockId);
       const now = env.now(); if (block && b < block && now - came > FORGET_MS) block = 0;
-      if (block && b - block > JUMP + (now - came) / BLOCK_MS) return bad(); if (b > block) { since = block ? now : undefined; block = b; came = now; } if (since === undefined || b < block) return bad(); return { px, at: since };
+      if (block && b - block > JUMP + (now - came) / BLOCK_MS) return bad(); if (b > block) { since = block ? now : undefined; block = b; came = now; } if (since === undefined || b < block) return bad(); return { px, at: since, block: b };
     } };
   }
   const r = READ[c.id]; return { id: c.id, read: async () => { const j = await get(env, `${host}${r.path}`, headers); try { return r.word(j); } catch (e) { throw e instanceof Away ? e : new Away(2); } } };
