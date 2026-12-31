@@ -176,6 +176,7 @@ Nothing here decides whether somebody is served. A restart loses nothing.
 | `Purse.any`, `Purse.kept`, `Purse.ms` | what is left for fees above the lowest, and when that was counted last |
 | `Lanes.is`, `Lanes.at`, `Lanes.each` | the workers of now, the node of the helper, and how to end each |
 | `Helper.records`, `Helper.counts`, `Helper.stale`, `Helper.pays` | the launcher's records, how many it counts, records that say too much, payouts: all read anew in each round |
+| `Helper.payRounds` | how many rounds of payouts were planned: of one creator's markets that would make the same further account, it says whose turn it is; a restart begins again at the first |
 | `Outsider.seen`, `Outsider.sol`, `Outsider.beganMs`, `Outsider.learntMs` | what is wrong, for how long in sum, and in which slot its market was judged last; the balances of the keys and what they paid within a day; when the markets were listed last |
 | `Bench.seen` | when each market was read last by any of its nodes; a market is never forgotten, also when a worker begins anew |
 | `Outsider.keys`, `Outsider.warn`, `Outsider.crit`, `Outsider.day`, `Outsider.drains`, `Drains.had`, `Drains.bare`, `Drains.falling`, `Drains.unlocked` | settings; how much each loss buffer had within the last hour, and who has a position and next to nothing locked for it |

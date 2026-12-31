@@ -307,7 +307,7 @@ test("HELPER_RECORDS only our launcher's markets with our kind of price are take
   const [a, c, d, e, f] = [key(), key(), key(), key(), key()], look = async (rows: unknown[]) => { z.many = async () => ({ slot: 1, rows }); await z.launched(); return [...h.live()].sort(); }, all = (...l: PublicKey[]) => l.map((k) => k.toBase58()).sort();
   assert.deepEqual(await look([rec(ours, a), rec(ours, c), rec(key(), e), rec(ours, f, ORACLE_CLASS.oracleAdapter), { key: key().toBase58(), data: Buffer.alloc(3) }]), all(a, c)); assert.deepEqual(await look([rec(ours, d)]), all(a, c, d));
 });
-test("HELPER_FEES the largest 25 first; a creator's missing token account is made from $5 on; a token account that can not take the money holds up its market alone", T, async () => {
+test("HELPER_FEES the largest 25 first; a creator's missing token account is made from $5 on; a token account of the protocol or the buffer that can not take the money holds up its market alone, for the creator another one is made", T, async () => {
   const b = await base(0.05), cfg = b.s.w.get(b.s.w.launcherCfg.publicKey)!.data, mint = new PublicKey(cfg.subarray(72, 104)), protocol = new PublicKey(cfg.subarray(104, 136)), key = () => Keypair.generate().publicKey;
   type Bad = { owner?: PublicKey; size?: number; mint?: PublicKey; holder?: PublicKey; state?: number };
   const account = (holder: PublicKey, x: Bad = {}) => { const d = Buffer.alloc(x.size ?? 165); (x.mint ?? mint).toBuffer().copy(d, 0); (x.holder ?? holder).toBuffer().copy(d, 32); if (d.length > 108) d[108] = x.state ?? 1; return { owner: x.owner ?? TOKEN_PROGRAM_ID, data: d }; };
@@ -319,7 +319,11 @@ test("HELPER_FEES the largest 25 first; a creator's missing token account is mad
   };
   let held: string[] = []; const deriveSplit = (record: PublicKey) => deriveSplitPda(b.s.pins.launcher, record)[0], ids = (l: string[]) => l.map((x) => x.split(" ")[0]);
   assert.deepEqual(await paid([{ usd: 1 }]), ["pay:m0 pay m0 $1.00 1"]); assert.deepEqual(await paid([{ usd: 0.99 }]), []); assert.deepEqual(await paid([{ usd: 4.99, missing: true }]), []); assert.deepEqual(await paid([{ usd: 5, missing: true }]), ["pay:m0 pay m0 $5.00 2"]);
-  for (const bad of [{ owner: key() }, { size: 164 }, { mint: key() }, { holder: key() }, { state: 2 }]) for (const at of [0, 1, 2]) { assert.deepEqual(ids(await paid([{ usd: 9, at, bad }, { usd: 2 }])), at ? ["pay:m1"] : [], `${at} ${Object.keys(bad)} (the protocol account is every market's)`); assert.equal(held.length, at ? 1 : 2); assert.match(held[0], new RegExp(`^pay:m0 FEES of m0 wait: the token account of the ${["protocol", "creator", "buffer"][at]} can`)); }
+  for (const bad of [{ owner: key() }, { size: 164 }, { mint: key() }, { holder: key() }, { state: 2 }]) {
+    for (const at of [0, 2]) { assert.deepEqual(ids(await paid([{ usd: 9, at, bad }, { usd: 2 }])), at ? ["pay:m1"] : [], `${at} ${Object.keys(bad)} (the protocol account is every market's)`); assert.equal(held.length, at ? 1 : 2); assert.match(held[0], new RegExp(`^pay:m0 FEES of m0 wait: the token account of the ${at ? "buffer" : "protocol"} can`)); }
+    // the creator's: a further account of his is made in front of the payout (send the rent, allocate, initialize), from $5 on
+    assert.deepEqual(await paid([{ usd: 9, at: 1, bad }, { usd: 2 }]), ["pay:m0 pay m0 $9.00 4", "pay:m1 pay m1 $2.00 1"], `${Object.keys(bad)}`); assert.deepEqual(held, []); assert.deepEqual(await paid([{ usd: 4.99, at: 1, bad }]), []);
+  }
   assert.deepEqual(ids(await paid([{ usd: 9, cfg: key() }, { usd: 2 }])), ["pay:m1"], "a config that is not ours");
   const many = ids(await paid(Array.from({ length: 27 }, (_, i) => ({ usd: 2 + i })))); assert.equal(many.length, 25); assert.equal(many[0], "pay:m26"); assert.ok(!many.includes("pay:m0") && !many.includes("pay:m1"));
 });
