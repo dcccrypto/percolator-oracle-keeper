@@ -59,7 +59,8 @@ test("pusher boot against an answering node: it gets past the genesis check, run
   try {
     const r = await new Promise<{ code: number | null; out: string }>((resolve) => {
       const p = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-pyth-pusher.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
-      let out = ""; const on = (d: unknown) => { out += String(d); if (out.includes("push failed (1 in a row)")) p.kill("SIGTERM"); };
+      // one SIGTERM only: each one logs a line, and one that lands during exit kills the child
+      let out = "", sent = false; const on = (d: unknown) => { out += String(d); if (!sent && out.includes("push failed (1 in a row)")) sent = p.kill("SIGTERM"); };
       p.stdout.on("data", on); p.stderr.on("data", on);
       const t = setTimeout(() => p.kill("SIGKILL"), 30_000);
       p.on("exit", (code) => { clearTimeout(t); resolve({ code, out }); });
@@ -85,7 +86,7 @@ test("pusher boot with user:password@ in HERMES_URL: refused at start, the passw
   try {
     const r = await new Promise<{ code: number | null; out: string }>((resolve) => {
       const p = spawn(process.execPath, ["--import", "tsx/esm", "src/lean-pyth-pusher.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
-      let out = ""; const on = (d: unknown) => { out += String(d); if (out.includes("push failed")) p.kill("SIGTERM"); };
+      let out = "", sent = false; const on = (d: unknown) => { out += String(d); if (!sent && out.includes("push failed")) sent = p.kill("SIGTERM"); };
       p.stdout.on("data", on); p.stderr.on("data", on);
       const t = setTimeout(() => p.kill("SIGKILL"), 30_000);
       p.on("exit", (code) => { clearTimeout(t); resolve({ code, out }); });
