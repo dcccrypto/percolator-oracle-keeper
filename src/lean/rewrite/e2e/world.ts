@@ -3,7 +3,7 @@
  * that behaves like a node: reads carry their slot, sendTransaction simulates first and refuses with the node's words, a transaction lands one slot after it was sent, a blockhash dies,
  * a signature has a status. Time stands still between two calls and moves with `pass`; 0.4 s are one slot.
  *
- *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those of the stack on devnet, 24 Dec 2026) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
+ *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those on devnet since the first program update, 31 Dec 2026; launcher.so and the _v7 files are older ones that some cases ask for) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
  *   LEAN_ELF_CORE, LEAN_ELF_OURS, LITESVM_DIR   other program files (percolator, insurance_module, oracle_adapter / feed_relay, launcher, risk_controller), another litesvm
  *   CASE=NAME,...          only the cases whose name starts with one of these      SHARD=i/n   every n-th case of each file, from the i-th (0 is the first)
  * With none of the first four the end-to-end tests are skipped and say so.

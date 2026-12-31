@@ -4,7 +4,7 @@
  *   LEAN_MANIFEST or LEAN_STACK_MANIFEST   the public stack manifest. It is only read at start: launched markets are found on chain, not in a file
  *   LEAN_CLUSTER, LEAN_RPC_URL, LEAN_RPC_FALLBACKS, LEAN_KEYPAIR, LEAN_HEALTH_FILE, LEAN_HEALTH_MS, LEAN_INFLIGHT_FILE, LEAN_PAYER_WARN_SOL, LEAN_PAYER_CRIT_SOL   as for the other keeper
  *   LEAN_WS_URL   websocket that tells when a price changes: default the public one on devnet, that of LEAN_RPC_URL elsewhere; `off` = the rounds find the prices
- *   LEAN_KEEPER   `saver` = the process that keeps the pools' money, `helper` = everything that can wait, `outsider` = the one that says whether they do it: the three of the public launch (../saver, docs/lean-saver.md). `full` or nothing = keeper.ts, which also takes over between users
+ *   LEAN_KEEPER   `saver` = the process that keeps the pools' money, `helper` = everything that can wait, `outsider` = the one that says whether they do it, `wishes` = closes that owners ask for on the chain: those of the public launch (../saver, docs/lean-saver.md). `full` or nothing = keeper.ts, which also takes over between users
  *   the rest: rewrite/config.ts
  * Order at start, as before: mode and cluster guards, then the genesis hash of the RPC, then the key file. It signs only with --live (or LEAN_LIVE=1 off mainnet) and never under the dry-run switch.
  */
@@ -47,7 +47,7 @@ export function patient(conn: Connection): Connection {
 }
 
 /** which process */
-export function whichKeeper(env: Env): "full" | Part { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "full" && x !== "saver" && x !== "helper" && x !== "outsider") throw new Error(`LEAN_KEEPER must be "saver", "helper", "outsider" or "full", got "${x}"${x === "launch" ? ": the launch keeper is two processes now, docs/lean-saver.md" : ""}`); return x; }
+export function whichKeeper(env: Env): "full" | Part { const x = env.LEAN_KEEPER?.trim() || "full"; if (x !== "full" && x !== "saver" && x !== "helper" && x !== "outsider" && x !== "wishes") throw new Error(`LEAN_KEEPER must be "saver", "helper", "outsider", "wishes" or "full", got "${x}"${x === "launch" ? ": the launch keeper is two processes now, docs/lean-saver.md" : ""}`); return x; }
 
 export async function runRewrite(manifest: any, env: Env, argv: readonly string[], log: (l: string) => void, setMainnetUrls: (u: string[]) => void): Promise<void> {
   const need = (name: string): string => { const v = env[name]?.trim(); if (!v) throw new Error(`${name} is required`); return v; };
