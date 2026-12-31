@@ -164,7 +164,13 @@ export class PythPusher {
     for (;;) {
       const left = deadline - Date.now();
       if (left < 0) throw new Error(timeoutMsg);
-      const st = (await this.withTimeout(() => conn.getSignatureStatuses([sig]), left, timeoutMsg)).value[0];
+      const poll = Promise.resolve().then(() => conn.getSignatureStatuses([sig]));
+      poll.catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const st = (await Promise.race([
+        poll,
+        new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(timeoutMsg)), left); }),
+      ]).finally(() => { if (timer !== undefined) clearTimeout(timer); })).value[0];
       if (st?.err) throw new Error(`pyth pusher: transaction ${sig.slice(0, 12)}… failed: ${JSON.stringify(st.err)}`);
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return sig;
       const wait = deadline - Date.now();

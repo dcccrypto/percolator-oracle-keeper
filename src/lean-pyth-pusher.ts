@@ -35,7 +35,6 @@ async function main() {
   if (m.genesisHash === MAINNET_GENESIS) throw new Error("refusing to run on mainnet");
   const genesisOk = async (u: string): Promise<boolean> => { try { return (await timedConnection(u).getGenesisHash()) === m.genesisHash; } catch { return false; } };
   if (!(await genesisOk(urls[0]!))) throw new Error(`refusing to run: the primary RPC endpoint does not report the stack's devnet genesis`);
-  let ci = 0, conn = timedConnection(urls[0]!);
   const names = (env.PUSH_FEEDS ?? "BTC,SOL,ETH").split(",").map((s) => s.trim()).filter(Boolean);
   const feeds: PusherFeed[] = names.map((n) => { const f = m.pythFeeds?.[n]; if (!f) throw new Error(`manifest has no pythFeeds.${n}`); return { name: n, feedId: f.feedId, pda: f.pda }; });
   const hkFile = env.HERMES_KEY_FILE?.trim();
@@ -50,8 +49,7 @@ async function main() {
   { const p = Number(env.LEAN_CONFIRM_POLL_MS ?? 1_500); if (!Number.isFinite(p) || p < 100) throw new Error("LEAN_CONFIRM_POLL_MS must be a number >= 100"); txDefaults.pollMs = p; }
   const every = Number(env.PUSH_EVERY_MS ?? 20_000), hf = env.PUSH_HEALTH_FILE?.trim();
   log(`pyth pusher: devnet, payer ${payer.publicKey.toBase58()}, feeds ${names.join(",")}, every ${every} ms, ${urls.length} rpc endpoint(s)`);
-  const svc = new PusherService({ payer, feeds, dry, urls, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log, mask, genesisOk }, conn);
-  svc.ci = ci;
+  const svc = new PusherService({ payer, feeds, dry, urls, ...(env.HERMES_URL ? { hermesUrl: env.HERMES_URL } : {}), ...(hermesKey ? { hermesKey } : {}), log, mask, genesisOk });
   const write = () => { if (hf) { try { fs.writeFileSync(hf + ".tmp", JSON.stringify({ ...svc.stats, at: new Date().toISOString(), everyMs: every })); fs.renameSync(hf + ".tmp", hf); } catch { /* health is best effort */ } } };
   let stop = false;
   for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => { log(`${s}: stopping`); stop = true; });

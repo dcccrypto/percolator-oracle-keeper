@@ -53,9 +53,9 @@ test("service loop: a switch to an endpoint that fails the genesis check is refu
   assert.ok(lines.some((l) => /not switching to rpc endpoint #1/.test(l)));
 });
 
-test("service loop: a primary RPC node that accepts TCP and never answers fails two cycles and switches to the healthy fallback", async () => {
-  const sockets = new Set<net.Socket>();
-  const blackhole = net.createServer((s) => { sockets.add(s); s.on("close", () => sockets.delete(s)); });
+test("service loop: a silent primary RPC node fails two cycles at the time limit, its sockets are closed, and the healthy fallback takes over", async () => {
+  const sockets = new Set<net.Socket>(), asked = new Set<net.Socket>(); // asked: sockets that carry a request (Node also opens spare ones that carry none)
+  const blackhole = net.createServer((s) => { sockets.add(s); s.on("data", () => asked.add(s)); s.on("error", () => {}); s.on("close", () => { sockets.delete(s); asked.delete(s); }); });
   await new Promise<void>((r) => blackhole.listen(0, "127.0.0.1", () => r()));
   blackhole.unref();
   const blackholeUrl = `http://127.0.0.1:${(blackhole.address() as net.AddressInfo).port}`;
@@ -92,6 +92,8 @@ test("service loop: a primary RPC node that accepts TCP and never answers fails 
     ]);
     assert.equal(svc.ci, 1, "switched to fallback RPC after two timed-out cycles");
     assert.equal(svc.stats.consecutiveFails, 2);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(asked.size, 0, "the requests to the silent node are aborted, not only given up: their sockets are closed");
     await svc.cycle();
     assert.equal(svc.stats.consecutiveFails, 0);
     assert.deepEqual(svc.stats.lastPosted, ["BTC"]);
@@ -103,4 +105,21 @@ test("service loop: a primary RPC node that accepts TCP and never answers fails 
     blackhole.close();
     goodSrv.close(); goodSrv.closeAllConnections();
   }
+});
+
+test("timedConnection keeps web3.js's retry on 429: a node that refuses twice and then answers is still served", async () => {
+  let asked = 0;
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      if (++asked <= 2) { res.writeHead(429); res.end("slow down"); return; }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(b).id, result: "the-genesis" }));
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  srv.unref();
+  try {
+    assert.equal(await timedConnection(`http://127.0.0.1:${(srv.address() as net.AddressInfo).port}`).getGenesisHash(), "the-genesis");
+    assert.equal(asked, 3);
+  } finally { srv.close(); srv.closeAllConnections(); }
 });

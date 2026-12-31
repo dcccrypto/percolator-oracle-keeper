@@ -267,3 +267,16 @@ test("contradictory env settings in mainnet-guard.ts are refused (LEAN_CLUSTER v
   );
   assert.doesNotThrow(() => assertMainnetPriceSetup("mainnet", { PYTH_KEY: "k", LEAN_PRICE_SOURCE: "pyth" }));
 });
+
+test("the keeper's HERMES_URL must be https on every cluster (loopback http allowed): the key goes along in a header", () => {
+  for (const cluster of ["local", "devnet", "mainnet"] as const) {
+    for (const key of [{}, { PYTH_KEY: "secret-key" }]) {
+      for (const url of ["http://hermes.provider.example", "http://localhost.example.com", "hermes.provider.example"]) {
+        assert.throws(() => withHermesKey({ ...key, HERMES_URL: url }, cluster), (e: Error) => /HERMES_URL (must be https \(|must be https on|is not a URL)/.test(e.message) && !e.message.includes(url) && !e.message.includes("secret-key"), `${cluster} ${url}`);
+      }
+      for (const url of ["https://hermes.provider.example/x", "http://127.0.0.1:8080", "http://localhost:8080", ""]) {
+        assert.doesNotThrow(() => withHermesKey({ ...key, HERMES_URL: url }, cluster), `${cluster} ${url}`);
+      }
+    }
+  }
+});

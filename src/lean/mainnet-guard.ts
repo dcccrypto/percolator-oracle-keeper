@@ -8,7 +8,8 @@
  *   price source          pyth only; no mock fixtures (LEAN_TARGETS_FILE, LEAN_RELAY_TARGETS_FILE, LEAN_FEED_KEYPAIR, LEAN_LOCAL_ADMIN_RPC); a Hermes credential
  *                         (PYTH_KEY or HERMES_KEY_FILE) or a non-default HERMES_URL, because the public Hermes answers 401 without a key
  *   key files             owned by the current user, mode 0600 or tighter, and (macOS) no extended ACL (mainnet: refuse; elsewhere: warn); a malformed key file never has its content echoed
- *   rpc urls, HERMES_URL  mainnet: https only (plain http only for 127.0.0.1 / localhost)
+ *   rpc urls              mainnet: https only (plain http only for 127.0.0.1 / localhost)
+ *   HERMES_URL            keeper, every cluster: https only (plain http only for 127.0.0.1 / localhost)
  */
 import * as fs from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -97,11 +98,11 @@ export function resolveLive(cluster: LeanCluster, argv: readonly string[], env: 
 }
 
 /** an RPC url on mainnet: https, or plain http only to loopback (the host is parsed: `http://localhost.example.com` is not loopback). Never echoes the url. */
-export function assertMainnetRpcUrl(url: string, what: string): void {
+export function assertMainnetRpcUrl(url: string, what: string, where = " on mainnet"): void {
   let u: URL;
   try { u = new URL(url); } catch { throw new Error(`${what} is not a URL (value withheld: it may carry a key)`); }
   const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost";
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error(`${what} must be https on mainnet (http only for 127.0.0.1 / localhost)`);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) throw new Error(`${what} must be https${where} (http only for 127.0.0.1 / localhost)`);
 }
 
 /** `ls -led` output of a path: an extended ACL shows as a `+` after the mode string and/or as numbered entry lines (`0: group:everyone allow read`) */
@@ -193,6 +194,9 @@ export function loadKeypairFile(path: string, o: { cluster: LeanCluster; what: s
 
 /** the Hermes key: PYTH_KEY wins; else the first line of HERMES_KEY_FILE (0600 on mainnet). Returns the env the keeper should use (PYTH_KEY set). */
 export function withHermesKey(env: Readonly<Record<string, string | undefined>>, cluster: LeanCluster, warn?: (l: string) => void, fsx?: FsLike): Record<string, string | undefined> {
+  // the keeper sends the key to HERMES_URL in a header, so this holds on every cluster, not only on mainnet
+  const url = env.HERMES_URL?.trim();
+  if (url) assertMainnetRpcUrl(url, "HERMES_URL", "");
   if (env.PYTH_KEY?.trim() || !env.HERMES_KEY_FILE?.trim()) return { ...env };
   const key = readSecretFile(env.HERMES_KEY_FILE.trim(), { cluster, what: "HERMES_KEY_FILE", ...(warn ? { warn } : {}), ...(fsx ? { fsx } : {}) }).split("\n")[0].trim();
   if (!key) throw new Error("HERMES_KEY_FILE is empty");

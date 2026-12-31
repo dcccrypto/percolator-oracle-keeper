@@ -18,7 +18,7 @@ export interface ServiceDeps {
 
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 
-/** Connection whose HTTP requests abort after `timeoutMs` so a node that accepts TCP and never answers frees its socket. */
+/** Connection whose HTTP requests abort after `timeoutMs`. web3.js uses Node's fetch, which by itself gives up on a silent node only after about 300 s. */
 export function timedConnection(url: string, timeoutMs = DEFAULT_RPC_TIMEOUT_MS): Connection {
   return new Connection(url, {
     commitment: "confirmed",
