@@ -14,28 +14,30 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
+import { isOpen, keyOf, mkt, portfolioDexFilters, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, deadLegs, shortOf } from "../rewrite/plan.js";
 import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refreshPortfolio, resolveMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
-import { KEYS, newerRec, type Rec } from "./reader.js";
+import { STUCK_MS } from "./lanes.js";
+import { BEHIND, KEYS, newerRec, type Rec } from "./reader.js";
 import { Saver } from "./saver.js";
 import { creatorTo, further, nothingThere, takes } from "./payto.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
+/** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
 const DOLLAR = 1_000_000n, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
 export class Helper extends Saver {
-  /** the launcher's records, as last read */ private records = new Map<string, Rec>(); private counts = ""; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
+  /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, how many that are, and since when the list has fewer or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; /** so many nodes further on is one that shows what ours leaves out; 0: none */ onward = 0; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
 
-  /** (it lives off lists: a node that gives none is of no use to it) */ override get stuckMs(): number { return this.sinceLookMs; }
+  /** (it lives off lists: a node that gives none is of no use to it; nor is one that for a minute has left markets out, if another shows them) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.onward ? this.now - this.shortMs! : 0); }
   override async round(): Promise<number> {
     const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2);
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
@@ -44,19 +46,37 @@ export class Helper extends Saver {
     const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; while (this.now < t + all && !(this.now >= pace() && ([...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) { const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } return Math.max(50, pace() - this.now);
   }
 
+  /** replaced for a short list: what it has not handed to a node yet is its successor's to send */ protected override get leaving(): boolean { return !!this.onward && this.stuckMs > STUCK_MS; }
+
   // ---- what only this one reads
   private async launched(): Promise<void> {
-    const best = this.take(await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows));
-    for (const [k, x] of best) {
+    const all = await this.ours((await this.many(this.o.pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }])).rows);
+    // (a record never goes away: a list without one that we know, or with fewer than the launcher counts, is short. What it shows is taken all the same)
+    if (this.complete(all)) { this.shortMs = null; this.onward = 0; } else { this.shortMs ??= this.now; this.say("short", `LIST short: ${all.length} markets, the launcher counts ${this.told}`); }
+    for (const [k, x] of this.take(all)) {
       const cur = this.places.get(k), had = this.records.get(k);
       if ((cur && newerRec(cur, x)) || (had && !newerRec(x, had))) continue;
       if (x.oracleClass === ORACLE_CLASS.feedRelay) this.records.set(k, x);
       else this.records.delete(k);
     }
+    if (this.shortMs !== null && this.now - this.shortMs >= ASK_MS) this.onward = await this.better();
+  }
+  /** as many as the launcher counts, and every one that we know */
+  private complete(l: readonly Rec[]): boolean { const shown = new Set(l.map((x) => x.market.toBase58())); return l.length >= this.told && [...this.records.keys()].every((k) => shown.has(k)); }
+  /** how many nodes further on is the first that shows what we live off: a whole list of markets, every portfolio that we know to hold a position, the list of records and, now, accounts? No record and no account is taken from it: we only do not give up what ours shows for a node that shows less */
+  private async better(): Promise<number> {
+    const { pins } = this.o, none = { offset: 0, length: 0 }, holds = [...this.rows].filter(([, r]) => r.p.legs.some(isOpen)).map(([k]) => k);
+    for (let i = 1; i < this.o.nodes.list.length; i++) try {
+      if (!this.complete(await this.ours((await this.many(pins.launcher, [{ dataSize: MARKET_RECORD_SIZE }], undefined, i)).rows))) continue;
+      const seats = new Set((await this.many(pins.percolator, portfolioDexFilters(pins.dex), none, i)).rows.map((x) => x.key)); if (!holds.every((k) => seats.has(k))) continue;
+      await this.many(pins.riskController, [{ dataSize: REC_SIZE }], none, i);
+      if ((await this.get([...this.cfgs.values()], undefined, undefined, i)).slot >= this.slot - BEHIND) return i;
+    } catch { /* that one is of no more use */ }
+    return 0;
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */
   private async grew(): Promise<boolean> {
-    const a = await this.get([...this.cfgs.values()]), was = this.counts; this.counts = [...a.of.values()].map((x) => (x ? String(parseLauncherCfg(x.data).marketCount) : "")).join(); return (was !== "" && was !== this.counts) || [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.rows.get(k)?.p.legs.some(isOpen)) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.pools.get(k)?.pool.m.markPrice);
+    const a = await this.get([...this.cfgs.values()]), was = this.counts, n = [...a.of.values()].map((x) => (x ? parseLauncherCfg(x.data).marketCount : null)); this.counts = n.join(); this.told = Number(n.reduce<bigint>((m, x) => m + (x ?? 0n), 0n)); return (was !== "" && was !== this.counts) || [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.rows.get(k)?.p.legs.some(isOpen)) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.pools.get(k)?.pool.m.markPrice);
   }
   /** records of positions that say more than their seat has. One that was opened since the seats were listed looks like that too: the program cuts a record only to what is there */
   private async recs(): Promise<void> {
