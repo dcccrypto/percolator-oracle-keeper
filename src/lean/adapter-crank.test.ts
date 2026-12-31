@@ -24,14 +24,14 @@ function rig(n: number, o: { live?: boolean; perHour?: number; simErr?: () => Er
   const conn = {
     getMultipleAccountsInfoAndContext: async (ks: PublicKey[]) => { reads.push(ks.length); return { context: { slot: Number(SLOT) }, value: ks.map((k) => accts.get(k.toBase58()) ?? null) }; },
     getLatestBlockhash: async () => ({ blockhash: PublicKey.default.toBase58(), lastValidBlockHeight: 100 }),
-    simulateTransaction: async (tx: Transaction) => { const down = o.simErr?.(); if (down) throw down; const ms = cranked(tx); sims.push(ms); return { value: ms.some((m) => bad.has(m.toBase58())) ? { err: { InstructionError: [1, { Custom: 302 }] }, logs: [] } : { err: null, logs: [] } }; },
+    simulateTransaction: async (tx: Transaction) => { const down = o.simErr?.(); if (down) throw down; const ms = cranked(tx); sims.push(ms); return { value: ms.some((m) => bad.has(m.toBase58())) ? { err: { InstructionError: [1, { Custom: r_code }] }, logs: [`Program consumed ${++units} of 400000 compute units`] } : { err: null, logs: [] } }; },
     sendRawTransaction: async (raw: Buffer) => { sent.push(raw.length); return "sig"; },
     getSignatureStatuses: async () => ({ context: { slot: 1 }, value: [{ err: null, confirmationStatus: "confirmed" }] }),
   };
-  let now = 1_000_000;
+  let now = 1_000_000, units = 0, r_code = 302;
   const cranker = (markets: UserMarketCfg[]) => new AdapterCranker({ conn: conn as never, payer: Keypair.generate(), percolator: p.percolator, program: p.oracleAdapter, pushfeed: p.pushfeed, markets, live: !!o.live, ...(o.perHour ? { emptyCranksPerHour: o.perHour } : {}), log: (l) => logs.push(l), now: () => now });
   const simulated = () => sims.flat().map((k) => k.toBase58());
-  return { p, make, cranker, reads, sims, sent, bad, logs, simulated, set, advance: (ms: number) => { now += ms; } };
+  return { p, make, cranker, reads, sims, sent, bad, logs, simulated, set, advance: (ms: number) => { now += ms; }, code: (n: number) => { r_code = n; } };
 }
 
 test("due: a gap or 60 % of maxStaleness; a stale or paused feed is alarmed and never simulated", async () => {
@@ -231,4 +231,13 @@ test("the used-up budget is said once in ten minutes, however the number of thos
   const r = rig(0, { live: true, perHour: 60 }), ms = Array.from({ length: 30 }, (_, i) => r.make(`m${i}`)), c = r.cranker(ms);
   for (let i = 0; i < 20; i++) { c.setMarkets(ms.slice(0, 30 - (i % 5))); await c.tick(); r.advance(10_000); }
   assert.equal(r.logs.filter((l) => /crank budget/.test(l)).length, 1, r.logs.filter((l) => /budget/.test(l)).join("\n"));
+});
+
+test("a mark that no crank moves, and a crank that fails with other units in its log each time: said once in two minutes; another error at once", async () => {
+  const r = rig(0, { live: true }), m = r.make("m", { oi: 5_000_000n }), c = r.cranker([m]), count = (re: RegExp) => r.logs.filter((l) => re.test(l)).length;
+  for (let i = 0; i < 900; i++) { r.advance(800); await c.tick(); } // 12 minutes; from the 8th crank on the count in the text moves with every crank, one a minute
+  assert.ok(c.stats.cranks >= 16, `${c.stats.cranks}`); assert.ok(count(/did not move the mark/) >= 2 && count(/did not move the mark/) <= 6, `${count(/did not move the mark/)} lines`);
+  const f = rig(0, { live: true }), b = f.make("b", { oi: 5_000_000n }), k = f.cranker([b]), said = () => f.logs.filter((l) => /ALARM ADAPTER b: crank fails/.test(l)).length; f.bad.add(b.market.toBase58());
+  for (let i = 0; i < 100; i++) { f.advance(1_000); await k.tick(); } assert.ok(k.stats.failed >= 5, `${k.stats.failed}`); assert.equal(said(), 1);
+  f.code(305); f.advance(61_000); await k.tick(); assert.equal(said(), 2, "another error at once");
 });
