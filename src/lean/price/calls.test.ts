@@ -17,9 +17,11 @@ async function calls(name: string, tokens: number, without: number, spec: (id: s
   console.log(`${tokens} tokens, ${without} ${name}: ${rate.toFixed(2)} calls a second at places 1 and 3; three robots ${((3 * rate * 86_400 * 30) / 1e6).toFixed(1)} M a month`); return rate;
 }
 
-test("a token without a price costs a robot no more than one more call for each look", { timeout: 200_000 }, async () => {
+test("a token with an empty pool costs a robot no more than one more call for each look, and two pools apart no more than asking at once", { timeout: 200_000 }, async () => {
   const well = await calls("without a price", 10, 0, one, empty), dead = await calls("with an empty pool", 10, 1, one, empty), two5 = await calls("with two pools 5 % apart", 10, 1, two, apart);
-  for (const got of [dead, two5]) assert.ok(got < well + 0.8, `${got.toFixed(2)} calls a second, ${well.toFixed(2)} without it`);
+  assert.ok(dead < well + 0.8, `${dead.toFixed(2)} calls a second, ${well.toFixed(2)} without it`);
+  // two pools apart are asked at once, again and again: anybody can push them apart and back, and a slower beat could be timed (flicker.test.ts). No more than that
+  assert.ok(two5 < well + 3.5, `${two5.toFixed(2)} calls a second, ${well.toFixed(2)} without it`);
 });
 test("many of them neither", { timeout: 200_000 }, async () => {
   const well = await calls("without a price", 100, 0, one, empty), got = await calls("with an empty pool", 100, 40, one, empty); assert.ok(got < 1.3 * well, `${got.toFixed(2)} calls a second, ${well.toFixed(2)} without them`);
