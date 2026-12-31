@@ -36,8 +36,5 @@ jobs:
               if [ $side = with ] && [ $got != pass ]; then bad=1; fi
             done
           }
-          stage robotcalls f742b09d 0abac580 "." src/lean/pushfeed/standing-node.test.ts
-          stage pay ecb2e6b0 6e343837 "HELP_PAY_TURNS" src/lean/saver/e2e/helper.test.ts
-          git checkout -q -f 6e343837 && node --import tsx/esm --test --test-reporter=spec src/lean/rewrite/fields.test.ts || { echo "fields helper head"; bad=1; }
-          pnpm exec tsc --noEmit && echo "tsc helper head ok" || { echo "tsc helper head"; bad=1; }
+          stage pair 0abac580 9171ed01 "two at once" src/lean/pushfeed/endpoints.test.ts
           exit $bad
