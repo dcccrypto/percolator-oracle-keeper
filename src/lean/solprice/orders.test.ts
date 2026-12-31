@@ -188,8 +188,8 @@ test("the process as it runs: its own price whatever the chain's feed says, with
     // the robots post, but they have not agreed for a minute by the chain's clock; and the relay is halted: nothing opens
     agreed = false; f.at.get(f.s.feed)!.data.writeBigUInt64LE(sec() - 90n, 536); await until("not agreed for 90 s: no openings", () => ticks.at(-1)?.capUsd === "0"); agreed = true; await until("openings when they agree", () => ticks.at(-1)?.capUsd === "1000000000");
     f.at.get(f.pool.relayCfg)!.data[7] = 1; await until("halted: no openings", () => ticks.at(-1)?.capUsd === "0"); assert.equal((await order())?.px, "61000000"); f.at.get(f.pool.relayCfg)!.data[7] = 0; await until("openings after the halt", () => ticks.at(-1)?.capUsd === "1000000000");
-    // everybody else's clock is 1.5 s ahead of ours: closing goes on, nothing opens
-    lateBy = 1_500; await until("our clock is late: no openings", () => ticks.at(-1)?.capUsd === "0"); assert.equal((await order())?.px, "61000000"); assert.match(log, /kind=clock say="?this machine's clock may be/); lateBy = 0;
+    // everybody else's clock is 1.7 s ahead of ours: closing goes on, nothing opens. (A stand-in writes its word 0.2 s old, and one of whole seconds takes up to 1 s more off; they are asked in step. At 1.5 s what is left can be under the 1 s limit)
+    lateBy = 1_700; await until("our clock is late: no openings", () => ticks.at(-1)?.capUsd === "0"); assert.equal((await order())?.px, "61000000"); assert.match(log, /kind=clock say="?this machine's clock may be/); lateBy = 0;
     shows = false; await until("nobody shows the pool: no openings", () => ticks.at(-1)?.capUsd === "0", 25_000); assert.equal((await order())?.px, "61000000"); shows = true;
     assert.ok(ticks.every((t) => t.came - t.at <= SAID_BY_MS + 200)); assert.ok(!/JUPKEY|PYTHKEY|RPCKEY/.test(log)); const h: any = await (await fetch(url)).json(); assert.equal(toUnits(h.order.px, -6), 61_000_000n);
   } finally { p?.kill("SIGKILL"); for (const s of [...nodes, mainnet, ...Object.values(out)]) s.close(); }
