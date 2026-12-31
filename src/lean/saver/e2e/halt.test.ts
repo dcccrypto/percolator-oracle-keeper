@@ -28,7 +28,7 @@ const marked = async (s: Sim, p: Pool) => { const [a, b, c] = [1, 2, 3].map(() =
 
 test("HALT_16 halted relay, a seat that asked and that the pool marked: op 16 fills it; no other seat is marked or closed", T, async (c) => {
   const { s, p } = await stage(31, 50_000), x = await marked(s, p); x.mark(); halt(s, p); const had = x.others.map((y) => units(s, y)); s.saver([s.node()]); const n = await s.run(145, () => !s.open(x.a)); await s.run(60);
-  c.diagnostic(`open ${s.open(x.a)} after ${n} slots, op 16 ${ran(s, 16)}, op 21 ${ran(s, 21)}`); assert.ok(!s.open(x.a)); assert.equal(ran(s, 21), 1, "only the stranger's"); assert.deepEqual(x.others.map((y) => units(s, y)), had); assert.equal(s.w.conserved(), 0n);
+  c.diagnostic(`open ${s.open(x.a)} after ${n} slots, op 16 ${ran(s, 16)}, op 21 ${ran(s, 21)}`); assert.ok(!s.open(x.a)); assert.equal(ran(s, 21), 0, "the saver marks nobody: the one mark here is the stranger's, and `ran` does not count it"); assert.deepEqual(x.others.map((y) => units(s, y)), had); assert.equal(s.w.conserved(), 0n);
 });
 test("HALT_16_LONG halted for longer than the mark may be old, the price at the mark: op 16 still fills the marked seat", T, async (c) => {
   const { s, p } = await stage(32, 50_000), x = await marked(s, p); halt(s, p); await s.run(4_700); const m = s.w.M(p.l.market); assert.ok(BigInt(s.w.slot) - m.lastOracleSlot > m.maxStaleness, "the scene: the mark is too old");
