@@ -55,7 +55,7 @@ export async function ensureLut(o: EnsureLutOpts): Promise<AddressLookupTableAcc
       try { return await f(a); } catch (e) { if (a >= attempts) throw e; o.log(`PFP LUT retry step=${what} attempt=${a} err=${errText(e)}`); await sleep(Math.min(1000 * a, 8000)); }
     }
   };
-  // the file only spares the next start a new table: not writing it holds nothing up. Written beside and renamed, so a failed write leaves the address that was there
+  // the file keeps the table's address for later: not writing it holds nothing up, but a new table that is not written down is made again at the next start, and at the next change of the list that needs an address it lacks. Written beside and renamed, so a failed write leaves the address that was there
   const keep = (a: PublicKey) => { try { fs.writeFileSync(`${o.file}.new`, JSON.stringify({ address: a.toBase58() }), { mode: 0o600 }); fs.renameSync(`${o.file}.new`, o.file); } catch (e) { o.log(`PFP LUT address not written (${(e as NodeJS.ErrnoException).code}): a start reads what the file held before`); } };
   let address: PublicKey, rest: TransactionInstruction[][];
   if (existing) { address = existing.address; rest = lutPlan({ authority, recentSlot: 0, existing: { address, have: existing.have }, want }).groups; }
