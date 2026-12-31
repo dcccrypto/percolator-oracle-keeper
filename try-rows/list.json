@@ -1,0 +1,723 @@
+[
+ [
+  "need",
+  "src/lean/solprice/decide.ts",
+  "size < rule.need",
+  "size < 2",
+  "pure"
+ ],
+ [
+  "groups",
+  "src/lean/solprice/sources.ts",
+  "pyth: { group: \"oracles\"",
+  "pyth: { group: \"pyth\"",
+  "pure"
+ ],
+ [
+  "majority",
+  "src/lean/solprice/decide.ts",
+  "if (near.length * 2 <= heard.length)",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "middle",
+  "src/lean/solprice/decide.ts",
+  "partBps(hi, lo) > rule.maxSpreadBps",
+  "false",
+  "pure"
+ ],
+ [
+  "oldmaker",
+  "src/lean/solprice/decide.ts",
+  "now - w.at <= rule.maxAgeSec * 1_000",
+  "true",
+  "pure"
+ ],
+ [
+  "future",
+  "src/lean/solprice/decide.ts",
+  "w.at <= now + AHEAD_MS",
+  "true",
+  "pure"
+ ],
+ [
+  "oldest",
+  "src/lean/solprice/decide.ts",
+  "at: Math.min(...made",
+  "at: Math.max(...made",
+  "pure"
+ ],
+ [
+  "witness",
+  "src/lean/solprice/decide.ts",
+  "heard.filter((v) => v.maker).map",
+  "heard.map",
+  "pure"
+ ],
+ [
+  "firstblock",
+  "src/lean/solprice/sources.ts",
+  "since = block ? now : undefined",
+  "since = now",
+  "pure"
+ ],
+ [
+  "redirect",
+  "src/lean/solprice/sources.ts",
+  "redirect: \"error\"",
+  "redirect: \"follow\"",
+  "pure"
+ ],
+ [
+  "auction",
+  "src/lean/solprice/sources.ts",
+  "j?.auction_mode === false",
+  "true",
+  "pure"
+ ],
+ [
+  "conf",
+  "src/lean/solprice/sources.ts",
+  "(conf / px) * 10_000 <= WIDEST_BPS",
+  "true",
+  "pure"
+ ],
+ [
+  "clock",
+  "src/lean/solprice/sources.ts",
+  "const at = Number(t.readBigInt64LE(32)) * 1_000",
+  "const at = env.now()",
+  "pure"
+ ],
+ [
+  "back",
+  "src/lean/solprice/prices.ts",
+  " && w.at >= s.newest",
+  "",
+  "pure"
+ ],
+ [
+  "last",
+  "src/lean/solprice/prices.ts",
+  "last(): undefined { return undefined; }",
+  "last(): any { const v = this.voices()[0]; return v; }",
+  "pure"
+ ],
+ [
+  "sha",
+  "src/lean/solprice/settings.ts",
+  "o.settingsSha256 !== sha256",
+  "false",
+  "pure"
+ ],
+ [
+  "live",
+  "src/lean/solprice/settings.ts",
+  "live && o.mode !== \"live\"",
+  "false",
+  "pure"
+ ],
+ [
+  "until",
+  "src/lean/solprice/settings.ts",
+  "if (until <= now)",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "licence",
+  "src/lean/solprice/settings.ts",
+  "SOURCES[m].licence && !licensed.includes(m)",
+  "false",
+  "pure"
+ ],
+ [
+  "operator",
+  "src/lean/solprice/settings.ts",
+  "once(rpc.map((r) => operator",
+  "void (rpc.map((r) => operator",
+  "pure"
+ ],
+ [
+  "beside",
+  "src/lean/solprice/settings.ts",
+  "pub !== me.key && s.robots.some((r) => r.key === pub)",
+  "false",
+  "pure"
+ ],
+ [
+  "writable",
+  "src/lean/solprice/settings.ts",
+  "if (st.mode & 0o022)",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "genesis",
+  "src/lean/solprice/settings.ts",
+  "genesis !== GENESIS_HASH[cluster === \"devnet\" ? \"devnet\" : \"mainnet\"]",
+  "false",
+  "pure"
+ ],
+ [
+  "setkeys",
+  "src/lean/solprice/settings.ts",
+  "if (live.some((k) => !s.robots.some((r) => r.key === k)))",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "power",
+  "src/lean/solprice/settings.ts",
+  "s.robots.some((r) => power.includes(r.key))",
+  "false",
+  "pure"
+ ],
+ [
+  "alone",
+  "src/lean/solprice/decide.ts",
+  "> rule.maxSpreadBps) return { no: \"one_alone\"",
+  "> 1e9) return { no: \"one_alone\"",
+  "pure"
+ ],
+ [
+  "withdraw",
+  "src/lean/solprice/prices.ts",
+  "if (e instanceof Unsure)",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "wide",
+  "src/lean/solprice/sources.ts",
+  "(bid + ask) / 2 : unsure()",
+  "(bid + ask) / 2 : bad()",
+  "pure"
+ ],
+ [
+  "doubt",
+  "src/lean/solprice/sources.ts",
+  "/^\\d+$/.test(doubt)",
+  "true",
+  "pure"
+ ],
+ [
+  "jump",
+  "src/lean/solprice/sources.ts",
+  "b - block > JUMP",
+  "b - block > 1e99",
+  "pure"
+ ],
+ [
+  "forget",
+  "src/lean/solprice/sources.ts",
+  "now - came > FORGET_MS",
+  "false",
+  "pure"
+ ],
+ [
+  "ahead",
+  "src/lean/solprice/sources.ts",
+  "at > now && at - now <= CHAIN_AHEAD_MS",
+  "false",
+  "pure"
+ ],
+ [
+  "farahead",
+  "src/lean/solprice/sources.ts",
+  "at - now <= CHAIN_AHEAD_MS",
+  "true",
+  "pure"
+ ],
+ [
+  "band",
+  "src/lean/solprice/settings.ts",
+  "if (BigInt(s.policy.maxSpreadBps) > set.params.bandBps)",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "ageslots",
+  "src/lean/solprice/settings.ts",
+  "if (set.params.maxAgeSlots > 80n)",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "ord1",
+  "src/lean/solprice/orders.ts",
+  "Math.min(at, v.asked)",
+  "at",
+  "pure"
+ ],
+ [
+  "ord2",
+  "src/lean/solprice/orders.ts",
+  "Math.min(at, v.asked)",
+  "Math.min(v.at, v.asked)",
+  "pure"
+ ],
+ [
+  "ord3",
+  "src/lean/solprice/orders.ts",
+  "Math.min(at, v.asked)",
+  "v.asked",
+  "pure"
+ ],
+ [
+  "ord4",
+  "src/lean/solprice/orders.ts",
+  "v.block === undefined ? undefined : marks.from(v.block, now)",
+  "v.block === undefined ? v.asked : marks.from(v.block, now)",
+  "pure"
+ ],
+ [
+  "ord5",
+  "src/lean/solprice/orders.ts",
+  "if (\"no\" in decide(all.map(",
+  "if (false && \"no\" in decide(all.map(",
+  "pure"
+ ],
+ [
+  "ord6",
+  "src/lean/solprice/orders.ts",
+  "now - at > SAID_BY_MS",
+  "now - at > 10_000",
+  "pure"
+ ],
+ [
+  "ord7",
+  "src/lean/solprice/orders.ts",
+  "m.slot + GAP > block",
+  "m.slot > block",
+  "pure"
+ ],
+ [
+  "ord8",
+  "src/lean/solprice/orders.ts",
+  "break; at = m.t",
+  "continue; at = m.t",
+  "pure"
+ ],
+ [
+  "ord9",
+  "src/lean/solprice/orders.ts",
+  "sort((a, b) => b - a)",
+  "sort((a, b) => a - b)",
+  "pure"
+ ],
+ [
+  "ord10",
+  "src/lean/solprice/orders.ts",
+  "told.filter((x) => x.at >= at)",
+  "told",
+  "pure"
+ ],
+ [
+  "ord11",
+  "src/lean/solprice/market.ts",
+  "if (f.set.toBase58() !== s.set) no(\"the feed is of another set\");",
+  "",
+  "pure"
+ ],
+ [
+  "ord12",
+  "src/lean/solprice/market.ts",
+  "f.unitExp !== s.policy.unitExp",
+  "false",
+  "pure"
+ ],
+ [
+  "ord13",
+  "src/lean/solprice/market.ts",
+  "if (!f.policyHash.equals(policyOf(s).hash)) no(\"the feed carries the hash of another policy\");",
+  "",
+  "pure"
+ ],
+ [
+  "ord14",
+  "src/lean/solprice/market.ts",
+  "r.sourceAccount.toBase58() !== s.feed ||",
+  "",
+  "pure"
+ ],
+ [
+  "ord15",
+  "src/lean/solprice/market.ts",
+  "r.sourceType !== SOURCE_PUSH ||",
+  "",
+  "pure"
+ ],
+ [
+  "ord16",
+  "src/lean/solprice/market.ts",
+  "r.market.toBase58() !== market ||",
+  "",
+  "pure"
+ ],
+ [
+  "ord17",
+  "src/lean/solprice/market.ts",
+  "|| r.marketId !== c.readBigUInt64LE(232)",
+  "",
+  "pure"
+ ],
+ [
+  "ord18",
+  "src/lean/solprice/market.ts",
+  "|| c[7] !== V_ORDERS",
+  "",
+  "pure"
+ ],
+ [
+  "ord19",
+  "src/lean/solprice/market.ts",
+  "!f.paused && r.halt",
+  "r.halt",
+  "pure"
+ ],
+ [
+  "ord20",
+  "src/lean/solprice/market.ts",
+  "a.owner !== owner",
+  "false",
+  "pure"
+ ],
+ [
+  "ord21",
+  "src/lean/solprice/market.ts",
+  "closeGapBps: Number(bandBps)",
+  "closeGapBps: 50",
+  "pure"
+ ],
+ [
+  "ord22",
+  "src/lean/solprice/orders.ts",
+  "v.id !== \"jupiter\" && v.id !== \"pools\" ? v.at",
+  "v.id !== \"jupiter\" ? v.at",
+  "pure"
+ ],
+ [
+  "ord23",
+  "src/lean/solprice/orders.ts",
+  "v.at - slow :",
+  "v.at :",
+  "pure"
+ ],
+ [
+  "ord24",
+  "src/lean/solprice/orders.ts",
+  "slow > SLOWEST_MS) return",
+  "slow > 1e9) return",
+  "pure"
+ ],
+ [
+  "ord25",
+  "src/lean/solprice/orders.ts",
+  "Math.min(...said)",
+  "Math.max(...said)",
+  "pure"
+ ],
+ [
+  "ord26",
+  "src/lean/solprice/orders.ts",
+  "(!pools || Math.abs(x.at(-1)!.slot - pools.slot) <= CHAIN)",
+  "true",
+  "pure"
+ ],
+ [
+  "ord27",
+  "src/lean/solprice/orders.ts",
+  "- l[1]!.at(-1)!.slot > FAR) l.shift()",
+  "- l[1]!.at(-1)!.slot > 1e12) l.shift()",
+  "pure"
+ ],
+ [
+  "ord28",
+  "src/lean/solprice/orders.ts",
+  "l.length > 3 - this.least",
+  "l.length > 1",
+  "pure"
+ ],
+ [
+  "ord29",
+  "src/lean/solprice/orders.ts",
+  "now - x.at(-1)!.t <= SILENT_MS",
+  "true",
+  "pure"
+ ],
+ [
+  "ord30",
+  "src/lean/solprice/orders.ts",
+  "x.at(-1)!.t - x.find((m) => m.slot === x.at(-1)!.slot)!.t <= SILENT_MS",
+  "true",
+  "pure"
+ ],
+ [
+  "ord31",
+  "src/lean/solprice/orders.ts",
+  "(v.id === \"pools\" ? { ...v, at: madeAfter(v, marks, now, slow) ?? -Infinity } : v)",
+  "v",
+  "pure"
+ ],
+ [
+  "ord32",
+  "src/lean/solprice/prices.ts",
+  "if (!old) s.asked = asked;",
+  "s.asked = asked;",
+  "pure"
+ ],
+ [
+  "ord33",
+  "src/lean/solprice/prices.ts",
+  "w.at <= t + AHEAD_MS && w.at >= s.newest",
+  "w.at >= s.newest || s.newest > t",
+  "pure"
+ ],
+ [
+  "ord34",
+  "src/lean/solprice/prices.ts",
+  "if (s.newest > t + AHEAD_MS) { s.newest = -Infinity; s.word = undefined; }",
+  "",
+  "pure"
+ ],
+ [
+  "ord35",
+  "src/lean/solprice/prices.ts",
+  "best[1]! + LATEST_MS",
+  "best[0]! + LATEST_MS",
+  "pure"
+ ],
+ [
+  "ord36",
+  "src/lean/solprice/prices.ts",
+  "best[1]! + LATEST_MS",
+  "best[1]!",
+  "pure"
+ ],
+ [
+  "ord37",
+  "src/lean/solprice/prices.ts",
+  "t - l[0]!.t >= 20_000",
+  "true",
+  "pure"
+ ],
+ [
+  "ord38",
+  "src/lean/solprice/prices.ts",
+  "t - l.at(-1)!.t < 10_000",
+  "true",
+  "pure"
+ ],
+ [
+  "ord39",
+  "src/lean/solprice/prices.ts",
+  "id === \"pools\" || id === \"jupiter\" ? [] :",
+  "",
+  "pure"
+ ],
+ [
+  "ord40",
+  "src/lean/solprice/market.ts",
+  "&& r.halt === 0",
+  "",
+  "pure"
+ ],
+ [
+  "ord41",
+  "src/lean/solprice/market.ts",
+  "&& f.price > 0n",
+  "",
+  "pure"
+ ],
+ [
+  "ord42",
+  "src/lean/solprice/market.ts",
+  "&& f.publishSlot <= BigInt(slot)",
+  "",
+  "pure"
+ ],
+ [
+  "ord43",
+  "src/lean/solprice/market.ts",
+  "&& f.conf <= (f.price * r.maxConfBps) / 10_000n",
+  "",
+  "pure"
+ ],
+ [
+  "ord44",
+  "src/lean/solprice/market.ts",
+  "- LANDS_SEC",
+  "",
+  "pure"
+ ],
+ [
+  "ord45",
+  "src/lean/solprice/market.ts",
+  "Math.min(aggTime + PUSH_AGE, endOf(c))",
+  "aggTime + PUSH_AGE",
+  "pure"
+ ],
+ [
+  "lockbit",
+  "src/lean/solprice/market.ts",
+  "c[6]! & 0x80 && ",
+  "",
+  "pure"
+ ],
+ [
+  "canonband",
+  "src/lean/solprice/market.ts",
+  "if (bandBps < CANON.band[0] || bandBps > CANON.band[1])",
+  "if (false)",
+  "pure"
+ ],
+ [
+  "feed-slow",
+  "src/lean-sol-orders.ts",
+  "slow > SLOW_MS || now - lookedAt",
+  "now - lookedAt",
+  "feed"
+ ],
+ [
+  "feed-blind",
+  "src/lean-sol-orders.ts",
+  "|| now - lookedAt > BLIND_MS",
+  "",
+  "feed"
+ ],
+ [
+  "feed-lastslot",
+  "src/lean-sol-orders.ts",
+  "top.slot > last_.lastSlot || ",
+  "",
+  "feed"
+ ],
+ [
+  "feed-lastsec",
+  "src/lean-sol-orders.ts",
+  "now + off > last_.lastSec * 1_000",
+  "false",
+  "feed"
+ ],
+ [
+  "feed-behind",
+  "src/lean-sol-orders.ts",
+  "if (top && top.slot - p.slot > BEHIND) return;",
+  "",
+  "feed"
+ ],
+ [
+  "feed-until",
+  "src/lean-sol-orders.ts",
+  "...(last_ ? { until: last_.lastSlot } : {})",
+  "",
+  "feed"
+ ],
+ [
+  "feed-oldline",
+  "src/lean-sol-orders.ts",
+  "if (last && Date.now() - last.at <= SAID_BY_MS) r.write(line)",
+  "if (last) r.write(line)",
+  "feed"
+ ],
+ [
+  "feed-bad",
+  "src/lean-sol-orders.ts",
+  "cap = bad ? 0n :",
+  "cap = false ? 0n :",
+  "feed"
+ ],
+ [
+  "pay-poolcfg",
+  "src/lean/rewrite/payouts.ts",
+  "pool: c.liquidityBps ? {",
+  "pool: false ? {",
+  "payouts"
+ ],
+ [
+  "pay-portfolio",
+  "src/lean/rewrite/payouts.ts",
+  "portfolio: poolOf(rcfg, w.pool.program)",
+  "portfolio: null",
+  "payouts"
+ ],
+ [
+  "pay-ended",
+  "src/lean/rewrite/keeper.ts",
+  " && !this.payouts.owes(k, m)",
+  "",
+  "payouts"
+ ],
+ [
+  "push-young",
+  "src/lean/pushfeed/pusher.ts",
+  "if (this.o.keepYoung && f.publishSlot",
+  "if (false && f.publishSlot",
+  "pusher"
+ ],
+ [
+  "push-fee",
+  "src/lean/pushfeed/pusher.ts",
+  "fee.microLamports * 2 ** Math.min(20, this.h.consecutiveTxFailures)",
+  "fee.microLamports",
+  "pusher"
+ ],
+ [
+  "ring-wrong",
+  "src/lean/pushfeed/endpoints.ts",
+  "if (wrong >= 0) throw",
+  "if (false) throw",
+  "pusher"
+ ],
+ [
+  "ring-none",
+  "src/lean/pushfeed/endpoints.ts",
+  "if (first < 0) throw",
+  "if (false) throw",
+  "pusher"
+ ],
+ [
+  "ring-third",
+  "src/lean/pushfeed/endpoints.ts",
+  "for (let k = 1; k < this.urls.length; k++) {\n          const next = (from + k)",
+  "for (let k = 1; k < 2; k++) {\n          const next = (from + k)",
+  "pusher"
+ ],
+ [
+  "node-redirect",
+  "src/lean/price/nodes.ts",
+  ", redirect: \"error\" /* a header with a key would go along */",
+  "",
+  "node"
+ ],
+ [
+  "pools-node-own-operator",
+  "src/lean/solprice/settings.ts",
+  "if (asks.node && (asks.slotNodes ?? asks.rpc).some((r) => of(r) === of(asks.node!))) no(",
+  "if (false) no(",
+  "pure"
+ ],
+ [
+  "pools-node-and-slot-nodes",
+  "src/lean/solprice/settings.ts",
+  "(asks.slotNodes ?? asks.rpc).some",
+  "asks.rpc.some",
+  "pure"
+ ],
+ [
+  "bare-sol-is-unmade",
+  "src/lean/rewrite/payouts.ts",
+  "!a || (a.owner.equals(SystemProgram.programId) && a.data.length === 0);",
+  "!a;",
+  "payouts"
+ ],
+ [
+  "bare-sol-creator-under-5",
+  "src/lean/rewrite/payouts.ts",
+  "if (unmade(got[1]) && m.rewardAccrued < OPEN_MIN)",
+  "if (got[1] === null && m.rewardAccrued < OPEN_MIN)",
+  "payouts"
+ ]
+]
