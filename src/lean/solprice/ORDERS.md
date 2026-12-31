@@ -29,7 +29,7 @@
 - **The pool of a creator who has given notice** (percolator-lean, creator-lock.md): nothing opens from 8 s before its end on, by its account and the chain's clock. The server looks too, 15 s before. The program would refuse it with 1057.
 - **The sources part or are away:** then neither goes through the servers. That is the one case in which both stop at once: no price is better than a doubtful one, and the chain's own closes go on as long as two robots post.
 
-**A clock that is set back** by more than half a second ends the process: it starts anew, with no time from before, and needs 20 s for a first price. Run it under something that starts it again.
+**A clock that is set back** by more than half a second ends the process: it starts anew, with no time from before, and needs 20 s for a first price. Run it under something that starts it again. After a clock was set back, start the order server of that home again as well.
 
 ## Units
 USD of one SOL as a number until the rule has spoken, then whole 1e-6 USD, once, in one place (`toUnits`, `policy.unitExp` -6). The line, the order, the fill, the feed and the mark all count in that. A feed on the chain with another exponent, set or policy, a relay that follows another feed and a pool of another market are refused at the start.

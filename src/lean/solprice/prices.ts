@@ -39,6 +39,7 @@ export class SolPrices {
       if (s.newest > t + AHEAD_MS) { s.newest = -Infinity; s.word = undefined; } // (our clock was set back)
       if (w.at <= t + AHEAD_MS && w.at >= s.newest) { const old = s.word !== undefined && w.at === s.newest && !((w.block ?? 0) > (s.word.block ?? 0)); if (!(old && (w.block ?? 0) < (s.word!.block ?? 0))) { if (!old) s.asked = asked; s.word = w; s.newest = w.at; } } } catch (e) {
       s.failed++; s.code = e instanceof Away ? e.code : 2; if (e instanceof Unsure) s.word = undefined; // (one that is only not reached keeps its word until that is old)
+      if (s.newest > this.env.now() + AHEAD_MS) { s.newest = -Infinity; s.word = undefined; } // (our clock was set back: its word is not kept until that time comes again)
     }
     this.look(); this.o.onAnswer?.();
   }
