@@ -8,18 +8,19 @@ import { PushFeedPusher } from "./pusher.ts";
 import { PROG, SET, clockAccount, feedAccount, setAccount } from "./testkit.ts";
 
 /** `first`: what the first of the two endpoints does from second 100 on. `chain`: the chain itself stands from then on. `now`: the robot's clock, given that of the world (ms) */
-export interface Scene { first?: "stands" | "refuses"; chain?: "stands"; now?: (world: () => number) => () => number }
-export interface Told { /** posts that the chain took */ taken: number; /** the longest time without one after second 100 */ gap: number; endpoint: number; switches: number; log: string[] }
+export interface Scene { first?: "stands" | "refuses" | "stands until 200"; chain?: "stands"; now?: (world: () => number) => () => number;
+  /** the second names, beside every answer from second 100 on, a slot far above the chain's; `stands`: it also stands still from second 300 on */ second?: "names a far slot" | "names a far slot and stands" }
+export interface Told { /** reads of the chain's clock alone: what comparing the endpoints costs */ compares: number; /** posts that the chain took */ taken: number; /** the longest time without one after second 100 */ gap: number; endpoint: number; switches: number; log: string[] }
 
 export async function robot(o: Scene): Promise<Told> {
   const s = await Sim.make({ markets: [one()], seed: 3 }), world = () => s.clock.t, now = o.now?.(world) ?? world, log: string[] = [], taken: number[] = [];
   const payer = Keypair.generate(), feed = Keypair.generate().publicKey, set = setAccount({ keys: [{ key: payer.publicKey }] });
   const policy = loadPolicy({ market: "A", feed: feed.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 200, minSources: 2, moveBps: 40, heartbeatSec: 8, sources: [{ kind: "fixed", price: 1, maxAgeSec: 10 }, { kind: "fixed", price: 2, maxAgeSec: 10 }] }), live = feedAccount({ policyHash: policy.hash });
-  type View = { slot: number; sec: number; data: Buffer }; let stood: View | undefined;
+  type View = { slot: number; sec: number; data: Buffer }; let stood: View | undefined, stoodToo: View | undefined, compares = 0;
   const node = (i: number): PusherConn => {
-    const view = (): View => { const late = s.s > 100, v = { slot: s.slot, sec: s.clock.t / 1_000, data: live.data }; if (late && i === 0 && o.first === "refuses") throw new Error("503"); return late && (o.chain || (i === 0 && o.first === "stands")) ? (stood ??= { ...v, data: Buffer.from(live.data) }) : v; };
+    const view = (): View => { const late = s.s > 100, v = { slot: s.slot, sec: s.clock.t / 1_000, data: live.data }; if (late && i === 0 && o.first === "refuses") throw new Error("503"); if (i === 1 && s.s > 300 && o.second === "names a far slot and stands") return (stoodToo ??= { ...v, data: Buffer.from(live.data) }); return late && (o.chain || (i === 0 && (o.first === "stands" || (o.first === "stands until 200" && s.s <= 200)))) ? (stood ??= { ...v, data: Buffer.from(live.data) }) : v; };
     return {
-      async getMultipleAccountsInfoAndContext(keys) { const v = view(); return { context: { slot: v.slot }, value: keys.map((k) => (k.equals(SYSVAR_CLOCK_PUBKEY) ? clockAccount(v.sec) : k.equals(SET) ? set : { ...live, data: v.data })) }; },
+      async getMultipleAccountsInfoAndContext(keys) { const v = view(); if (keys.length === 1) compares++; return { context: { slot: i === 1 && o.second && s.s > 100 ? 1e12 + v.slot : v.slot }, value: keys.map((k) => (k.equals(SYSVAR_CLOCK_PUBKEY) ? clockAccount(v.sec) : k.equals(SET) ? set : { ...live, data: v.data })) }; },
       async getBalance() { view(); return 2e9; }, async getSignatureStatuses(x) { view(); return { value: x.map(() => null) }; },
       async getLatestBlockhash() { const b = Buffer.alloc(32, 1); b.writeUInt32LE(view().slot, 0); return { blockhash: new PublicKey(b).toBase58(), lastValidBlockHeight: 9 }; },
       async sendRawTransaction(raw) {
@@ -34,6 +35,6 @@ export async function robot(o: Scene): Promise<Told> {
     s.start(); const ring = new EndpointRing(["a", "b"], "g", async () => "g", (u) => node(u === "a" ? 0 : 1), (l) => log.push(l));
     const p = new PushFeedPusher({ conn: ring, programId: PROG, set: SET, payer, policies: [policy], prices: s.impl as unknown as Prices, live: true, log: (l) => log.push(l), now, landWaitMs: 5_000 }); await p.init();
     s.every(10, () => void p.tick(), 30); await s.run(700); let gap = 0, was = 100; for (const t of [...taken.filter((x) => x > 100), 700]) { gap = Math.max(gap, t - was); was = t; }
-    return { taken: taken.length, gap: Math.round(gap), endpoint: ring.index, switches: log.filter((l) => l.startsWith("PFP RPC switch")).length, log };
+    return { compares, taken: taken.length, gap: Math.round(gap), endpoint: ring.index, switches: log.filter((l) => l.startsWith("PFP RPC switch")).length, log };
   } finally { s.close(); }
 }
