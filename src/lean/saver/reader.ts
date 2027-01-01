@@ -4,6 +4,7 @@
  * An answer has to add up: the positions we know of a market are as many as it counts itself, and an account that is gone while the market still counts its position is a wrong answer. Then another node is asked,
  * and all seats are listed again. No account ever goes back to older bytes.
  */
+import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
 import { CLOCK } from "../rewrite/answers.js";
 import { errText, isOpen, keyOf, mkt, portfolioDexFilters, readMarket, readPortfolio, type Mkt, type Pfl } from "../rewrite/core.js";
@@ -11,15 +12,24 @@ import { feedPrice, pushPrice } from "../rewrite/answers.js";
 import { LEG_SIZE, MAGIC, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
 import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
-import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
+import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, lockOf, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
+import { PUSH_LIFE } from "../rewrite/vendor/companions/orders.js";
+import { FEED_SIZE, parseFeed } from "../rewrite/vendor/companions/pushfeed.js";
 import type { Nodes } from "./nodes.js";
 import { type Feed, type Pool, type Seat } from "./work.js";
 
+/** so long after the end of its creator's lock op 22 closes every seat of a pool, however far its price is from the mark, s */ const LAST_CALL = 86_400n;
+const lastFor = (cfg: Buffer | undefined, unix: bigint): number | undefined => { const end = cfg && lockOf(cfg)?.end, n = end == null ? -1n : unix - end - LAST_CALL; return n >= 0n ? Number(n) : undefined; };
+/** the last fees of a pool are paid out from this on once it is over: no more will come */ export const LAST_FEES = 10_000n;
+/** Which RiskController is live is asked for only while somebody holds a position (or fees wait) in a pool that is a day past its end: so seldom until it is the one with the rule, answer or none; then so often; so soon again when that gets no answer; and what a node has shown counts for so long */ export const ASK_MS = 60_000, RULE_MS = 15_000, AGAIN_MS = 5_000, SHOWN_MS = 60_000;
+/** The RiskController of the second update (e6019585), its size and its sha256: the only one that is known to have the rule of that day. Until this worker's node has shown it everything goes on as if no pool ever ended; so it does when the program is put back, and when another one is made live that is not named here */
+const NEXT = "e6019585dfe8bebf503255c0538084e2513e2ce438ebb69eb550b40e09c23d4c", NEXT_SIZE = 193_952, /** before it in the program data: what it is, the slot in which it was made live, who may change it */ HEADER = 45, LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ export const BEHIND = 12;
 /** the relay lets a mark go a 1500th for each slot since it did last, however often it is asked: so it is asked when so many have gone by */ const PACE = 1_500n, PAID_SLOTS = 10n;
 export const KEYS = 100;
+/** read with its market, and the others have no less room for it */ export const EXTRA = -1;
 /** does the node say that it will not answer for what was asked for (and not that it has a bad moment), so that asking for it once more is of no use? (-32603, an internal error, is a bad moment unless it lasts, tracked in `means`) */ export const refused = (e: unknown): boolean => /invalid|excluded|forbidden|denied|not (allowed|permitted|supported)|too (large|big)|too many (?!requests)|\b(400|403|413)\b|-3260[0-2]|-32010/i.test(errText(e)), /* (web3.js puts the number of an ordinary answer in `code`, not in the words) */ inner = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === -32603 || /-32603/.test(errText(e));
 /** the bank's own clock is the first account of an answer; what a node says beside it can be wrong */
 const slotOf = (r: { context: { slot: number }; value: ({ data: Buffer } | null)[] }): number => { const c = r.value[0]; if (!c || c.data.length < 40) throw new Error("an answer without the clock"); return Math.min(r.context.slot, Number(Buffer.from(c.data).readBigUInt64LE(0))); };
@@ -29,7 +39,7 @@ type Acct = { data: Buffer; owner: PublicKey } | null;
 interface Answer { slot: number; unix: bigint; of: Map<string, Acct> }
 interface Row { p: Pfl; slot: number; /** the slot of the look that read him last (a list does not count: it shows everybody at once, and would begin the turn of the seats anew) */ at: number }
 export type Rec = ReturnType<typeof parseMarketRecord> & { key: PublicKey };
-type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2;
+type Near = (r: Row, pool: Pool | undefined) => 0 | 1 | 2 | typeof EXTRA;
 /** does his position stand against that of the pool? */
 export const against = (r: { p: Pfl }, { m, lp }: Pool): boolean => { const side = (p: Pfl | null) => p?.legs.find((l) => mkt(l) === m.key && isOpen(l))?.side; const a = side(r.p), b = side(lp); return !!a && !!b && a !== b; };
 /** where the accounts of a market are; they change only if a closed market is launched again at the same address */
@@ -71,6 +81,21 @@ export class Reader {
     };
     const a = await this.o.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([CLOCK, ...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }).then(parse), { ms: LOOK_MS, no, only, good: (x) => x.slot >= this.slot - BEHIND && good(x) }); this.newest(a.slot); return a;
   }
+  /** when this worker's node showed the program that has the rule of a pool's last day; -Infinity: it has not, or showed another one since */ private shownMs = -Infinity; private askRuleMs = -Infinity; /** the program that was read whole last: the slot in which it was made live, and is it that one */ private build: { slot: bigint; is: boolean } | null = null;
+  protected get ruled(): boolean { return this.now - this.shownMs < SHOWN_MS; }
+  /** Until the node has shown that program these requests are not counted among those that the looks are paced by: nothing else may go another way because of them */
+  private async learnRule(): Promise<void> {
+    if (this.now < this.askRuleMs) return; const t = this.now; this.askRuleMs = Infinity; const is = await this.isNext().catch(() => null);
+    if (is !== null) { if (is !== this.ruled) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.shownMs = is ? this.now : -Infinity; } this.askRuleMs = this.ruled ? this.now + (is === null ? AGAIN_MS : RULE_MS) : t + ASK_MS;
+  }
+  /** Is the program that this worker's node shows the one with the rule? Asked for is its header, and the whole file only when it was made live in another slot than the one read last. null: no answer, in three tries (a node that counts seconds refuses what comes with a look) */
+  private async isNext(): Promise<boolean | null> {
+    const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], { nodes } = this.o, ask = async (length: number): Promise<Buffer | null> => { for (let i = 0; i < 3; i++) { if (i) await nodes.clock.sleep(1_300); if (this.ruled) nodes.asked++; nodes.calls.rule = (nodes.calls.rule ?? 0) + 1;
+      const a = await Promise.race([Promise.resolve().then(() => nodes.list[0].getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } })).then((r) => r.value[0]?.data ?? null, () => null), nodes.clock.sleep(LOOK_MS).then(() => null)]); if (a && a.length >= HEADER) return a; } return null; };
+    const head = await ask(HEADER); if (!head) return null; const slot = head.readBigUInt64LE(4);
+    if (this.build?.slot !== slot) { const all = await ask(HEADER + NEXT_SIZE); if (!all || all.readBigUInt64LE(4) !== slot) return null; this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER, HEADER + NEXT_SIZE)).digest("hex") === NEXT }; }
+    return this.build.is;
+  }
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
   /** markets in which somebody we know holds a position */
@@ -85,12 +110,12 @@ export class Reader {
     const live = this.live(); for (const k of this.pools.keys()) if (!live.has(k)) this.pools.delete(k); await this.find([...live].filter((k) => (!this.places.has(k) || this.aged.has(k)) && this.slot - (this.sought.get(k) ?? -Infinity) >= BEHIND));
     const seats = new Map<string, Row[]>(); for (const r of this.rows.values()) for (const l of r.p.legs) if (isOpen(l)) { const k = mkt(l), x = this.places.get(k); if (x && x.lp?.toBase58() !== r.p.key) { const s = seats.get(k); if (s) s.push(r); else seats.set(k, [r]); } }
     const parts: { keys: PublicKey[]; own: { keys: PublicKey[]; market: string }[] }[] = [], put = (keys: PublicKey[], market: string, only?: boolean) => { let x = parts.find((q) => q.keys.length + keys.length < KEYS); if (!x) { if (only) return false; parts.push((x = { keys: [], own: [] })); } x.keys.push(...keys); if (market) x.own.push({ keys, market }); return true; };
-    const head = (x: Place) => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])], pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, (readonly [Row, number])[]][] = [], /** whose turn it is: who was read longest ago; `both`: with his owner */ turn = (a: Row, b: Row, both: boolean) => { const own = (r: Row) => (both ? this.marks.get(r.p.key)?.slot ?? -1 : 0); return own(a) - own(b) || a.at - b.at; };
+    const head = (x: Place) => [x.market, x.relay, x.cfg, ...(x.source ? [x.source] : []), ...(x.lp ? [x.lp] : [])], pair = (r: Row) => [keyOf(r.p.key), r.p.owner], rest: Row[] = [], watch: [Place, (readonly [Row, number])[]][] = [], extra = new Map<string, PublicKey[]>(), /** whose turn it is: who was read longest ago; `both`: with his owner */ turn = (a: Row, b: Row, both: boolean) => { const own = (r: Row) => (both ? this.marks.get(r.p.key)?.slot ?? -1 : 0); return own(a) - own(b) || a.at - b.at; };
     for (const k of live) { const x = this.places.get(k); if (!x) continue; const mine = seats.get(k) ?? [], pool = this.pools.get(k)?.pool, how = mine.map((r) => [r, is(r, pool)] as const), by = (n: number) => how.filter(([, w]) => w === n).sort(([a], [b]) => turn(a, b, n === 2)).map((y, i) => ({ y, i }));
       // (those with their owner and those without take turns, so that neither keeps the other out)
-      watch.push([x, [...by(2), ...by(1)].sort((a, b) => a.i - b.i).map(({ y }) => y)]); rest.push(...how.filter(([, w]) => !w).map(([r]) => r)); }
+      extra.set(k, how.filter(([, w]) => w === EXTRA).map(([r]) => keyOf(r.p.key))); watch.push([x, [...by(2), ...by(1)].sort((a, b) => a.i - b.i).map(({ y }) => y)]); rest.push(...how.filter(([, w]) => !w).map(([r]) => r)); }
     const most = this.most * (KEYS - 8), many = Math.floor(most / Math.max(1, watch.filter(([, l]) => l.length).length)), room = watch.reduce((n, [, l]) => l.reduce((k, [, w]) => k + w, n), 0) <= most ? Infinity : many;
-    for (const [x, l] of watch) { let left = room; const boxes: PublicKey[][] = [[]]; for (const [r, w] of l) { if (left < w && left < room) break; left -= w; const keys = w === 2 ? pair(r) : [keyOf(r.p.key)]; if (boxes.at(-1)!.length + w > KEYS - 8) boxes.push(keys); else boxes.at(-1)!.push(...keys); } for (const b of boxes) put([...head(x), ...b], x.market.toBase58()); }
+    for (const [x, l] of watch) { let left = room; const boxes: PublicKey[][] = [[]]; for (const [r, w] of l) { if (left < w && left < room) break; left -= w; const keys = w === 2 ? pair(r) : [keyOf(r.p.key)]; if (boxes.at(-1)!.length + w > KEYS - 8) boxes.push(keys); else boxes.at(-1)!.push(...keys); } for (const key of extra.get(x.market.toBase58()) ?? []) if (boxes.at(-1)!.length + 1 > KEYS - 8) boxes.push([key]); else boxes.at(-1)!.push(key); for (const b of boxes) put([...head(x), ...b], x.market.toBase58()); }
     for (const k of this.idle()) put([this.places.get(k)!.market], k);
     for (const r of rest.sort((a, b) => turn(a, b, true))) if (!put(pair(r), "", true)) break;
     if (!parts.length) parts.push({ keys: [], own: [] }); // (nobody has a position: the clock alone, else time stands still here and the seats are never listed again)
@@ -143,14 +168,15 @@ export class Reader {
     if (x.marketId !== undefined && m.marketId !== x.marketId) { if (m.marketId < x.marketId || (!held && this.shownHolds(key, a))) return false; this.pools.delete(key); this.empty.delete(key); if (held) this.aged.add(key); else this.aged.delete(key); return !held; }
     this.aged.delete(key); // (it has its record's number: a higher one that was shown before was wrong)
     if (held) this.empty.delete(key); else this.empty.set(key, m); if (!a.of.has(x.cfg.toBase58())) return !held;
-    let feed: Feed | null = null, halted: Feed | null = null, agreed: Pool["agreed"] = null; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
-      const its = m.oracleAuth.equals(x.authority); if (its && push && typeof f !== "string") agreed = { price: f.price, age: f.ageS };
+    let feed: Feed | null = null, halted: Feed | null = null, agreed: Pool["agreed"] = null, silent = false; if (relay && relay.owner.equals(pins.feedRelay)) { const r = parseRelayCfg(relay.data); if (!x.source) this.more = true; x.source = r.sourceAccount; const s = get(x.source), acct = s && { ...s, slot: a.slot, lamports: 0 }, push = r.sourceType === SOURCE_PUSH, f = !acct ? "its price account was not read" : push ? pushPrice(acct, a.slot, a.unix) : feedPrice(acct, a.unix);
+      const its = m.oracleAuth.equals(x.authority); if (its && push && typeof f !== "string") agreed = { price: f.price, age: f.ageS }; silent = its && push && r.halt !== 1 && acct?.data.length === FEED_SIZE && !parseFeed(acct.data).paused && (typeof f === "string" || f.ageS > PUSH_LIFE);
       if (!its) this.say(`auth:${key}`, `MARKET ${key}: its relay is not its oracle`); else if (r.halt === 1 || typeof f === "string" || f.ageS > r.maxSourceAge || (!push && f.conf !== undefined && f.conf * 10_000n > f.price * r.maxConfBps)) { if (typeof f === "string") this.say(`feed:${key}`, `MARKET ${key}: ${f}`); else if (push && r.halt === 1 && f.ageS <= r.maxSourceAge) halted = { target: f.price, price: f.price, age: f.ageS }; } else { const room = push && held ? paceRoom(r, m.markPrice, { aggCount: f.aggCount! }, BigInt(a.slot)) : 0n; feed = { target: held ? f.price : f.limited ?? f.price, price: f.price, age: f.ageS, owed: r.fundCarry, still: push && held && (room + 1n) * PACE <= m.markPrice * PAID_SLOTS, /* (Core moves it by `maxMoveBps` at most in one go) */ room: room * 10_000n < m.markPrice * m.maxMoveBps ? room : (m.markPrice * m.maxMoveBps) / 10_000n }; } }
     const rc = cfg && cfg.owner.equals(pins.riskController) && cfg.data.length === RC_CFG_SIZE ? parseRiskCfg(cfg.data) : null, mine = rc && rc.marketId !== m.marketId ? null : cfg; // (a creator has one address for the config of every launch of this market, and that of an earlier launch can still be there)
     if (rc && mine) x.lp = rc.lpPortfolio; const own = get(x.lp); if (own && !this.rows.has(x.lp!.toBase58())) this.row(x.lp!.toBase58(), own, a.slot); /* (its config names it: no list has to show it) */ const lp = x.lp ? this.rows.get(x.lp.toBase58())?.p ?? null : null, ready = !!mine && !!lp && x.source !== null;
     const seats: Seat[] = []; for (const { p } of this.rows.values()) if (p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l))) { const s = this.marks.get(p.key); seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); }
+    const past = lastFor(mine?.data, a.unix); if (past !== undefined && (held || m.rewardAccrued >= LAST_FEES)) void this.learnRule(); const last = past !== undefined && this.ruled;
     const keys = { program: pins.riskController, cfg: x.cfg, percolator: pins.percolator, dex: pins.dex, market: x.market, lpPortfolio: x.lp ?? x.market, rcPda: x.pda };
-    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, halted, agreed, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
+    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, halted, agreed, silent, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ...(last ? { last, lastFor: past } : {}) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
   }
   /** the launcher's record of a market says where the rest is */
   private async find(markets: readonly string[]): Promise<void> {
