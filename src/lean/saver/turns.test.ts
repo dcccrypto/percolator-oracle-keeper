@@ -134,6 +134,17 @@ for (const code of REFUSALS) for (const first of [0, 1]) test(`60 markets under 
   for (let r = 0; r < 3; r++) { const { sent, asked } = await w.round(); for (const k of sent) got.add(k); assert.ok(asked <= 12, `${asked} requests`); } assert.deepEqual(w.l.filter((m, i) => got.has(m.k) === dark(i)).length, 0); assert.equal(w.h.odd.size, 0); assert.ok(w.l.every((m, i) => !dark(i) || !w.h.had.has(m.k)), "who can not be paid lost his turn");
   w.far.refuse.clear(); for (let r = 0; r < 2; r++) for (const k of (await w.round()).sent) got.add(k); assert.equal(got.size, 60);
 });
+for (const code of REFUSALS) test(`the node refuses the question between two steps of a round with an ended pool's market in it (${code}): it is asked without that one at once, for ten seconds more, and then with it again`, async () => {
+  const w = await world(0), k = key().toBase58(), asked: boolean[] = []; let t = 100_000; Object.defineProperty(w.h, "now", { get: () => t }); w.h.pools.set(k, { slot: 1_000, pool: { name: k, seats: [{ p: { key: k, legs: [{ side: 1, rawBasis: 5n }] } }] } }); w.h.slot = 1_010; w.h.closes = () => true;
+  w.h.get = async (keys: PublicKey[]) => { const it = keys.some((x) => x.toBase58() === k); asked.push(it); if (it) throw Object.assign(new Error(code === -32602 ? "Invalid param: not supported" : "Internal error"), { code }); return { slot: 1_010, unix: 0n, of: new Map(keys.map((x) => [x.toBase58(), { data: cfgData, owner }])) }; };
+  for (const at of [0, 1, 9, 11, 12]) { t = 100_000 + at * 1_000; assert.equal(await w.h.grew(), false); } assert.deepEqual(asked, [true, false, false, false, true, false, false]); assert.ok(w.h.counts !== "", "nobody knows how many markets there are");
+});
+test("a hundred and twenty ended pools: the question between two steps of a round holds fifty of them, and each is in one of three in a row", async () => {
+  const w = await world(0), l = Array.from({ length: 120 }, () => key().toBase58()), asked: string[][] = []; for (const k of l) w.h.pools.set(k, { slot: 1_000, pool: { name: k, seats: [{ p: { key: k, legs: [{ side: 1, rawBasis: 5n }] } }] } });
+  w.h.slot = 1_010; w.h.closes = () => true; w.h.get = async (keys: PublicKey[]) => { asked.push(keys.map((x) => x.toBase58())); return { slot: 1_010, unix: 0n, of: new Map(keys.map((x) => [x.toBase58(), x.equals(cfg) ? { data: cfgData, owner } : null])) }; };
+  for (let i = 0; i < 6; i++) await w.h.grew(); assert.equal(asked.length, 6); for (const x of asked) { assert.equal(x.length, 51); assert.equal(new Set(x).size, 51); assert.ok(x.includes(cfg.toBase58())); }
+  for (let i = 0; i < 3; i++) { const seen = new Set(asked.slice(i, i + 3).flat()); assert.ok(l.every((k) => seen.has(k)), `${l.filter((k) => !seen.has(k)).length} were left out`); }
+});
 for (const code of REFUSALS) test(`200 markets, every tenth is refused (${code}): no round makes more than 18 requests, and all the others are paid within twenty rounds, the refused ones once they are shown`, async () => {
   const w = await world(200), bad = w.l.filter((_, i) => i % 10 === 3); for (const m of w.l) m.fees = 9n * D; w.far.code = code; for (const m of bad) w.far.refuse.add(usual(m.creator)); let most = 0, n = 0;
   for (; n < 20 && w.l.some((m) => m.fees && !bad.includes(m)); n++) most = Math.max(most, (await w.round()).asked); assert.ok(w.l.every((m) => !m.fees || bad.includes(m)), `${w.l.filter((m) => m.fees).length} not paid after ${n} rounds`); assert.ok(most <= 18, `${most} requests`);
