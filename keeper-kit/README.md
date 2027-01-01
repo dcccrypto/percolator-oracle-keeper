@@ -24,7 +24,7 @@ The first such start makes a purse, shows its address and ends. Send devnet SOL 
 
 **It earns nothing.** Devnet pays keepers nothing.
 
-**What it does not do.** It makes no prices. They come from Percolator's price signers; if those stop, this keeper can not take their place. And a close that an owner asks for in the very minute in which a pool is in trouble can run out before it is filled; they ask again. In our test with 13 markets, 22 of 24 such closes were filled in time while a price moved every few seconds, and 16 of 24 while one moved twice a second.
+**What it does not do.** It makes no prices. They come from Percolator's price signers; if those stop, this keeper can not take their place. And a close that an owner asks for in the very minute in which a pool is in trouble can run out before it is filled; they ask again. With many fast markets one can run out in a calm minute too. In our simulation with 13 markets, 22 of 24 closes in a pool's troubled minute were filled in time while a price moved every few seconds, and 16 of 24 while one moved twice a second.
 
 **Devnet only.** It asks the node which chain it is on, at the start and before each transaction, and ends if that is not devnet. It has no way to run on mainnet.
 

@@ -51,7 +51,7 @@ async function crowd(s: Sim): Promise<void> {
   const more: Pool[] = [], high = new Set<Pool>(); for (let i = 2; i < 13; i++) { const q = await s.market(`T${i}`, 20_000); for (let j = 0; j < 9; j++) s.sit(q, 100, j % 2 === 0, 9_000); more.push(q); }
   let n = 0; const every = Number(process.env.MOVE ?? 15); s.each.push((slot) => { if (slot % every) return; const q = more[n++ % more.length]; s.price(q, high.delete(q) ? 1 : (high.add(q), 1.005)); });
 }
-test("KIT_13 thirteen markets with a hundred seats, and a price that moves every 15 slots: most closes that owners ask for are still filled in time", { ...T, timeout: 1_500_000 }, async (c) => {
+test("KIT_13 thirteen markets with a hundred seats, and a price that moves every 15 slots: at least half of the closes that owners ask for are still filled in time", { ...T, timeout: 1_500_000 }, async (c) => {
   const { longest, filled, calm, rate } = await trials(c, 4, 240, crowd); const in_time = (l: number[]) => l.filter((x) => x <= 150).length;
   // (24 of these seeds: 22 filled in the minute of the trouble, 24 in a calm one)
   if (process.env.SEEDS) return; for (const x of longest) assert.ok(x <= 75, `${longest}`); assert.ok(in_time(filled) >= 2 && in_time(calm) >= 3, `filled after ${filled}, in a calm minute ${calm}`); for (const x of rate) assert.ok(x <= 120, `${rate}`);
