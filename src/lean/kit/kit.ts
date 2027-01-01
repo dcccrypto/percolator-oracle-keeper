@@ -26,6 +26,7 @@ export const DEVNET: Chain = { genesis: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxP
   launcherCfgs: [key("39NwoYfAtSjFAYJafk91SggF1dYwRN9tTyjrKmYTds8M"), key("3Z2UsSpyPXrenvxhXkDVTxBFLopn8S4wS5wVmJd9SrYt")], feedRelay: key("4jFuWmjNRanhsMtB1bPUDXR6xJ51WfRpTd2EoV8su76f"), riskController: key("GGdBYP2u4xiA9Ukf2GyEY4x9j5uuxn47fJR6FKxhcx4z") } };
 const PUBLIC_NODE = "https://api.devnet.solana.com", PAGE = "page.html", SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
 /** between two requests: under 120 a minute, whatever is due. Two a second is what the saver needs of its node (docs/lean-saver.md); saver and helper are paced for less than that together */ const GAP_MS = 525; /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: 24, helper: 55 };
+/** a transaction does not leave later than so long after it was first handed in: its sender gives up after 4 s (saver.ts SEND_MS), and what leaves then can land without being counted */ const LEAVE_MS = 3_500;
 /** the purse counts as empty below this: an account can not go under 0.00089 SOL, and a transaction costs about 0.000005 */ export const EMPTY = LAMPORTS_PER_SOL / 1_000;
 const LATER_MS = 35_000, MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, FIRST_MS = 20_000, SHOWN = 100;
 /** a cost per day is only said after so long: a few minutes say nothing about a day */ const DAY_AFTER_MS = 10 * MINUTE_MS;
@@ -55,8 +56,8 @@ export const connect = (url: string): Connection => new Connection(url, { commit
  * All that the kit asks of its node goes through one door, one request after the other, so a node that gives two places a second has nothing to refuse. Saver and helper have a line each and are served in turns: neither can take the other's places, and what one leaves the other has. In a line a transaction comes first, and after one a read that waits.
  * Who asks gives up after a few seconds: what waited longer than that is not asked any more, else the kit would soon only do what nobody waits for. What is asked again while it waits is one request; a transaction (`places` 2) also while it is on its way.
  */
-export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f: () => Promise<T>, places?: 1 | 2) => Promise<T>> {
-  interface Job { ms: number; places: number; go: () => void; no: (e: Error) => void }
+export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f: (offered: number) => Promise<T>, places?: 1 | 2) => Promise<T>> {
+  interface Job { ms: number; places: number; go: (offered: number) => void; no: (e: Error) => void }
   interface Line { txs: Job[]; reads: Job[]; sent: boolean }
   const fresh = (): Line => ({ txs: [], reads: [], sent: false }), saver = fresh(), helper = fresh(), lines = [saver, helper]; let open = false;
   // a transaction waits from when it was first handed in: tried again after an error it gets no new time, else it could leave after its sender has given up
@@ -64,11 +65,11 @@ export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f
   const serve = async (): Promise<void> => {
     if (open) return; open = true; while (lines.some((l) => l.txs.length + l.reads.length)) {
       const l = lines.shift()!, tx = l.txs.length > 0 && !(l.sent && l.reads.length), job = (tx ? l.txs : l.reads).shift(); lines.push(l); if (!job) continue;
-      if (clock.now() - job.ms > WAIT_MS[job.places]) { job.no(new Error("waited too long")); continue; } l.sent = tx; job.go(); await clock.sleep(job.places * GAP_MS);
+      if (clock.now() - job.ms > WAIT_MS[job.places]) { job.no(new Error("waited too long")); continue; } l.sent = tx; job.go(job.ms); await clock.sleep(job.places * GAP_MS);
     } open = false;
   };
-  const line = (l: Line) => { const had = new Map<string, Promise<any>>(); return <T>(id: string, f: () => Promise<T>, places: 1 | 2 = 1): Promise<T> => {
-    const same = had.get(id); if (same) return same; const done = () => { had.delete(id); }, p = new Promise<void>((go, no) => { (places === 2 ? l.txs : l.reads).push({ ms: places === 2 ? since(id) : clock.now(), places, go, no }); }).then(() => { if (places === 1) done(); return f(); }); had.set(id, p); p.then(places === 2 ? done : () => undefined, done); void serve(); return p;
+  const line = (l: Line) => { const had = new Map<string, Promise<any>>(); return <T>(id: string, f: (offered: number) => Promise<T>, places: 1 | 2 = 1): Promise<T> => {
+    const same = had.get(id); if (same) return same; const done = () => { had.delete(id); }, p = new Promise<number>((go, no) => { (places === 2 ? l.txs : l.reads).push({ ms: places === 2 ? since(id) : clock.now(), places, go, no }); }).then((offered) => { if (places === 1) done(); return f(offered); }); had.set(id, p); p.then(places === 2 ? done : () => undefined, done); void serve(); return p;
   }; };
   return { saver: line(saver), helper: line(helper) };
 }
@@ -87,9 +88,9 @@ export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; cl
 
   const sent = new Map<string, number>(), did: Did[] = [], log = (l: string): void => { const [first, kind] = l.split(" ", 2); if (first !== "SENT") return; const w = WORK[kind] ?? "upkeep", sig = l.slice(l.lastIndexOf(" ") + 1); sent.set(w, (sent.get(w) ?? 0) + 1); did.unshift({ at: new Date(), what: w, sig: live && SIG.test(sig) ? sig : null }); did.length = Math.min(did.length, SHOWN); };
   // all that a worker can do with the node. A transaction goes to it only after it has said, for this very transaction, that it is on devnet
-  const node = (line: "saver" | "helper") => { const ask = <T>(id: string, f: () => Promise<T>, places?: 1 | 2): Promise<T> => pass[line](id, () => (stop.signal.aborted ? Promise.reject(new Error("stopped")) : f()), places); return {
+  const node = (line: "saver" | "helper") => { const ask = <T>(id: string, f: (offered: number) => Promise<T>, places?: 1 | 2): Promise<T> => pass[line](id, (offered) => (stop.signal.aborted ? Promise.reject(new Error("stopped")) : f(offered)), places); return {
     getMultipleAccountsInfoAndContext: (keys: PublicKey[], x: any) => ask(keys.join(), () => conn.getMultipleAccountsInfoAndContext(keys, x)), getProgramAccounts: (p: PublicKey, x: any) => ask(`${p}${JSON.stringify(x)}`, () => (conn as any).getProgramAccounts(p, x)), getLatestBlockhash: () => ask("hash", () => conn.getLatestBlockhash("confirmed")),
-    ...(live ? { sendRawTransaction: (raw: Buffer, x: any) => ask(raw.toString("base64"), async () => { await Promise.all([onChain(), clock.sleep(GAP_MS)]); if (stop.signal.aborted) throw new Error("stopped"); return conn.sendRawTransaction(raw, x); }, 2) }
+    ...(live ? { sendRawTransaction: (raw: Buffer, x: any) => ask(raw.toString("base64"), async (offered) => { await Promise.all([onChain(), clock.sleep(GAP_MS)]); if (stop.signal.aborted) throw new Error("stopped"); if (clock.now() - offered > LEAVE_MS) throw new Error("waited too long"); return conn.sendRawTransaction(raw, x); }, 2) }
       // (watching: the workers are told that all is well, and nobody is asked anything)
       : { simulateTransaction: async () => ({ value: { err: null } }) }),
   } as unknown as Connection; };
