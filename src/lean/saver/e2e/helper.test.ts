@@ -128,3 +128,8 @@ test("HELP_CLEAR a side whose contracts were all wiped out: nobody can open ther
 test("HELP_BAD nodes that refuse, hang and leave things out: it does its work, only later", T, async (c) => {
   const s = new Sim(12), p = await s.market("T0", 50_000), { w } = s, l = w.launchUser(w.pushFeed("T1", U)); earn(s, p, 6); help(s, [{ hangs: 0.3, nulls: 0.2 }, { perSec: 2 }]); const n = await s.run(1_500, () => M(s, p).rewardAccrued === 0n && w.M(l.market).markPrice > 0n); c.diagnostic(`${n} slots`); assert.equal(M(s, p).rewardAccrued, 0n); assert.ok(w.M(l.market).markPrice > 0n); assert.equal(s.w.conserved(), 0n);
 });
+test("OUTSIDER_KEY_LINE thirteen markets of strangers lose their price: the line about a key that runs low is still said", T, async (c) => {
+  const s = new Sim(23), key = Keypair.generate().publicKey, l: Pool[] = []; for (let i = 0; i < 13; i++) { const p = await s.market(`T${i}`, 20_000); s.sit(p, 200, true, 9_000); l.push(p); }
+  for (const p of l) (p.l.feed as PushFeed).live = false; /* (the simulator has no balances: the key has a fifth of a SOL) */ const o = new Outsider({ nodes: new Nodes([Object.assign(s.node(), { getBalance: async () => 200_000_000 })], s.clock), pins: s.pins, keys: [key], log: () => undefined }); void o.run(new AbortController().signal);
+  await s.run(400); o.verdict(); /* (the time of what stands is counted from one look at the verdict to the next) */ await s.run(300); const said = o.verdict().reasons; c.diagnostic(`${said.length} lines: ${said.slice(0, 3).join(" / ")}`); assert.ok(said.some((x) => /no price that its relay takes/.test(x)), "the scene: the markets are told"); assert.ok(said.some((x) => x.includes(key.toBase58()) && /SOL left/.test(x)), said.join(" / "));
+});
