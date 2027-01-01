@@ -29,10 +29,12 @@ def test(d, group):
     try:
         r = subprocess.run(["node", "--import", "tsx/esm", "--test", "--test-reporter=tap", *flags, *files], cwd=d, env=env, capture_output=True, text=True, timeout=900)
     except subprocess.TimeoutExpired:
-        return 124, ["TIMEOUT"], ""
+        return 124, ["TIMEOUT"], "", ""
     rows = [m.group(1).strip() for m in re.finditer(r"^\s*not ok \d+ - (.*?)(?: # .*)?$", r.stdout, re.M)]
     n = re.search(r"^# pass (\d+)", r.stdout, re.M)
-    return r.returncode, rows, n.group(1) if n else "?"
+    # what the first failed assertion said: a row with many steps can go red at another one than the rule's
+    e = re.search(r"^\s*error: (?:\|-?\n\s*)?(.+)$", r.stdout, re.M)
+    return r.returncode, rows, n.group(1) if n else "?", e.group(1).strip("'\" ")[:140] if e else ""
 
 
 def one(job):
@@ -46,7 +48,7 @@ def one(job):
                 return f"{ident} {name} NOT-APPLIED {path}"
             line = s[: s.index(old)].count("\n") + 1
             open(p, "w").write(s.replace(old, new))
-        code, rows, passed = test(d, group)
+        code, rows, passed, said = test(d, group)
         if not path:
             return f"{ident} {name} group={group} exit={code} pass={passed} failed={rows[:3]}" + (" CONTROL-GREEN" if code == 0 else " CONTROL-RED")
         if code == 124:
@@ -54,7 +56,7 @@ def one(job):
         if code == 0:
             return f"{ident} {name} {path}:{line} SURVIVED group={group}"
         named = [x for x in rows if not x.endswith(".ts")]
-        return f"{ident} {name} {path}:{line} KILLED row=\"{named[0]}\"" if named else f"{ident} {name} {path}:{line} FATAL setup exit={code}"
+        return f"{ident} {name} {path}:{line} KILLED row=\"{named[0]}\"" + (f" at=\"{said}\"" if group == "feed" else "") if named else f"{ident} {name} {path}:{line} FATAL setup exit={code}"
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
