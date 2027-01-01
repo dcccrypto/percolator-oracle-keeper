@@ -285,14 +285,16 @@ export class UserFeeds {
     const soon = (a: Accepted) => this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC / 2;
     // anybody can write one: those of a feed that is awake anyway are not asked for, and of the others the newest and the oldest in turn, so that a crowd of new ones does not hide the real one
     const known = [...this.wakes.values()].filter((w) => this.accepted.has(w.feed) && !soon(this.accepted.get(w.feed)!)).sort((a, b) => b.at - a.at), todo: Wake[] = [];
-    // one whose last answer could not be read is not among them: two of the reads are left for such, after the newest and the oldest of the others; what the others leave free is theirs too.
-    // One that has just become such is asked at once; one of the two reads is for one that has rested, if there is one, so that new ones do not keep it waiting
+    // which of them: one whose last answer could not be read is not among the others; two of the reads are left for such, and what the others leave free is theirs too.
+    // One that has just become such is taken at once; one of the two reads is for one that has rested, if there is one, so that new ones do not keep it waiting
     for (const sig of this.unreadable.keys()) if (!this.wakes.has(sig)) this.unreadable.delete(sig);
     const again = [...this.unreadable].filter(([, from]) => from <= now).sort((a, b) => a[1] - b[1]).flatMap(([sig]) => known.find((w) => w.sig === sig) ?? []), fresh = known.filter((w) => !this.unreadable.has(w.sig));
     const rested = again.findIndex((w) => this.unreadable.get(w.sig)! > 0); if (rested > 1) again.splice(1, 0, ...again.splice(rested, 1));
-    while (fresh.length && todo.length < WAKE_CHECKS_PER_POLL - (again.length && 2)) { todo.push(fresh.shift()!); if (fresh.length) todo.push(fresh.pop()!); }
-    todo.splice(2, 0, ...again.slice(0, 2));
-    todo.push(...again.slice(2, 2 + WAKE_CHECKS_PER_POLL - todo.length));
+    const ends = (l: Wake[], max: number) => { const out: Wake[] = []; while (l.length && out.length < max) { out.push(l.shift()!); if (l.length) out.push(l.pop()!); } return out; };
+    const taken = new Set(ends(fresh, WAKE_CHECKS_PER_POLL - (again.length && 2)));
+    for (const w of again) if (taken.size < WAKE_CHECKS_PER_POLL) taken.add(w);
+    // in which order: by age, all of them, so that none comes later than its age puts it
+    todo.push(...ends(known.filter((w) => taken.has(w)), WAKE_CHECKS_PER_POLL));
     if (!todo.length) return;
     const root = deriveRoot(this.o.programId)[0];
     const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
