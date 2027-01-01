@@ -6,7 +6,7 @@ jobs:
   rows:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { from: [741690c2bcf89cd34f4d4a11de388d6e57ffe6aa, 7cbf50bf0577cc8db81bf6fbb1c01468ab1c355b, 0ae157908a0316eee4b9c68f6c50193c935cb672], shard: [0, 1, 2] } }
+    strategy: { fail-fast: false, matrix: { from: [741690c2bcf89cd34f4d4a11de388d6e57ffe6aa, 7cbf50bf0577cc8db81bf6fbb1c01468ab1c355b, 0ae157908a0316eee4b9c68f6c50193c935cb672, 4deb68b844bf159b524cdcb3a200fc331242a1a0], shard: [0, 1, 2] } }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -20,9 +20,10 @@ jobs:
           echo "saver of ${{ matrix.from }}"; sha256sum src/lean/saver/*.ts
           if [ "${{ matrix.from }}" = 7cbf50bf0577cc8db81bf6fbb1c01468ab1c355b ]; then echo 'export const VAIN_SLOTS = 40;' >> src/lean/saver/work.ts; fi
           if [ "${{ matrix.from }}" = 0ae157908a0316eee4b9c68f6c50193c935cb672 ]; then echo 'export { RULE_MS }; export const AGAIN_MS = 5_000;' >> src/lean/saver/reader.ts; fi
+          if [ "${{ matrix.from }}" != 741690c2bcf89cd34f4d4a11de388d6e57ffe6aa ]; then echo 'export const QUIET = 750;' >> src/lean/saver/helper.ts; fi
       - env: { LEAN_REAL_PROGRAMS: "1", SHARD: "${{ matrix.shard }}/3" }
         run: |
           files=src/lean/saver/e2e/ended.test.ts
           if [ "${{ matrix.from }}" = 7cbf50bf0577cc8db81bf6fbb1c01468ab1c355b ]; then files="$files src/lean/saver/e2e/work.test.ts src/lean/saver/vain.test.ts"; fi
-          if [ "${{ matrix.from }}" = 0ae157908a0316eee4b9c68f6c50193c935cb672 ]; then files="$files src/lean/saver/e2e/work.test.ts src/lean/saver/vain.test.ts src/lean/saver/rule.test.ts"; fi
+          if [ "${{ matrix.from }}" = 0ae157908a0316eee4b9c68f6c50193c935cb672 ] || [ "${{ matrix.from }}" = 4deb68b844bf159b524cdcb3a200fc331242a1a0 ]; then files="$files src/lean/saver/e2e/work.test.ts src/lean/saver/vain.test.ts src/lean/saver/rule.test.ts"; fi
           node --import tsx/esm --test --test-reporter=spec $files
