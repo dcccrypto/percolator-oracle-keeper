@@ -14,7 +14,7 @@ const T = { skip: missingPush, timeout: 300_000 }, HERE = "here", SOL = 1_000_00
 interface Kit { said: string[]; stop: AbortController; ended: () => string | null | undefined; key: Keypair; asked: Record<string, number>; left: () => number }
 /** a kit on `s`: what it says, whether it ended, what its node was asked */
 function kit(s: Sim, o: { sol?: number; key?: Keypair; habit?: Habit; chain?: () => string; seed?: number; /** it refuses everything now */ off?: () => boolean; dry?: boolean; page?: (html: string) => void } = {}): Kit {
-  const { w } = s, key = o.key ?? Keypair.generate(), said: string[] = [], stop = new AbortController(), asked: Record<string, number> = {}, n = s.node({ perSec: 1, ...o.habit, also: (m) => { asked[m] = (asked[m] ?? 0) + 1; return undefined; } }) as any; let why: string | null | undefined;
+  const { w } = s, key = o.key ?? Keypair.generate(), said: string[] = [], stop = new AbortController(), asked: Record<string, number> = {}, n = s.node({ perSec: Number(process.env.PS ?? 1), ...o.habit, also: (m) => { asked[m] = (asked[m] ?? 0) + 1; return undefined; } }) as any; let why: string | null | undefined;
   if (!w.get(key.publicKey)) w.set(key.publicKey, Buffer.alloc(0), SystemProgram.programId, Math.round((o.sol ?? 1) * SOL)); const left = () => w.get(key.publicKey)?.lamports ?? 0;
   // (the two questions that no other worker asks go through the same door, so they count for its limit too)
   const conn = Object.assign(n, { getGenesisHash: () => n.getSlot().then(() => (o.chain ?? (() => HERE))()), getBalanceAndContext: () => n.getSlot().then((slot: number) => ({ context: { slot }, value: left() })) }) as Connection;

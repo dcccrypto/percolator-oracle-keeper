@@ -25,9 +25,9 @@ export const DEVNET: Chain = { genesis: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxP
   percolator: key("4Az46WvF3DG3pDQjrGQtZcrxMPyrhdUd4BcJGjmwSjKa"), dex: key("5CuDemDHRmupGrFhA2D7M8zwcZLniwNw98qr1LqttuaU"), launcher: key("AcJrdUVAEEvxg7StF7LvyWf6ALH2wY7kKf7vkxR2T5Rt"),
   launcherCfgs: [key("39NwoYfAtSjFAYJafk91SggF1dYwRN9tTyjrKmYTds8M"), key("3Z2UsSpyPXrenvxhXkDVTxBFLopn8S4wS5wVmJd9SrYt")], feedRelay: key("4jFuWmjNRanhsMtB1bPUDXR6xJ51WfRpTd2EoV8su76f"), riskController: key("GGdBYP2u4xiA9Ukf2GyEY4x9j5uuxn47fJR6FKxhcx4z") } };
 const PUBLIC_NODE = "https://api.devnet.solana.com", PAGE = "page.html", SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
-/** between two requests: under 60 a minute, whatever is due */ const GAP_MS = 1_050; /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: 24, helper: 55 };
+/** between two requests: under 60 a minute, whatever is due */ const GAP_MS = Number(process.env.GAP ?? 1_050); /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: Number(process.env.KS ?? 24), helper: Number(process.env.KH ?? 55) };
 /** the purse counts as empty below this: an account can not go under 0.00089 SOL, and a transaction costs about 0.000005 */ export const EMPTY = LAMPORTS_PER_SOL / 1_000;
-const LATER_MS = 35_000, MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, FIRST_MS = 20_000, SHOWN = 100;
+const LATER_MS = Number(process.env.KL ?? 35_000), MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, FIRST_MS = 20_000, SHOWN = 100;
 /** a cost per day is only said after so long: a few minutes say nothing about a day */ const DAY_AFTER_MS = 10 * MINUTE_MS;
 
 /** ends the process with a sentence of ours: the only errors that are shown */ export class Say extends Error {}
@@ -58,11 +58,15 @@ export const connect = (url: string): Connection => new Connection(url, { commit
 export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f: () => Promise<T>, places?: 1 | 2) => Promise<T>> {
   interface Job { ms: number; places: number; go: () => void; no: (e: Error) => void }
   interface Line { txs: Job[]; reads: Job[]; sent: boolean }
-  const fresh = (): Line => ({ txs: [], reads: [], sent: false }), saver = fresh(), helper = fresh(), lines = [saver, helper]; let open = false;
+  const fresh = (): Line => ({ txs: [], reads: [], sent: false }), saver = fresh(), helper = fresh(), lines = [saver, helper]; let open = false, lastTx = false, lastHelperTx = false;
   const serve = async (): Promise<void> => {
     if (open) return; open = true; while (lines.some((l) => l.txs.length + l.reads.length)) {
-      const l = lines.shift()!, tx = l.txs.length > 0 && !(l.sent && l.reads.length), job = (tx ? l.txs : l.reads).shift(); lines.push(l); if (!job) continue;
-      if (clock.now() - job.ms > WAIT_MS[job.places]) { job.no(new Error("waited too long")); continue; } l.sent = tx; job.go(); await clock.sleep(job.places * GAP_MS);
+      let l = lines[0], tx: boolean; const O = process.env.ORDER;
+      if (O === "1") { const a = lines.find((x) => x.txs.length), b = lines.find((x) => x.reads.length); tx = !!a && !(lastTx && !!b); l = (tx ? a : b)!; }
+      else if (O === "2" && helper.txs.length && !(lastHelperTx && saver.txs.length + saver.reads.length)) { l = helper; tx = true; }
+      else { tx = l.txs.length > 0 && !(l.sent && l.reads.length); }
+      const job = (tx ? l.txs : l.reads).shift(); lines.splice(lines.indexOf(l), 1); lines.push(l); if (!job) continue; lastTx = tx; lastHelperTx = tx && l === helper;
+      if (clock.now() - job.ms > (job.places === 2 ? Number(process.env.WT ?? 2_500) : Number(process.env.WR ?? 3_500))) { job.no(new Error("waited too long")); continue; } l.sent = tx; job.go(); await clock.sleep(job.places * GAP_MS);
     } open = false;
   };
   const line = (l: Line) => { const had = new Map<string, Promise<any>>(); return <T>(id: string, f: () => Promise<T>, places: 1 | 2 = 1): Promise<T> => {
@@ -94,7 +98,7 @@ export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; cl
   const worker = (Kind: typeof Saver, line: "saver" | "helper", perMin: number) => new Lanes<Saver>({ nodes: [node(line)], clock, log, make: (nodes) => new Kind({ nodes, pins: chain.pins, payer: o.key, live, perMin, dice: o.dice, log }) });
   /** Is a pool or a seat being saved? Then the helper only closes for owners: its rounds (records, fees, empty markets) can wait, and they would take a third of all places. Not for more than LATER_MS: a worker that has not looked for a minute counts as stuck */
   const saver = worker(Saver, "saver", PER_MIN.saver), busy = () => [...saver.is[0].due.keys()].some((id) => /^(ask|fill|under|broke|two):/.test(id));
-  class Later extends Helper { private last = clock.now(); override async round(): Promise<number> { if (this.slot && busy() && clock.now() - this.last < LATER_MS) return 1_000; const pause = await super.round(); this.last = clock.now(); return pause; } }
+  class Later extends Helper { private last = clock.now(); override async round(): Promise<number> { if (this.slot && busy() && clock.now() - this.last < LATER_MS) { if (process.env.WONLY) { await this.see(() => 2); this.send(this.plan().filter((j) => j.kind === "wish"), 2); return Number(process.env.WONLY) * 1_000; } return 1_000; } const pause = await super.round(); this.last = clock.now(); return pause; } }
   const helper = worker(Later, "helper", PER_MIN.helper);
   const t0 = clock.now(), perDay = (): number | null => (clock.now() - t0 >= DAY_AFTER_MS ? (cost * MINUTE_MS * 24 * 60) / (clock.now() - t0) : null);
   const seen = (): { away: number | null; markets: number; seats: number } => { const x = saver.is[0], away = x.sinceLookMs / 1_000; return { away: Number.isFinite(away) ? Math.round(Math.max(0, away)) : null, markets: x.pools.size, seats: x.rows.size }; };
