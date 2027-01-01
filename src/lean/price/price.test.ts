@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { createPrices, capOf, limitsOf, DEVNET_ROOM, REVIEWED } from "./index.ts";
+import { createPrices, capOf, firstOf, limitsOf, DEVNET_ROOM, REVIEWED } from "./index.ts";
 import { marketOf, toUnits, Volumes } from "./market.ts";
 import { Rooms } from "./room.ts";
 import type { MarketCfg } from "./pools.ts";
@@ -31,6 +31,25 @@ test("a price in the feed's unit", () => { assert.equal(toUnits(1.5, -6), 1_500_
 test("the volume: of listed pools only, kept for three hours when nobody answers, then nothing; nobody's text in the log", async () => {
   let t = 0, answer: () => Response = () => Response.json({ pairs: [{ pairAddress: "a", volume: { h24: 100 } }, { pairAddress: "stranger", volume: { h24: 1e9 } }, { pairAddress: "b", volume: { h24: "7" } }, null] }); const said: string[] = [], v = new Volumes({ now: () => t, fetch: async () => answer(), log: (l) => said.push(l) });
   assert.equal(v.usd(["a"]), 0); await v.read(["a", "b"]); assert.equal(v.usd(["a", "b"]), 100); assert.equal(v.usd(["stranger"]), 0); answer = () => new Response("KEY", { status: 429 }); t = 2 * 3_600_000; await v.read(["a"]); answer = () => { throw new Error("KEY"); }; await v.read(["a"]); assert.equal(v.usd(["a"]), 100); t += 3_600_000; assert.equal(v.usd(["a"]), 0); assert.deepEqual(said, ["volume: no answer", "volume: no answer"]);
+});
+test("the first price of a feed: the newest look when the last n agree; when any differ it takes four; never the mean", () => {
+  const T = 3_000, of = (px: number[], at = (i: number) => T * i) => px.map((x, i) => ({ at: at(i), to: at(i) + 400, px: x })), px = (n: number, ...x: number[]) => firstOf(of(x), T * (x.length - 1) + 400, n)?.px;
+  assert.equal(firstOf([], 0, 2), undefined); for (const n of [0, 1, 2]) assert.equal(px(n, 100), undefined, "one look says nothing yet"); assert.equal(px(2, 100, 100.9), 100.9); assert.equal(px(2, 100, 101.1), undefined);
+  assert.equal(px(3, 100, 100), undefined); assert.equal(px(3, 100, 100, 100), 100); assert.equal(px(4, 100, 100, 100), undefined); assert.equal(px(4, 100, 100, 100, 100), 100);
+  assert.equal(px(2, 100, 110, 110, 110), undefined, "one differed: four"); assert.equal(px(2, 100, 110, 110, 110, 110), 110); assert.equal(px(2, 110, 100, 100, 100, 100), 100);
+  assert.equal(px(2, 100, 110, 110, 100, 100, 110, 110), undefined, "no four in a row agree"); assert.equal(px(2, 100, 103, 101, 102), 101, "a market that moves: the lower middle one of four"); assert.equal(px(2, 100, 104.1, 101, 102), undefined);
+  assert.deepEqual(firstOf(of([100, 100.4]), 3_400, 2), { px: 100.4, at: 3_000, low: 100, high: 100.4 });
+  // a hole between two looks, a newest one that is old, and an answer that came late
+  assert.equal(firstOf(of([100, 100], (i) => 4_600 * i), 5_000, 2), undefined); assert.equal(firstOf(of([100, 100]), 7_900, 2)?.px, 100); assert.equal(firstOf(of([100, 100]), 7_901, 2), undefined);
+  assert.equal(firstOf([{ at: 0, to: 1_100, px: 100 }, { at: 3_000, to: 3_400, px: 100 }], 3_400, 2), undefined); assert.equal(firstOf([{ at: 0, to: 1_000, px: 100 }, { at: 3_000, to: 3_400, px: 100 }], 3_400, 2)?.px, 100);
+});
+test("the reader gives a first price from its second look on, and its looks are 2.8 s apart or more", { timeout: 60_000 }, async () => {
+  const mint = K(), pools = pumpPools([{ mint, usd: 1 }]), nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(pools.accounts, k))), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!;
+  const p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
+  try {
+    const at: number[] = [], first: boolean[] = []; p.onReading = () => { at.push(p.last("x")!.at); first.push(p.first("x", 2) !== undefined); }; while (at.length < 4) await sleep(50);
+    assert.equal(first[0], false); assert.ok(first.slice(1, 4).includes(true), `${first}`); for (let i = 1; i < 4; i++) assert.ok(at[i]! - at[i - 1]! >= 2_790, `${at}`);
+  } finally { p.stop(); for (const n of nodes) n.close(); }
 });
 test("the numbers of the room", () => {
   // $1m of depth at 25 bp, $2m a day: $1,100 + $1,000

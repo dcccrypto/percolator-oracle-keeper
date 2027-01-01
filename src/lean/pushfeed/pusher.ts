@@ -3,6 +3,7 @@
  * It knows nothing about prices itself and limits none: a feed of version 2 walks to the agreed price by 10 % in 150 slots at most, in the program. Nothing is shared with the other robots.
  * Log lines start with `PFP ` (see log.ts); the health file is written every beat.
  */
+import { createHmac, randomBytes } from "node:crypto";
 import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
@@ -45,11 +46,14 @@ export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: b
  */
 export function postTime(atSec: number, behindSec: number, stored = 0n): bigint { const real = BigInt(Math.floor(atSec)), said = BigInt(Math.floor(atSec - behindSec)); return said < stored && stored <= real ? stored : said; }
 
+/** How many looks in a row must agree before this robot posts the first price of a feed: of 70 % of the feeds two, of 20 % three, of 10 % four. It hangs on the feed and on what only this process knows: a feed that comes again has the same */
+export const looksFor = (salt: Buffer, feed: string): number => { const x = createHmac("sha256", salt).update(feed).digest().readUInt32LE(0) / 2 ** 32; return x < 0.7 ? 2 : x < 0.9 ? 3 : 4; };
+
 export interface PusherOpts {
-  conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
+  conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "first" | "health">; live: boolean; log: Log;
   tickMs?: number; tickPhaseMs?: number; now?: () => number; /** the machine's clock, where `now` is another (`onward`) */ wall?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
-  lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
+  lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number; /** for tests */ salt?: Buffer;
 }
 export interface BatchResult { markets: string[]; entries: number; bytes: number; mode: TxMode; digest: string; dataHex: string; sig?: string; slot?: number }
 export interface TickResult { skipped: Record<string, string>; notDue: string[]; batches: BatchResult[]; sent: number; error?: string }
@@ -73,12 +77,15 @@ export class PushFeedPusher {
   private first = new Set<string>();
   /** added since the last beat: no beat has read the feed, so nobody can say yet whether it ever had a price */
   private fresh = new Set<string>();
+  /** this process's own, told to nobody (`looksFor`) */
+  private salt: Buffer;
   private stopped = false;
   private running: Promise<TickResult> | null = null;
   private nextPolicies: LoadedPolicy[] | null = null;
   private bh: { v: Blockhash; atMs: number } | null = null;
   private bhFails = 0; private bhRetryAt = 0;
   constructor(private o: PusherOpts) {
+    this.salt = o.salt ?? randomBytes(32);
     this.h = {
       startedAt: new Date((o.wall ?? o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
       payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, prices: null, tokens: null,
@@ -120,8 +127,9 @@ export class PushFeedPusher {
   private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = this.stamp(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
-  /** worth a beat of its own when a reading comes: a feed that can be served and never had a price, or one that no beat has read yet */
-  waits(market: string): boolean { return (this.first.has(market) || this.fresh.has(market)) && !this.pending.has(market); }
+  /** worth a beat of its own when a reading comes: there is a first price now, and the feed can be served and never had one, or no beat has read it yet */
+  waits(market: string): boolean { return (this.first.has(market) || this.fresh.has(market)) && !this.pending.has(market) && this.firstPrice(market) !== undefined; }
+  private firstPrice(market: string, feed = this.o.policies.find((p) => p.policy.market === market)?.policy.feed) { return feed === undefined ? undefined : this.o.prices.first(market, looksFor(this.salt, feed)); }
 
   /** Replaces the markets served. During a tick the change waits for its end; a market that stays (same name and feed) keeps its state. */
   setPolicies(next: LoadedPolicy[], tokens: unknown = this.h.tokens) { this.nextPolicies = next; this.h.tokens = tokens; if (!this.running) this.applyPolicies(); }
@@ -131,7 +139,7 @@ export class PushFeedPusher {
     const feedOf = new Map(next.map((p) => [p.policy.market, p.policy.feed])), had = new Map(this.o.policies.map((p) => [p.policy.market, p.policy.feed]));
     for (const [market, feed] of had) {
       if (feedOf.get(market) === feed) continue;
-      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market); this.fresh.delete(market);
+      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market); this.fresh.delete(market); this.first.delete(market);
       for (const k of [...this.lastLog.keys()]) if (k.split(":")[1] === market) this.lastLog.delete(k);
     }
     const added: string[] = [];
@@ -225,10 +233,10 @@ export class PushFeedPusher {
     for (const lp of servable) {
       const p = lp.policy, m = this.h.markets[p.market]!, was = stored.get(p.market);
       if (this.pending.has(p.market)) { res.notDue.push(p.market); m.lastReason = "pending"; continue; }
-      // the first price of a feed does not wait for a mean: nobody has a position yet, and opening needs the orders' price beside it
-      const x = this.o.prices.mean(p.market) ?? (this.first.has(p.market) ? this.o.prices.last(p.market) : undefined), price = x && toUnits(x.px, p.unitExp);
+      // the first price of a feed does not wait for the mean, and is never made of it: one look that differs from the rest is in the mean, and not in this
+      const x = this.first.has(p.market) ? this.firstPrice(p.market, p.feed) : this.o.prices.mean(p.market), price = x && toUnits(x.px, p.unitExp);
       if (!x || price === undefined) { this.skip(p.market, "no_price", x ? "it cannot be said in the feed's unit" : "two providers do not say the same, or its pools do not agree, or the mean is not there yet", res); continue; }
-      const half = (price * BigInt(Math.round(1e9 * ("high" in x ? (x.high - x.low) / 2 / x.px : 0)))) / 1_000_000_000n, cap = (price * set.params.confCapBps) / 10_000n, conf = half < cap ? half : cap, pubTime = postTime(x.at / 1000, this.behindSec, was);
+      const half = (price * BigInt(Math.round(1e9 * ((x.high - x.low) / 2 / x.px)))) / 1_000_000_000n, cap = (price * set.params.confCapBps) / 10_000n, conf = half < cap ? half : cap, pubTime = postTime(x.at / 1000, this.behindSec, was);
       if (BigInt(Math.floor(this.now() / 1000 - this.behindSec)) - pubTime > set.params.maxAgeSecs - LANDING_SEC || (was !== undefined && pubTime < was)) { this.skip(p.market, "too_old", "the last price is too old for the program", res); continue; }
       m.lastValue = { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), atSec: nowSec };
       const due = isDue(p, price, this.lastPost.get(p.market), nowSec);

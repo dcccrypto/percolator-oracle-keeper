@@ -18,6 +18,9 @@ export { accountsOf, DEAREST } from "./pools.ts";
 export interface Price { /** USD of one token */ px: number }
 /** one reading of a market. `at`: from when it is; as `onReading` gives it, it serves everybody who came before that. `long` pays the most that the pools surely had since then, `short` gets the least */
 export interface Reading { at: number; px: number; long: number; short: number }
+export interface Mean { px: number; at: number; low: number; high: number }
+/** a look of the robots. `at`: when its oldest word was asked for, `to`: when its last one came */
+export interface Look { at: number; to: number; px: number }
 export interface Prices {
   robot(market: string, last?: { px: number; atMs: number } | null): Promise<Price | null>;
   order(market: string, side: "long" | "short"): Promise<Price | null>;
@@ -25,7 +28,8 @@ export interface Prices {
   /** the newest reading, and every one as it comes (orders feed) */ last(market: string): Reading | undefined; onReading?: (market: string, r: Reading) => void;
   /** an order came: a reading of its own, as soon as can be */ want(market: string): void;
   /** the markets from now on */ set(markets: MarketCfg[]): void; /** has this pool fine steps (`accountsOf`)? undefined = two providers have not said the same yet: one alone could take a token's place */ fine(pool: string): boolean | undefined;
-  /** the mean that the robot posts, and from when it is */ mean(market: string): { px: number; at: number; low: number; high: number } | undefined;
+  /** the mean that the robot posts, and from when it is */ mean(market: string): Mean | undefined;
+  /** what a feed that never had a price starts from (`firstOf`) */ first(market: string, looks: number): Mean | undefined;
 }
 
 /** an order counts a provider's state from so many slots after the one that the SAME provider named when it was asked after the order came: an honest one is 0 to 3 behind (26 Dec 2026), and a trader may see a block before any provider does */
@@ -38,6 +42,21 @@ export const READ_MS = 3_000;
 export const MEAN_MS = 23_000;
 /** and of so many at least, over so long a time: what is there for a moment is in two of them. So there is none when the newest is 15 s old */
 const LEAST = 3, SPAN_MS = 8_000;
+/** two looks follow one another when the second one's answer came so soon after the first one's: a look that found no price for a while does not */
+const NEXT_MS = 4_500;
+/** the looks that a first price is made of lie so close together; the wider one is for a market that moves, and four looks */
+const NEAR = 0.01, WIDE = 0.04;
+/**
+ * The first price of a feed, of the looks of the last MEAN_MS. The last `n` must agree (NEAR): one after the other without a hole, up to now, and from the answer of the first to the question of the last 2 s for two, 5 s for
+ * three, 8 s for four. Then it is the newest. When any two of all these looks differ, it takes four; and four that lie within WIDE give the lower middle one. Never the mean: one look alone would move it.
+ */
+export function firstOf(looks: Look[], now: number, n: number): Mean | undefined {
+  const apart = (x: Look[]) => { const px = x.map((y) => y.px); return Math.max(...px) / Math.min(...px) - 1; }, run: Look[] = []; let next = now;
+  for (let i = looks.length - 1; i >= 0 && next - looks[i]!.to <= NEXT_MS; i--) { run.unshift(looks[i]!); next = looks[i]!.to; }
+  const last = run.at(-1); if (!last) return undefined; const need = Math.max(2, apart(looks) > NEAR ? 4 : n), from = run.findLastIndex((x) => last.at - x.to >= (need - 1) * READ_MS - 1_000); if (from < 0) return undefined;
+  const of = run.slice(from), px = of.map((x) => x.px).sort((a, b) => a - b), d = apart(of), r = { at: last.at, low: px[0]!, high: px.at(-1)! };
+  return d <= NEAR ? { ...r, px: last.px } : need === 4 && d <= WIDE ? { ...r, px: px[(px.length - 1) >> 1]! } : undefined;
+}
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
 // when to ask, and when to ask again. None of these makes a price
@@ -65,7 +84,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   if (cfg.providers.length !== 3) throw new Error("three providers are needed");
   const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet, cfg.limits, cfg.chain), now = () => env.now();
   let markets = new Map<string, MarketCfg>(), on = true, second = -1, askedAt = -Infinity;
-  const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Reading>(), looks = new Map<string, Reading[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);
+  const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Reading>(), looks = new Map<string, Look[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);
   /** of each provider: the pools that had no price when it was asked last, why, and when that was (for the alarm only) */
   const mute = nodes.map(() => new Map<string, { why: string; t: number }>());
   /** a pool that this market needs, and that two providers have just shown without a price, and why */
@@ -76,7 +95,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const begin = (q: Question, t: number) => { q.at = t + 1; q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
   const end = (q: Question, r: Reading | null) => {
     if (!open.delete(q)) return; const id = q.m.id, l = newest.get(id);
-    if (r && markets.has(id)) { if (q.look) { lookedAt.set(id, r.at); looks.set(id, [...(looks.get(id) ?? []).filter((x) => r.at - x.at < MEAN_MS), r]); } if (!l || l.at < r.at) newest.set(id, r); prices.onReading?.(id, q.look ? { ...r, at: r.at - GAP * SLOWEST_MS } : r); }
+    if (r && markets.has(id)) { if (q.look) { lookedAt.set(id, r.at); looks.set(id, [...(looks.get(id) ?? []).filter((x) => r.at - x.at < MEAN_MS), { at: r.at, to: now(), px: r.px }]); } if (!l || l.at < r.at) newest.set(id, r); prices.onReading?.(id, q.look ? { ...r, at: r.at - GAP * SLOWEST_MS } : r); }
     for (const f of q.done) f(r);
   };
   const settle = (q: Question) => {
@@ -149,6 +168,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
     },
     async robot(id) { const r = prices.mean(id); return r ? { px: r.px } : null; },
     mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
+    first: (id, n) => firstOf((looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), now(), n),
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
     fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id), room: (id) => rooms.room(id),

@@ -24,10 +24,10 @@ export function feedAccount(o: FeedOpts): AccountInfo<Buffer> {
 }
 
 
-/** what the package says of a market: `at` ms, the mean `px` and the range of the looks */
+/** what the package says of a market: `at` ms, the mean `px` and the range of the looks. A feed that never had a price is given the same, unless `first` says something else */
 export interface Mean { px: number; at: number; low?: number; high?: number }
-export const pricesOf = (f: (market: string) => Mean | undefined, first: (market: string) => Mean | undefined = () => undefined): Pick<Prices, "mean" | "last" | "health"> => ({
-  mean: (m) => { const x = f(m); return x && { slot: 1, low: x.px, high: x.px, ...x }; }, last: (m) => { const x = first(m); return x && { at: x.at, slot: 1, px: x.px, long: x.px, short: x.px }; }, health: () => "{}",
+export const pricesOf = (f: (market: string) => Mean | undefined, first: (market: string, looks: number) => Mean | undefined = f): Pick<Prices, "mean" | "first" | "health"> => ({
+  mean: (m) => { const x = f(m); return x && { slot: 1, low: x.px, high: x.px, ...x }; }, first: (m, n) => { const x = first(m, n); return x && { low: x.px, high: x.px, ...x }; }, health: () => "{}",
 });
 export function clockAccount(sec: number): AccountInfo<Buffer> { const data = Buffer.alloc(40); data.writeBigInt64LE(BigInt(Math.floor(sec)), 32); return { data, owner: PROG, lamports: 1, executable: false }; }
 /** the public manifest of a stack whose Core and FeedRelay are both `program`, as the made ones of these tests are */

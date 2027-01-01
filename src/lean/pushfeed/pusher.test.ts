@@ -7,7 +7,7 @@ import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Ver
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
-import { PushFeedPusher, isDue, postTime, type PusherOpts } from "./pusher.ts";
+import { PushFeedPusher, isDue, looksFor, postTime, type PusherOpts } from "./pusher.ts";
 import { sha256 } from "./batch.ts";
 import { clockAccount, feedAccount, pricesOf, setAccount, type FeedOpts, type Mean } from "./testkit.ts";
 
@@ -303,20 +303,20 @@ test("the doubt that is posted is half the range of the looks, and never more th
 test("a price that tripled is posted as it is: the program walks to it", async () => {
   let px = 100; const r = rig({ prices: pricesOf(() => said(r.now.ms, px, 1, 0)) }); await r.pusher.init(); await r.pusher.tick(); px = 300; r.now.ms += 10_000; await r.pusher.tick(); assert.equal(entry(r.conn.sent[1]!).price, 300_000_000n);
 });
-test("a feed that never had a price takes the first single reading; one that had waits for the mean", async () => {
+test("a feed that never had a price takes what its looks agree on; one that had waits for the mean", async () => {
   const of = (aggCount: bigint) => { const r = rig({ feedOver: () => ({ aggCount }), prices: pricesOf(() => undefined, () => ({ px: 7, at: r.now.ms - 500 })) }); return r; };
   const young = of(0n); await young.pusher.init(); assert.equal(young.pusher.waits("M0"), false, "nothing is read yet"); await young.pusher.tick(); assert.equal(entry(young.conn.sent[0]!).price, 7_000_000n); assert.equal(young.pusher.waits("M0"), false, "sent, not landed: no second one");
   const old = of(1n); await old.pusher.init(); assert.equal((await old.pusher.tick()).skipped.M0, "no_price"); assert.equal(old.pusher.waits("M0"), false);
 });
 /* ---- a market that a running robot is given between two beats: a reading asks `waits` whether it is worth a beat of its own (lean-pushfeed-pusher.ts, `onReading`) ---- */
-/** M0 served since the start and read by one beat; M1 (and M2) come from then on. No market has a mean; every one has a single reading */
+/** M0 served since the start and read by one beat; M1 (and M2) come from then on. No market has a mean; every one has looks that agree */
 async function running(o: Parameters<typeof rig>[0] = {}) {
   const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => ({ px: 7, at: r.now.ms - 500 })), ...o }), [a, ...later] = r.policies;
   r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.now.ms += 2_000; r.conn.sent.length = 0;
   r.pusher.setPolicies([a!, ...later]);
   return { ...r, later };
 }
-test("a market that is newly served and never had a price is worth a beat of its own at its first reading", async () => {
+test("a market that is newly served and never had a price is worth a beat of its own as soon as its looks agree", async () => {
   const r = await running();
   assert.equal(r.pusher.waits("M1"), true);
   await r.pusher.tick();
@@ -345,6 +345,17 @@ test("two newly served at once: the first reading's beat reads both, and the sec
   const one = r.pusher.waits("M1") ? r.pusher.tick() : undefined;
   assert.ok(one); assert.equal(r.pusher.waits("M2"), false, "the beat under way reads it"); await one;
   assert.equal(r.conn.sent.length, 1); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent"); assert.equal(r.pusher.health.markets.M2!.lastReason, "sent");
+});
+test("a feed that never had a price: no beat and no post while its looks do not agree, and the mean does not stand in for them", async () => {
+  let first: Mean | undefined; const r = await running({ prices: pricesOf(() => ({ px: 9, at: T0 }), () => first) });
+  assert.equal(r.pusher.waits("M1"), false); assert.equal((await r.pusher.tick()).skipped.M1, "no_price"); assert.equal(r.conn.sent.length, 0); assert.equal(r.pusher.waits("M1"), false);
+  first = { px: 7, at: r.now.ms - 500 }; assert.equal(r.pusher.waits("M1"), true); await r.pusher.tick(); assert.equal(entry(r.conn.sent[0]!).price, 7_000_000n);
+});
+test("how many looks must agree: two, three or four, by the feed and the process; the same at every reading and when the feed comes again", async () => {
+  const n = Array.from({ length: 2_000 }, (_, i) => looksFor(Buffer.from("a"), `feed ${i}`)), part = (k: number) => n.filter((x) => x === k).length / 2_000; assert.ok(Math.abs(part(2) - 0.7) < 0.04 && Math.abs(part(3) - 0.2) < 0.04 && Math.abs(part(4) - 0.1) < 0.03);
+  assert.ok(n.some((x, i) => x !== looksFor(Buffer.from("b"), `feed ${i}`)), "another process, another draw");
+  const asked: number[] = [], salt = Buffer.from("c"), r = await running({ prices: pricesOf(() => undefined, (m, k) => { if (m === "M1") asked.push(k); return undefined; }), opts: { salt } });
+  r.pusher.waits("M1"); await r.pusher.tick(); r.pusher.waits("M1"); r.pusher.setPolicies([r.policies[0]!]); r.pusher.setPolicies(r.policies); r.pusher.waits("M1"); assert.equal(asked.length, 4); assert.deepEqual([...new Set(asked)], [looksFor(salt, r.policies[1]!.policy.feed)]);
 });
 test("a market that is taken away again before any beat waits for nothing", async () => {
   const r = await running(); r.pusher.setPolicies([r.policies[0]!]); assert.equal(r.pusher.waits("M1"), false);
