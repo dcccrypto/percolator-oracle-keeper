@@ -650,6 +650,14 @@ test("an answer that could not be read is asked for again, and one that failed i
   await t.uf.poll(); assert.deepEqual(seen, [broken]); await t.uf.poll(); assert.deepEqual(seen.slice(1, 2), [good]); assert.deepEqual(feeds(t.uf), [t.e.f]);
 });
 
+test("a wake whose read failed once in another way keeps its turn, however many new ones come meanwhile", async () => {
+  const s = await asleep(), mine = s.wake(), seen: string[] = [], tx = s.chain.getTransaction.bind(s.chain); let shed = true;
+  for (let i = 0; i < 30; i++) s.stranger();
+  s.chain.getTransaction = (async (sig: string, o: never) => { seen.push(sig); if (sig === mine && shed) { shed = false; throw new Error("429"); } return tx(sig, o); }) as never;
+  await s.uf.poll(); assert.equal(seen.indexOf(mine), 1, "the scene: the second read, and it fails"); for (let i = 0; i < 30; i++) s.stranger();
+  seen.length = 0; await s.uf.poll(); assert.equal(seen.indexOf(mine), 1, `${seen.indexOf(mine)}`); assert.deepEqual(feeds(s.uf), [s.e.f]);
+});
+
 test("with web3.js itself: the node's error for a newer version lets that one go, and a version 1 transaction is read with its signers", async () => {
   const s = await asleep(), mine = s.wake(), high = s.stranger(), seen: string[] = [], k = () => Keypair.generate().publicKey.toBase58();
   const node = new Connection("http://node.invalid", { fetch: (async (_: unknown, init: { body: string }) => {
