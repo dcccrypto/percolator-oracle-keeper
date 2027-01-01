@@ -18,7 +18,7 @@ They are in [`src/lean/saver/`](src/lean/saver), and [`docs/lean-saver.md`](docs
 
 ## Try it: watch devnet, without any key
 
-Needs Node 22, pnpm, git and curl. The outsider only reads.
+Needs Node 25.6.1 (what CI and the image use), pnpm, git and curl. The outsider only reads.
 
 ```bash
 git clone -b rw/longtail-keeper https://github.com/dcccrypto/percolator-oracle-keeper && cd percolator-oracle-keeper
