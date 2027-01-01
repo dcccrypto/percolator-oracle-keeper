@@ -41,7 +41,7 @@ export function onward(wall: () => number = Date.now, passed: () => number = () 
 }
 /**
  * For a time that is given out later: `moment()` marks now, and what it returns says when that was by the machine's clock, which the order servers read too. It is what the clock said then, but not later than the clock now less
- * what has passed since. So after the clock is set back once no price is from the future, and after it is set forward once none is newer than it was. (The two clocks are read in whole and in parts of a ms: 2 ms apart is no step)
+ * what has passed since. So after the clock is set back once no price that is timed by it is from the future (an order that was waiting keeps the old time after a small step: `index.ts`), and after it is set forward once none is newer than it was. (The two clocks are read in whole and in parts of a ms: 2 ms apart is no step)
  */
 export function moment(wall: () => number = Date.now, passed: () => number = () => performance.now()): () => () => number {
   return () => { const at = wall(), p = passed(); return () => { const now = Math.round(wall() - (passed() - p)); return now < at - 2 ? now : at; }; };

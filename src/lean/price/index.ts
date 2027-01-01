@@ -44,6 +44,8 @@ const GIVE_UP_MS = 9_000;
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+/** so far ahead of their own clock the order servers still take the time of a price, and count it as now (percolator-lean, orders-server/rules.ts `tickOf`) */
+const AHEAD_MS = 5_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
 
@@ -75,7 +77,8 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
 
   const question = (m: MarketCfg, look: boolean): Question => ({ m, look, at: 0, from: look ? [0, 0, 0] : [], said: [[], [], []], next: [], done: [] });
   /** (who came in this very millisecond is served too) */
-  const begin = (q: Question, t: number) => { const m = env.moment?.(); q.at = t + 1; q.when = m && (() => m() + 1); q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
+  // an order's price says when it was asked for. An order that waits was timed by the clock of then, so after a small step back the price still says that; a bigger step's time the servers would not take
+  const begin = (q: Question, t: number) => { const m = env.moment?.(), at = m && m() + 1; q.at = t + 1; q.when = m && (() => { const is = m() + 1; return at! - is > AHEAD_MS ? is : at!; }); q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
   const end = (q: Question, r: Kept | null) => {
     if (!open.delete(q)) return; const id = q.m.id, l = newest.get(id);
     if (r && markets.has(id)) { if (q.look) { lookedAt.set(id, r.at); looks.set(id, [...(looks.get(id) ?? []).filter((x) => r.at - x.at < MEAN_MS), r]); } if (!l || l.at < r.at) newest.set(id, r); const o = out(r); prices.onReading?.(id, q.look ? { ...o, at: o.at - GAP * SLOWEST_MS } : o); }

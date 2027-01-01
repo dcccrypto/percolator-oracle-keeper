@@ -119,7 +119,7 @@ function tick(id: string, r: Reading) {
   const m = markets.get(id), px = m && toUnits(r.px, m.unitExp), long = m && toUnits(r.long, m.unitExp), short = m && toUnits(r.short, m.unitExp); if (!m || !px || !long || !short) return;
   const f = posted.get(m.feed), cap = f && performance.now() < f.youngUntil ? f.capUsd : 0n;
   const room = BigInt(Math.floor(prices!.room(id) * 1e6)), line = (at: number) => JSON.stringify({ m: id, at, px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${room < cap ? room : cap}` }) + "\n";
-  const mark = stamp(), old = mark() - r.at; last.set(id, () => line(mark() - old)); for (const o of outs) o.write(line(r.at));
+  const mark = stamp(), old = Math.max(0, mark() - r.at); last.set(id, () => line(mark() - old)); for (const o of outs) o.write(line(r.at));
 }
 const every = async (ms: number, f: () => Promise<void>, what: string, pause: (ms: number) => Promise<void> = sleep) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e)}`); } await pause(ms); } };
 
