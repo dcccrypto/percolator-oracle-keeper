@@ -99,8 +99,8 @@ async function main() {
       catch (e) { log(pfp("FAIL", { stage: "userfeeds", err: errText(e) })); }
     }
   })();
-  // a feed that never had a price does not wait for the beat
-  reader.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(); };
+  // a feed that had no price at its first beat does not wait for the next one
+  reader.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(false); };
   await pusher.run(); reader.stop();
 }
 /** a run of one beat waits this long for the mean of the last looks */

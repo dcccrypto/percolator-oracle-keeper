@@ -69,7 +69,7 @@ export class PushFeedPusher {
   private lastBalanceMs = -Infinity;
   /** seconds that the chain's clock is behind ours */
   private behindSec = 0;
-  /** feeds that never had a price */
+  /** feeds that never had a price, each from the first beat that read it on */
   private first = new Set<string>();
   private stopped = false;
   private running: Promise<TickResult> | null = null;
@@ -129,7 +129,7 @@ export class PushFeedPusher {
     const feedOf = new Map(next.map((p) => [p.policy.market, p.policy.feed])), had = new Map(this.o.policies.map((p) => [p.policy.market, p.policy.feed]));
     for (const [market, feed] of had) {
       if (feedOf.get(market) === feed) continue;
-      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market);
+      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market); this.first.delete(market);
       for (const k of [...this.lastLog.keys()]) if (k.split(":")[1] === market) this.lastLog.delete(k);
     }
     const added: string[] = [];
@@ -158,12 +158,12 @@ export class PushFeedPusher {
     this.logOnce(`skip:${market}:${reason}`, pfp("SKIP", { market, reason, detail }));
   }
 
-  /** beats never overlap: one that is asked for while another runs starts after it */
-  tick(): Promise<TickResult> { return this.running ? this.running.then(() => this.tick()) : (this.running = this.tickNow().finally(() => { this.running = null; })); }
-  private async tickNow(): Promise<TickResult> {
+  /** beats never overlap: one that is asked for while another runs starts after it. `own` = false: one between the beats, that a reading of a market in `first` asks for. A feed without a price that no beat has read yet is left to its beat */
+  tick(own = true): Promise<TickResult> { return this.running ? this.running.then(() => this.tick(own)) : (this.running = this.tickNow(own).finally(() => { this.running = null; })); }
+  private async tickNow(own: boolean): Promise<TickResult> {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 }, nowMs = this.now();
     this.applyPolicies(); this.h.ticks++;
-    try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000)); }
+    try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000), own); }
     catch (e) { res.error = errText(e); this.failed(res.error); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
     this.h.at = this.stamp(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
     // of three pools the two others go on; of fewer there is no price, and once the mark is older than the market's maxStaleness anybody can end the market at it (price/README.md, "A dead pool")
@@ -172,7 +172,7 @@ export class PushFeedPusher {
     return res;
   }
 
-  private async tickInner(res: TickResult, nowMs: number, nowSec: number) {
+  private async tickInner(res: TickResult, nowMs: number, nowSec: number, own: boolean) {
     const { conn, policies, payer } = this.o;
     const { slot, came, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
       // what was so at the last read is not said of now
@@ -207,7 +207,8 @@ export class PushFeedPusher {
       if (bad) return this.skip(lp.policy.market, "allowlist", bad, res);
       // the program of a feed of the first version limits no step
       if (!f.limited) return this.skip(lp.policy.market, "feed_mismatch", "not a feed of version 2", res);
-      if (f.paused) return this.skip(lp.policy.market, "paused", "feed is paused", res);
+      if (f.paused) { this.first.delete(lp.policy.market); return this.skip(lp.policy.market, "paused", "feed is paused", res); }
+      if (f.aggCount === 0n && !own && !this.first.has(lp.policy.market)) return;
       if (f.aggCount === 0n) this.first.add(lp.policy.market); else this.first.delete(lp.policy.market);
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
