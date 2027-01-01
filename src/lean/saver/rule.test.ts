@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { test } from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { RC_CFG_SIZE } from "../rewrite/vendor/companions/risk.js";
-import { AGAIN_MS, RULE_MS, Rule, endOf, lastFor, together } from "./ended.js";
+import { RULE_MS, Rule, endOf, lastFor, together } from "./ended.js";
 import { Nodes } from "./nodes.js";
 
 function world() {
@@ -15,12 +15,14 @@ function world() {
 /** the program data as a node shows them: a header of 45 bytes with the slot in which it was made live, then the file */ const data = (file: string, slot: bigint) => { const h = Buffer.alloc(45); h.writeBigUInt64LE(slot, 4); return Buffer.concat([h, fs.readFileSync(new URL(`../rewrite/e2e/programs/${file}`, import.meta.url)), Buffer.alloc(8)]); }, TODAY = data("risk_controller.so", 1n), NEXT = data("risk_controller_next.so", 2n), /** one byte of it is another one, far from its beginning */ OTHER = data("risk_controller_next.so", 3n); OTHER[100_000]! ^= 1;
 
 test("RULE_NONE without an answer, with a short one, and with a program that is not known, no pool counts as ended", async () => {
-  const w = world(), none = await w.at(0, "none"); assert.equal(none[0], false); assert.ok(Number(none[1]) >= 1); assert.equal(w.z.known, false); assert.deepEqual(await w.at(AGAIN_MS - 1, NEXT), [false, 0], "not asked again so soon"); assert.equal((await w.at(1, null))[0], false); assert.equal((await w.at(AGAIN_MS, Buffer.alloc(44)))[0], false); assert.equal((await w.at(AGAIN_MS, "silent"))[0], false); assert.equal(w.z.known, false);
-  assert.deepEqual(await w.at(AGAIN_MS, TODAY), [false, 2], "the header, and the file"); assert.equal(w.z.known, true); assert.deepEqual(await w.at(RULE_MS - 1, NEXT), [false, 0]); assert.deepEqual(await w.at(1, TODAY), [false, 1], "the file is read once"); assert.deepEqual(w.lines, []); assert.deepEqual(await w.at(RULE_MS, NEXT), [true, 2]); assert.equal(w.lines.length, 1); assert.deepEqual(await w.at(RULE_MS, OTHER), [false, 2], "one byte is another one");
+  const w = world(), none = await w.at(0, "none"); assert.equal(none[0], false); assert.ok(Number(none[1]) >= 1); assert.equal(w.z.known, false); assert.deepEqual(await w.at(RULE_MS - 1, NEXT), [false, 0], "not asked again so soon"); assert.equal((await w.at(1, null))[0], false); assert.equal((await w.at(RULE_MS, Buffer.alloc(44)))[0], false); assert.equal((await w.at(RULE_MS, "silent"))[0], false); assert.equal(w.z.known, false);
+  assert.deepEqual(await w.at(RULE_MS, TODAY), [false, 2], "the header, and the file"); assert.equal(w.z.known, true); assert.deepEqual(await w.at(RULE_MS - 1, NEXT), [false, 0]); assert.deepEqual(await w.at(1, TODAY), [false, 1], "the file is read once"); assert.deepEqual(w.lines, []); assert.deepEqual(await w.at(RULE_MS, NEXT), [true, 2]); assert.equal(w.lines.length, 1); assert.deepEqual(await w.at(RULE_MS, OTHER), [false, 2], "one byte is another one");
 });
-test("RULE_BACK a program that is put back is seen within RULE_MS, and one that is updated again; what a node showed counts for a minute when it shows nothing any more", async () => {
+test("RULE_BACK a program that is put back is seen within RULE_MS, and one that is updated again; what a node showed counts for a minute when it gives no answer any more, and no longer when it answers and shows no program", async () => {
   const w = world(); assert.deepEqual(await w.at(0, NEXT), [true, 2]); assert.deepEqual(await w.at(RULE_MS, NEXT), [true, 1]); assert.deepEqual(await w.at(RULE_MS, TODAY), [false, 2]); assert.deepEqual(await w.at(RULE_MS, NEXT), [true, 2]); assert.equal(w.lines.length, 3);
-  const from = w.now(); for (let step = RULE_MS, age = 0; age < 60_000; step = AGAIN_MS) { const [on] = await w.at(step, "none"); age = w.now() - from; assert.equal(on, age < 60_000, `${age} ms`); } assert.equal(w.z.known, false);
+  const from = w.now(); for (let step = RULE_MS, age = 0; age < 60_000; step = RULE_MS) { const [on] = await w.at(step, "none"); age = w.now() - from; assert.equal(on, age < 60_000, `${age} ms`); } assert.equal(w.z.known, false);
+  assert.deepEqual((await w.at(RULE_MS, NEXT))[0], true); assert.deepEqual(await w.at(RULE_MS, null), [false, 1]); assert.equal(w.z.known, true, "what it showed a moment ago is no alarm yet"); assert.deepEqual(await w.at(RULE_MS, NEXT), [true, 1]);
+  for (const no of [null, "none", "silent", Buffer.alloc(44)] as const) { const from = w.now(); let asked = 0; while (w.now() < from + 120_000) asked += Number((await w.at(1_000, no))[1]); assert.ok(asked <= 8 + (no === "silent" ? 24 : 0), `asked ${asked} times in two minutes`); }
 });
 test("RULE_END the end stands in the pool's config, a day before its seats can be closed; no lock, no notice and a config of another size have none", () => {
   const cfg = Buffer.alloc(RC_CFG_SIZE); cfg[6] = 0x80; cfg.writeBigUInt64LE(0x31765f4b434f4c50n, 216); cfg.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); const end = (x: bigint) => { const d = Buffer.from(cfg); d.writeBigUInt64LE(x, 200); return d; }, but = (f: (d: Buffer) => void) => { const d = end(1_000n); f(d); return d; };

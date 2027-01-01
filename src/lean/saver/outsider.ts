@@ -38,7 +38,7 @@ export class Outsider extends Reader {
   async round(): Promise<void> {
     if (this.now - this.learntMs >= LEARN_MS) { const had = new Set(this.places.keys()); if (await this.learn()) this.learntMs = this.now; for (const k of this.places.keys()) if (!had.has(k)) this.unlooked.add(k); }
     try { await this.see((r, pool) => (pool && this.seen.has(`stop/${pool.m.key}`) && against(r, pool) ? 2 : 1)); /* (who was asked to close matters only then) */ } finally { this.unlooked.clear(); }
-    if ([...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) await this.rule.learn();
+    if ([...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) void this.rule.learn();
     await this.relays().catch((e) => this.say("relays", `RELAYS failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`)); for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => { const id = k.toBase58(), y = this.sol.get(id), old = !y || this.now - y.from > DAY_MS; this.sol.set(id, { x, ms: this.now, from: old ? this.now : y.from, paid: old ? 0 : y.paid + Math.max(0, y.x - x) }); }, () => undefined); }
 
   /** is the program live that closes every seat of an ended pool? */ private readonly rule = new Rule(this.o.nodes, this.o.pins.riskController, this.o.log); /** the chain's clock, as the newest answer showed it, s */ private unix = 0n;
