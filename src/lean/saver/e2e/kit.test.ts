@@ -51,8 +51,10 @@ async function crowd(s: Sim): Promise<void> {
   const more: Pool[] = [], high = new Set<Pool>(); for (let i = 2; i < 13; i++) { const q = await s.market(`T${i}`, 20_000); for (let j = 0; j < 9; j++) s.sit(q, 100, j % 2 === 0, 9_000); more.push(q); }
   let n = 0; const every = Number(process.env.MOVE ?? 15); s.each.push((slot) => { if (slot % every) return; const q = more[n++ % more.length]; s.price(q, high.delete(q) ? 1 : (high.add(q), 1.005)); });
 }
-test("KIT_13 thirteen markets with a hundred seats, and a price that moves every 15 slots: what is filled in time", { ...T, timeout: 1_500_000 }, async (c) => {
-  await trials(c, 4, 240, crowd);
+test("KIT_13 thirteen markets with a hundred seats, and a price that moves every 15 slots: most closes that owners ask for are still filled in time", { ...T, timeout: 1_500_000 }, async (c) => {
+  const { longest, filled, calm, rate } = await trials(c, 4, 240, crowd); const in_time = (l: number[]) => l.filter((x) => x <= 150).length;
+  // (24 of these seeds: 22 filled in the minute of the trouble, 24 in a calm one)
+  if (process.env.SEEDS) return; for (const x of longest) assert.ok(x <= 75, `${longest}`); assert.ok(in_time(filled) >= 2 && in_time(calm) >= 3, `filled after ${filled}, in a calm minute ${calm}`); for (const x of rate) assert.ok(x <= 120, `${rate}`);
 });
 for (const [name, shared] of [["one purse", true], ["a purse each", false]] as const) test(`KIT_TWO_${shared ? "SAME" : "OWN"} two copies at once, ${name}: each thing is done once, and the second copy costs fees and nothing else`, T, async (c) => {
   const s = new Sim(3); s.slotMs = [240, 240]; const { p, seats, owner, see } = await stage(s), a = kit(s), b = kit(s, { seed: 77, ...(shared ? { key: a.key } : {}) }); await s.run(100); s.price(p, 1.12); await s.run(20); wish(s, owner); await s.run(151, () => !s.open(owner)); assert.ok(!s.open(owner)); await s.run(200);
