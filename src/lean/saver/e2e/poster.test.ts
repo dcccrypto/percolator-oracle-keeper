@@ -193,14 +193,17 @@ test("WISH_WORST a worst price that does not hold: the wish is not ended by us, 
 /** one owner of 1,000 contracts, the pool holds 600 and the price is 12 % under: he is filled in part */
 const inPart = async (seed: number) => { const t = await stage(seed, 1), { s, w, wire, l: [p] } = t, a = wire.sit(p, 1_000, true); wire.sit(p, 400, false); await s.run(20); return { t, s, w, a, p, go: async () => { await s.run(40); const mark = Number(w.M(p.l.market).markPrice) / 1e6; assert.ok(wire.ask(a)); s.price(p, mark * 0.88); await s.run(80); return mark; } }; };
 test("WISH_LINE_OF_ONE_NODE one of two nodes tells of each close of ours, before the other, that all was filled: the rest of a part is still filled", T, async (c) => {
-  for (const first of [true, false]) {
-    const x = await inPart(first ? 531 : 532), { s, w, a, p } = x, sigs: string[] = [], note: Habit = { also: (m, args) => { if (m === "sendTransaction") sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return undefined; } };
+  for (const [first, seed] of [[true, 531], [false, 532], [true, 1531], [false, 1532]] as const) { // (the last two: a look has already denied the close when the logs of the nodes differ)
+    const x = await inPart(seed), { s, w, a, p } = x, sigs: string[] = [], note: Habit = { also: (m, args) => { if (m === "sendTransaction") sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return undefined; } };
     let on = false; const other: EarHabit = { get late(): [number, number] { return on ? [1, 2] : [900, 901]; }, lies: (slot, tell) => { on = true; for (const signature of sigs) tell("logs", { signature, err: null, logs: ["Program log: 0xab, 0x2, 0xd6d80, 0xffffffffffff, 0x1"] }, slot); on = false; } };
     const { k, rest, lines } = start(x.t, [note, note], first ? [other, {}] : [{}, other]), mark = await x.go(); assert.ok(s.open(a), "the scene: filled in part"); s.price(p, mark * 0.97); await s.run(60, () => !s.open(a)); c.diagnostic(`${first ? "first" : "second"}: ${s.open(a) ? rest() : "filled"}`); assert.ok(!s.open(a)); assert.equal(w.conserved(), 0n);
     await s.run(150); const said = lines.filter((l) => /^\d+ (FILLED |ALARM UNTOLD:|ALARM ENDED UNFILLED )/.test(l)); assert.ok(said.length >= 2, `no close of ours goes without a word: ${said}`);
   }
 });
-test("WISH_PART_SAID the rest of a close that was filled in part runs out: one line says so, and it is counted", T, async (c) => {
-  const x = await inPart(533), { s, w, a } = x, { k, lines } = start(x.t); await x.go(); assert.ok(s.open(a) && w.get(a.seat)!.data[6] === 1, "the scene: filled in part, the rest still asked for"); await s.run(300);
-  c.diagnostic(`${JSON.stringify(k.n)} ${lines.filter((l) => /FILLED|RAN OUT/.test(l))}`); assert.equal(lines.filter((l) => /RAN OUT/.test(l)).length, 1); assert.equal((k.n as { partLeft?: number }).partLeft, 1); assert.equal(w.conserved(), 0n);
+test("WISH_PART_SAID the rest of a close that was filled in part runs out: one line says so, and it is counted, also when one of two nodes sends no logs", T, async (c) => {
+  const deaf: EarHabit = { refuses: "logsSubscribe" };
+  for (const [seed, ears] of [[533, undefined], [534, [deaf, {}]], [535, [{}, deaf]]] as const) {
+    const x = await inPart(seed), { s, w, a } = x, { k, lines } = ears ? start(x.t, [{}, {}], ears) : start(x.t); await x.go(); assert.ok(s.open(a) && w.get(a.seat)!.data[6] === 1, "the scene: filled in part, the rest still asked for"); await s.run(300);
+    c.diagnostic(`${seed}: ${JSON.stringify(k.n)} ${lines.filter((l) => /FILLED|RAN OUT|UNTOLD/.test(l))}`); assert.equal(lines.filter((l) => /RAN OUT/.test(l)).length, 1, `${seed}`); assert.equal((k.n as { partLeft?: number }).partLeft, 1, `${seed}`); assert.equal(w.conserved(), 0n);
+  }
 });
