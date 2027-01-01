@@ -19,6 +19,6 @@ jobs:
       - run: git checkout a6a766d9d870ea3ff4f78dfc4cee4a0cf246b61e -- src/lean/saver/reader.ts src/lean/saver/work.ts src/lean/saver/helper.ts src/lean/saver/saver.ts src/lean/saver/outsider.ts && echo 'export const LAST_FEES = 10_000n, SHOWN_MS = 60_000, ASK_MS = 60_000, EXTRA = -1;' >> src/lean/saver/reader.ts && echo 'export const APART = 250;' >> src/lean/saver/helper.ts && sha256sum src/lean/saver/*.ts
       - if: always()
         run: |
-          timeout 180 node --import tsx/esm --test --test-reporter=spec src/lean/saver/rule.test.ts; c=$?; echo "exit $c"; if [ $c = 124 ]; then echo '✖ RULE_NONE and RULE_BACK (rule.test.ts) did not end on these sources and were stopped after 180 s (180000ms)'; fi; exit $c
+          c=0; timeout 180 node --import tsx/esm --test --test-reporter=spec src/lean/saver/rule.test.ts || c=$?; echo "exit $c"; if [ $c = 124 ]; then echo '✖ RULE_NONE and RULE_BACK (rule.test.ts) did not end on these sources and were stopped after 180 s (180000ms)'; fi; exit $c
       - if: always()
         run: SHARD=0/1 node --import tsx/esm --test --test-timeout=180000 --test-reporter=spec src/lean/saver/e2e/ended.test.ts src/lean/saver/e2e/work.test.ts src/lean/saver/after.test.ts
