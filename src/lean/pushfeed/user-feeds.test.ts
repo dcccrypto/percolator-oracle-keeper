@@ -746,6 +746,40 @@ test("twenty wakes that stay unreadable cost at most 2,500 reads in the hour the
   assert.ok(reads >= 20 && reads <= 2_500, `${reads}`);
 });
 
+test("a wake whose read failed once in another way keeps its turn, however many new ones come meanwhile", async () => {
+  const s = await asleep(), mine = s.wake(), seen: string[] = [], tx = s.chain.getTransaction.bind(s.chain); let shed = true;
+  for (let i = 0; i < 30; i++) s.stranger();
+  s.chain.getTransaction = (async (sig: string, o: never) => { seen.push(sig); if (sig === mine && shed) { shed = false; throw new Error("429"); } return tx(sig, o); }) as never;
+  await s.uf.poll(); assert.equal(seen.indexOf(mine), 1, "the scene: the second read, and it fails"); for (let i = 0; i < 30; i++) s.stranger();
+  seen.length = 0; await s.uf.poll(); assert.equal(seen.indexOf(mine), 1, `${seen.indexOf(mine)}`); assert.deepEqual(feeds(s.uf), [s.e.f]);
+});
+
+test("with web3.js itself: an answer that it refuses while it builds the transaction is about that one too, and it rests", async () => {
+  const k = () => Keypair.generate().publicKey.toBase58(), whole = () => ({ computeUnitLimit: null, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null });
+  const spoilt: [string, (message: any) => void][] = [
+    ["a key that is not base58", (m) => { m.accountKeys[1] = "0OIl"; }],
+    ["a key of the wrong length", (m) => { m.accountKeys[1] = "11"; }],
+    ["instruction data that is not base58", (m) => { m.instructions = [{ programIdIndex: 1, accounts: [], data: "0OIl" }]; }],
+    ["a version 1 answer without its config", (m) => { delete m.transactionConfig; }],
+  ];
+  for (const [what, spoil] of spoilt) {
+    const s = await asleep(), seen: string[] = [], odd = new Set<string>(), admins = new Set<string>();
+    const node = new Connection("http://node.invalid", { fetch: (async (_: unknown, init: { body: string }) => {
+      const j = JSON.parse(init.body), [sig] = j.params; seen.push(sig);
+      const message = { accountKeys: [admins.has(sig) ? ADMIN.toBase58() : k(), k()], header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 1 }, instructions: [], recentBlockhash: k(), transactionConfig: whole() };
+      if (odd.has(sig)) spoil(message);
+      const result = { slot: 9, blockTime: T0, version: 1, meta: { err: null, fee: 5_000, preBalances: [], postBalances: [] }, transaction: { signatures: [sig], message } };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }), { headers: { "content-type": "application/json" } });
+    }) as never });
+    s.chain.getTransaction = ((sig: string, o: { commitment: "confirmed"; maxSupportedTransactionVersion: number }) => node.getTransaction(sig, o)) as never;
+    const bad = s.stranger(); odd.add(bad);
+    for (let i = 0; i < 5; i++) await s.uf.poll();
+    assert.equal(seen.length, 2, `${what}: asked twice, then it rests`);
+    const mine = s.wake(); admins.add(mine); const newer = s.stranger(); odd.add(newer); seen.length = 0; s.clock.sec += 30; await s.uf.poll();
+    assert.deepEqual(feeds(s.uf), [s.e.f], `${what}: ${seen.length} reads ${s.logs.at(-1)}`);
+  }
+});
+
 test("with web3.js itself: the node's error for a newer version lets that one go, and a version 1 transaction is read with its signers", async () => {
   const s = await asleep(), mine = s.wake(), high = s.stranger(), seen: string[] = [], k = () => Keypair.generate().publicKey.toBase58();
   const node = new Connection("http://node.invalid", { fetch: (async (_: unknown, init: { body: string }) => {
