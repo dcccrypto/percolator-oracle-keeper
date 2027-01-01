@@ -644,10 +644,91 @@ test("with web3.js itself: however many answers cannot be read, the root admin's
 test("an answer that could not be read is asked for again, and one that failed in another way does not come first the next time", async () => {
   const s = await asleep(), odd = new Set<string>(), node = real(s, odd), mine = node.admins(); odd.add(mine);
   await s.uf.poll(); await s.uf.poll(); assert.deepEqual(node.seen, [mine, mine]); assert.deepEqual(feeds(s.uf), []);
-  odd.clear(); await s.uf.poll(); assert.deepEqual(feeds(s.uf), [s.e.f], "nothing was let go");
-  const t = await asleep(), good = t.wake(), broken = t.stranger(), seen: string[] = [], tx = t.chain.getTransaction.bind(t.chain);
-  t.chain.getTransaction = (async (sig: string, o: never) => { seen.push(sig); if (sig === broken) throw new Error("Non-base58 character"); return tx(sig, o); }) as never;
-  await t.uf.poll(); assert.deepEqual(seen, [broken]); await t.uf.poll(); assert.deepEqual(seen.slice(1, 2), [good]); assert.deepEqual(feeds(t.uf), [t.e.f]);
+  odd.clear(); s.clock.sec += 30; await s.uf.poll(); assert.deepEqual(feeds(s.uf), [s.e.f], "nothing was let go");
+});
+
+/** from the next poll on a wake's read can be made to fail: `struct` = an answer that cannot be read, `other` = any other failure */
+async function faulty() {
+  const s = await asleep(), fails = new Map<string, "struct" | "other" | "none">(), seen: string[] = [], base = s.chain.getTransaction.bind(s.chain);
+  const node = { after: Infinity, asked: 0 }; // how many reads the node answers in one poll
+  s.chain.getTransaction = (async (sig: string, o?: { maxSupportedTransactionVersion: number }) => {
+    seen.push(sig); const how = fails.get(sig);
+    if (++node.asked > node.after || how === "other") throw new Error("429 Too Many Requests");
+    if (how === "struct") throw Object.assign(new Error("At path: result"), { name: "StructError" });
+    if (how === "none") return null;
+    return base(sig, o);
+  }) as never;
+  /** one round, and what it asked for */
+  const round = async () => { const n = seen.length; node.asked = 0; await s.uf.poll(); return seen.slice(n); };
+  const many = (n: number) => Array.from({ length: n }, () => s.stranger());
+  return { ...s, fails, node, round, many };
+}
+
+test("a wake whose read failed once keeps its place among the others, while new wakes arrive and the node refuses after ten reads in every round", async () => {
+  const s = await faulty(), mine = s.wake(); s.fails.set(mine, "other");
+  await s.round(); s.fails.clear(); s.node.after = 10;
+  s.many(12); const got = await s.round();
+  assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
+});
+
+test("when no answer is unreadable, the newest and the oldest are asked for in turn up to the first failed read, whatever reads fail", async () => {
+  for (let world = 1; world <= 20; world++) {
+    let x = world * 7919; const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const s = await faulty(), waiting: string[] = []; // oldest first
+    const failing = rnd() * 0.3;
+    for (let n = 0; n < 12; n++) {
+      for (const sig of s.many(Math.floor(rnd() * 25))) { waiting.push(sig); if (rnd() < 0.1) s.fails.set(sig, "none"); }
+      for (const sig of waiting) if (s.fails.get(sig) !== "none") { if (rnd() < failing) s.fails.set(sig, "other"); else s.fails.delete(sig); }
+      const order = [...waiting].reverse(), want: string[] = [];
+      while (order.length && want.length < 20) { want.push(order.shift()!); if (order.length) want.push(order.pop()!); }
+      const stop = want.findIndex((sig) => s.fails.get(sig) === "other"), asked = stop < 0 ? want : want.slice(0, stop + 1);
+      assert.deepEqual(await s.round(), asked, `world ${world}, round ${n}`);
+      for (const sig of stop < 0 ? asked : asked.slice(0, -1)) if (!s.fails.has(sig)) waiting.splice(waiting.indexOf(sig), 1);
+    }
+  }
+});
+
+test("a wake whose answer could not be read twice in a row is not asked for again until 30 s have passed", async () => {
+  const s = await faulty(), mine = s.wake(); s.fails.set(mine, "struct");
+  assert.deepEqual(await s.round(), [mine]); assert.deepEqual(await s.round(), [mine], "once more at once");
+  assert.deepEqual(await s.round(), []); s.clock.sec += 29; assert.deepEqual(await s.round(), []);
+  s.clock.sec += 1; assert.deepEqual(await s.round(), [mine]); assert.deepEqual(await s.round(), [], "and rests again");
+  s.fails.clear(); s.clock.sec += 30; await s.round(); assert.deepEqual(feeds(s.uf), [s.e.f]);
+});
+
+test("a wake whose answer could not be read once is asked for in the next round, before those that have been unreadable for longer", async () => {
+  const s = await faulty(), bad = s.many(60); for (const sig of bad) s.fails.set(sig, "struct");
+  for (let i = 0; i < 8; i++) await s.round(); s.clock.sec += 30;
+  const mine = s.wake(); s.fails.set(mine, "struct"); s.many(20); await s.round(); s.fails.delete(mine);
+  s.many(20); const got = await s.round();
+  assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
+});
+
+test("the two reads for wakes that could not be read come after the newest and the oldest of the others", async () => {
+  const s = await faulty(), bad = s.many(2); for (const sig of bad) s.fails.set(sig, "struct");
+  await s.round(); const more = s.many(30), got = await s.round();
+  assert.deepEqual(got.slice(0, 4), [more[29], more[0], ...got.slice(2, 4)]); assert.deepEqual(got.slice(2, 4).sort(), [...bad].sort()); assert.equal(got.length, 20);
+});
+
+test("a wake that could not be read and then fails in another way is back at its own place", async () => {
+  const s = await faulty(), mine = s.wake(); s.fails.set(mine, "struct"); await s.round();
+  s.fails.set(mine, "other"); await s.round(); s.fails.clear(); s.node.after = 10;
+  s.many(12); const got = await s.round();
+  assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
+});
+
+test("wakes that could not be read and then are not served do not keep another from the kept reads", async () => {
+  const s = await faulty(), gone = s.many(2); for (const sig of gone) s.fails.set(sig, "struct");
+  await s.round(); for (const sig of gone) s.fails.set(sig, "none");
+  const mine = s.wake(); s.fails.set(mine, "struct"); s.many(20); await s.round(); s.fails.delete(mine);
+  let rounds = 0; while (!feeds(s.uf).length && rounds < 5) { rounds++; s.many(20); await s.round(); }
+  assert.deepEqual(feeds(s.uf), [s.e.f], `${rounds} rounds`);
+});
+
+test("twenty wakes that stay unreadable cost at most 2,500 reads in the hour they live", async () => {
+  const s = await faulty(), bad = s.many(20); for (const sig of bad) s.fails.set(sig, "struct");
+  let reads = 0; for (let i = 0; i < 1_200; i++) { reads += (await s.round()).length; s.clock.sec += 3; }
+  assert.ok(reads >= 20 && reads <= 2_500, `${reads}`);
 });
 
 test("with web3.js itself: the node's error for a newer version lets that one go, and a version 1 transaction is read with its signers", async () => {
