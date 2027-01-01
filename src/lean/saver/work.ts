@@ -93,19 +93,19 @@ export function due(x: Pool, percolator: PublicKey, dex: PublicKey, slot: bigint
     if (far && !wait) { const room = feed.room ?? 0n, d = feed.target - m.markPrice; step = d > room ? room : d < -room ? -room : d; }
   }
   const priced = !!quote && m.status === STATUS.ACTIVE && (!isUserMarket(m) || quote.age <= PUSH_LIFE), /** ops 22 and 23 */ takes = priced && !!price, held = lp ? sizeOf(lp, m) : 0n, one = new Map([[m.key, m]]);
-  const pairs = takes && two > 0n && sized.some((s) => s.size > 0n) && sized.some((s) => s.size < 0n);
+  const pairs = takes && two > 0n && sized.some((s) => s.size > 0n) && sized.some((s) => s.size < 0n), /** op 23 goes before those who are well: each request puts the next look off, and it cuts what the pool can not pay */ first = pairs && late(`two:${m.key}`) < 3 * LATE;
 
   for (const s of all) {
     const now = standing(s.p, m, price), own = s.p === lp, size = sizeOf(s.p, m); if (now === null) continue;
     // op 22 does nothing for him now, but after our next mark it does: both in one transaction, so that no slot goes by in between
     const /** (on the last day it waits for nobody, so he is asked for like one whose mark is near) */ idle = waits(s.p, m, price) && !last, then = { ...m, markPrice: m.markPrice + step }, p = { ...s.p, capital: s.p.capital + (size * step) / P }, next = !own && step !== 0n && (now >= 1_000 || idle) && !waits(p, then, price) ? standing(p, then, price)! : 1_000, soon = next < 1_000, at = soon ? next : now;
     if (at >= 1_000) { // he is well. From a day after the end of his pool on he is closed all the same, and those who win while the mark follows go first: the pool pays them
-      if (last && feed && !own && takes && lp && size !== 0n) { const /** (an id of its own: how often he was asked for in vain says nothing about the time when he is under his line) */ id = `end:${s.p.key}`, tried = late(id), wins = behind(m, feed) && feed.price > m.markPrice === size > 0n; add("under", s.p.key, size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { id, seat: seatOf(s), sure: false, worth: worth(size) / (wins ? 1n : 8n) + 1n, text: `end ${x.name} ${s.p.key.slice(0, 6)}`, ...(tried >= VAIN_SLOTS ? { vain: true } : {}), ...(tried >= END_SLOTS ? { every: END_ASK } : {}) }); }
+      if (last && feed && !own && takes && lp && size !== 0n && !first) { const /** (an id of its own: how often he was asked for in vain says nothing about the time when he is under his line) */ id = `end:${s.p.key}`, tried = late(id), wins = behind(m, feed) && feed.price > m.markPrice === size > 0n; add("under", s.p.key, size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { id, seat: seatOf(s), sure: false, worth: worth(size) / (wins ? 1n : 8n) + 1n, text: `end ${x.name} ${s.p.key.slice(0, 6)}`, ...(tried >= VAIN_SLOTS ? { vain: true } : {}), ...(tried >= END_SLOTS ? { every: END_ASK } : {}) }); }
       continue;
     }
     const c = check(s.p, one, slot), dead = now < 1_000 && c.state === "broke" && !c.risk[0]?.stale;
     // when a side is too large, op 23 goes first: closing a seat of the other side makes the pool hold still more
-    if (!own && takes && lp && !(pairs && held !== 0n && size > 0n === held > 0n && late(`two:${m.key}`) < 3 * LATE)) add("under", s.p.key, idle && !soon ? size / 8n : size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950, ...(soon ? { first: move } : idle ? { id: `wait:${s.p.key}`, sure: false, every: ASK_SLOTS } : {}) });
+    if (!own && takes && lp && !(first && held !== 0n && size > 0n === held > 0n)) add("under", s.p.key, idle && !soon ? size / 8n : size, () => [closeUnder(keys, { ...account, seats: [seatOf(s)] })], { seat: seatOf(s), sure: at < 950, ...(soon ? { first: move } : idle ? { id: `wait:${s.p.key}`, sure: false, every: ASK_SLOTS } : {}) });
     if (dead && (own || !takes || late(`under:${s.p.key}`) >= LATE)) add("broke", s.p.key, size, () => [liquidatePortfolio(percolator, { dex, portfolio: keyOf(s.p.key), markets: marketsOf(s.p).map((y) => y.market) })]);
   }
   if (!b || !lp || !priced) return out;
