@@ -180,7 +180,7 @@ test("a creator without a token account and under five dollars of fees: it is sa
   assert.ok(w.logs.some((x) => x.includes(a.k) && x.includes("from $5 on")), w.logs.join("\n"));
   a.fees = 5n * D; assert.ok((await w.round()).sent.has(a.k));
 });
-for (const [perMin, slow, how] of [[30, 0, "a round has four looks"], [6_000, 3_500, "each refusal takes three and a half seconds"]] as const) test(`25 markets, the token account of the first one is refused, and ${how}: the other 24 are paid within five rounds`, async () => {
+for (const [perMin, slow, how] of [[30, 0, "a round has four looks"], [6_000, 4_000, "each refusal takes four seconds"]] as const) test(`25 markets, the token account of the first one is refused, and ${how}: the other 24 are paid within five rounds`, async () => {
   const w = await world(25); w.h.o.perMin = perMin; w.far.slow = slow; for (const m of w.l) m.fees = 9n * D; const bad = w.l[0]!; w.far.refuse.add(usual(bad.creator));
   for (let n = 0; n < 5; n++) await w.round();
   assert.deepEqual(w.l.filter((m) => m !== bad && m.fees).map((m) => m.k), []); assert.ok(bad.fees > 0n);
