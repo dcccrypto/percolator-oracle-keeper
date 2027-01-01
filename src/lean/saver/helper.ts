@@ -29,7 +29,7 @@ import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 /** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
-const DOLLAR = 1_000_000n, /** so many looks at the token accounts of up to 25 markets are made in a round of payouts: one that is refused among 25 is found with 11 */ LOOKS = 16, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
+const DOLLAR = 1_000_000n, /** the looks at the token accounts of up to 25 markets in a round of payouts end after so many, a seventh of the requests of a minute, or after so long: a round that takes a minute has this worker replaced (STUCK_MS). One that is refused among 25 is found with 11, in one round or in two */ LOOKS = 16, LOOKS_MS = 20_000, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
 export class Helper extends Saver {
@@ -105,7 +105,7 @@ export class Helper extends Saver {
       const has = await read(ways.flatMap((w) => w.to.map((x) => x.at)), no); for (const [k] of due) this.odd.delete(k); // (answered: the node shows their accounts)
       // the creator's usual account can be somebody else's by now, or frozen: then their further ones are read
       const spoilt = ways.filter((w) => { const a = has.get(w.to[1].at.toBase58()) ?? null; return !nothingThere(a) && !takes(a, w.c.quoteMint, w.r.creator); });
-      const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at), no).catch((e) => { if (refused(e) || inner(e)) { if (due.length > 1) throw e; this.odd.add(due[0][0]); } return null; }) : has; // (refused with others: thrown on, so that the split finds the one; refused alone: that one is asked for by itself from now on)
+      const others = new Map(await Promise.all(spoilt.map(async (w) => [w.k, await further(payer.publicKey, w.r.creator)] as const))), there = spoilt.length ? await read([...others.values()].flat().map((x) => x.at), no).catch(() => null) : has;
       // (they could not be read: those markets wait for the next round, the others are paid)
       const found = ways.flatMap((w) => {
         const { k, pool, r, c, to } = w, got = to.map((x) => has.get(x.at.toBase58()) ?? null);
@@ -118,12 +118,12 @@ export class Helper extends Saver {
       return found;
     };
     // A look whose request the node refuses, or answers with -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone: that one waits, and is asked for by itself from now on (`odd`). Inside a split, and for those, the first -32603 is a refusal: they must not wait four seconds each. Any other error is not split.
-    // The protocol's token account is in every look: when a look is refused before any was answered it is asked for by itself, and while the node does not show that one nobody can be paid and nothing is split. And a round has LOOKS looks: who is not reached keeps the turn
-    const plans: Awaited<ReturnType<typeof look>> = []; let looks = 0, /** does the node show the protocol's account? Any look that is answered says so */ common: Promise<boolean> | undefined;
+    // The protocol's token account is in every look: when a look is refused before any was answered it is asked for by itself, and while the node does not show that one nobody can be paid and nothing is split. And a round has no more than `most` looks: who is not reached keeps the turn
+    const plans: Awaited<ReturnType<typeof look>> = [], began = this.now, most = Math.max(4, Math.min(LOOKS, Math.floor(this.o.perMin / 7))); let looks = 0, /** does the node show the protocol's account? Any look that is answered says so */ common: Promise<boolean> | undefined;
     const shared = async (): Promise<boolean> => { const l = [...cfgs.values()].flatMap((c) => (c ? [getAssociatedTokenAddressSync(c.quoteMint, c.protocolOwner, true)] : [])); try { await read(l, (e) => refused(e) || inner(e)); return true; } catch (e) { if (!refused(e) && !inner(e)) throw e; this.say("pays", "FEES wait: the node does not show the protocol's token account"); return false; } };
     /** false: enough for this round */
     const piece = async (due: typeof line, quick: boolean): Promise<boolean> => {
-      if (!due.length) return true; if (looks++ >= LOOKS) return false; let saw = false;
+      if (!due.length) return true; if (looks++ >= most || this.now - began >= LOOKS_MS) return false; let saw = false;
       try { plans.push(...(await look(due, (e) => { saw ||= inner(e); return refused(e) || (quick && inner(e)); }))); common = Promise.resolve(true); return true; } catch (e) {
         if (!saw && !refused(e)) throw e; if (!(await (common ??= shared()))) return false;
         if (due.length > 1) { const n = Math.ceil(due.length / 2); return (await piece(due.slice(0, n), true)) && piece(due.slice(n), true); }
