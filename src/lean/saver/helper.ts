@@ -29,13 +29,14 @@ import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 /** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
+/** of the markets whose token account the node refuses one is asked for again so often, and the next at once when that one is shown again */ const ODD_MS = 60_000;
 const DOLLAR = 1_000_000n, /** the looks at the token accounts of the markets of a round of payouts end after so many (a seventh of the requests of a minute, four at the least), or when no further one may begin, after so long: a round that takes a minute has this worker replaced (STUCK_MS). One that is refused among 25 is found with 11, in one round or in several */ LOOKS = 16, LOOKS_MS = 20_000, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
 export class Helper extends Saver {
   /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, how many that are, and since when the list has fewer or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; /** so many nodes further on is one that shows what ours leaves out; 0: none */ onward = 0; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
   /** for the places of a round of payouts: when a market's payout was last sent, or could not be made up. It is forgotten when its fees no longer wait */ private readonly unpaid = new Map<string, number>(); /** the same, and kept when they were paid */ private readonly had = new Map<string, number>(); /** since when a market's fees wait; forgotten when they do not */ private readonly since = new Map<string, number>();
-  /** markets whose token account the node refused when they were looked at with others: each is asked for by itself, beside the others, until it is answered or has no fees waiting */ private readonly odd = new Set<string>();
+  /** markets whose token account the node refused when they were looked at with others: each is asked for by itself, beside the others, until it is answered or has no fees waiting */ private readonly odd = new Set<string>(); /** when one of them was asked for last */ private oddMs = -Infinity;
   /** the pieces of a refused look that no round has looked at yet. The next round takes them up: one that began with all 25 again would, with few looks, never come to the one */ private parts: string[][] = [];
 
   /** every launched market, not only those with positions */
@@ -101,7 +102,9 @@ export class Helper extends Saver {
     const ready = [...waits].filter(([k, { slot }]) => slot >= (this.due.get(`pay:${k}`)?.sent ?? -Infinity) + SEEN_SLOTS && shown(k));
     // 25 places in a round, and who can not be paid by what we see here takes none of them. In the line by how long each waits: since its fees began to wait, or since its last place if that was later, paid or not (of two of the same moment first who had no place since, then the larger one). So who comes later stands behind, also one that was paid long ago.
     // The first 25 of it are looked at in every round, and one leaves the front when it is sent: so each has its turn after (markets / payouts sent a round) rounds at the latest. More are looked at while there are places and somebody is left who was not tried in vain, those first
-    const placed = (k: string) => this.had.get(k) ?? -1, turn = (k: string) => Math.max(placed(k), this.since.get(k)!), was = (k: string) => Number(placed(k) >= this.since.get(k)!), line = ready.sort(([k, a], [l, b]) => turn(k) - turn(l) || was(k) - was(l) || Number(b.pool.m.rewardAccrued - a.pool.m.rewardAccrued)), vain = (k: string) => Number(this.unpaid.has(k)); line.push(...line.splice(25).sort(([k], [l]) => vain(k) - vain(l))); if (!line.length) return;
+    const placed = (k: string) => this.had.get(k) ?? -1, turn = (k: string) => Math.max(placed(k), this.since.get(k)!), was = (k: string) => Number(placed(k) >= this.since.get(k)!), line = ready.sort(([k, a], [l, b]) => turn(k) - turn(l) || was(k) - was(l) || Number(b.pool.m.rewardAccrued - a.pool.m.rewardAccrued)), vain = (k: string) => Number(this.unpaid.has(k)); line.push(...line.splice(25).sort(([k], [l]) => vain(k) - vain(l))); if (!line.length) return; const at = new Map(line.map(([k], i) => [k, i]));
+    // (who is known to be refused stands behind all others and takes the place of none)
+    const alone = line.filter(([k]) => this.odd.has(k)).sort(([k], [l]) => placed(k) - placed(l)); line.splice(0, line.length, ...line.filter(([k]) => !this.odd.has(k)));
     // (in pieces that one request holds beside the clock: with 25 creators whose usual account is gone there are a hundred further ones)
     const read = async (keys: PublicKey[], no?: (e: unknown) => boolean) => { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, { data: Buffer; owner: PublicKey } | null>(); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1), undefined, no)).of) of.set(k, a); return of; };
     const look = async (due: typeof line, no: (e: unknown) => boolean) => {
@@ -122,21 +125,21 @@ export class Helper extends Saver {
       for (const [k] of due) if (!found.some((p) => p.k === k)) this.place(k);
       return found;
     };
-    // A look whose request the node refuses, or answers with -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone: that one waits, and is asked for by itself from now on (`odd`). Inside a split, and for those, the first -32603 is a refusal: they must not wait four seconds each. Any other error is not split.
+    // A look whose request the node refuses, or answers with -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone: that one waits behind all others, and from now on is asked for by itself (`odd`): one of them each ODD_MS, who was asked for longest ago, and the next at once when it is shown again. Inside a split, and for those, the first -32603 is a refusal: they must not wait four seconds each. Any other error is not split.
     // The protocol's token account is in every look: when a look is refused before any was answered it is asked for by itself, and while the node does not show that one nobody can be paid and nothing is split.
-    // And a round has no more than `most` looks. They are taken in this order: the first 25 of the line, the pieces of earlier rounds, those that are asked for alone, then the halves of this round. What of the halves is not reached is kept (`parts`)
+    // And a round has no more than `most` looks. They are taken in this order: the first 25 of the line, the pieces of earlier rounds, the halves of this round, more of the line, then one of those that are asked for alone. What of the halves is not reached is kept (`parts`)
     type Piece = { due: typeof line; /** a half of a refused look */ split: boolean; /** asked for by itself */ alone?: boolean };
-    const plans: Awaited<ReturnType<typeof look>> = [], began = this.now, most = Math.max(4, Math.min(LOOKS, Math.floor(this.o.perMin / 7))), at = new Map(line.map(([k], i) => [k, i])), held = new Set(this.parts.flat()); let looks = 0, /** does the node show the protocol's account? Any look that is answered says so */ common: Promise<boolean> | undefined;
+    const plans: Awaited<ReturnType<typeof look>> = [], began = this.now, most = Math.max(4, Math.min(LOOKS, Math.floor(this.o.perMin / 7))), where = new Map(line.map((x) => [x[0], x])), held = new Set(this.parts.flat()); let looks = 0, /** does the node show the protocol's account? Any look that is answered says so */ common: Promise<boolean> | undefined;
     const shared = async (): Promise<boolean> => { const l = [...cfgs.values()].flatMap((c) => (c ? [getAssociatedTokenAddressSync(c.quoteMint, c.protocolOwner, true)] : [])); try { await read(l, (e) => refused(e) || inner(e)); return true; } catch (e) { if (!refused(e) && !inner(e)) throw e; this.say("pays", "FEES wait: the node does not show the protocol's token account"); return false; } };
-    const queue: Piece[] = [], add = (i: number, between: Piece[] = []) => { const l = line.slice(i, i + 25).filter(([k]) => !held.has(k)); queue.push({ due: l.filter(([k]) => !this.odd.has(k)), split: false }, ...between, ...l.filter(([k]) => this.odd.has(k)).map((x) => ({ due: [x], split: false, alone: true }))); };
-    add(0, this.parts.map((g) => ({ due: g.flatMap((k) => (at.has(k) ? [line[at.get(k)!]!] : [])), split: true }))); this.parts = [];
+    const queue: Piece[] = [], add = (i: number, between: Piece[] = []) => { const l = line.slice(i, i + 25).filter(([k]) => !held.has(k)); queue.push({ due: l, split: false }, ...between); };
+    add(0, this.parts.map((g) => ({ due: g.flatMap((k) => where.get(k) ? [where.get(k)!] : []), split: true }))); this.parts = [];
     try {
       for (let from = 0; ; ) {
-        if (!queue.length) { from += 25; if (plans.length >= 25 || from >= line.length || this.unpaid.has(line[from]![0])) break; add(from); continue; }
+        if (!queue.length) { from += 25; if (plans.length >= 25 || from >= line.length || this.unpaid.has(line[from]![0])) { if (!alone.length || this.now - this.oddMs < ODD_MS) break; queue.push({ due: [alone.shift()!], split: false, alone: true }); continue; } add(from); continue; }
         if (!queue[0]!.due.length) { queue.shift(); continue; }
         if (looks >= most || this.now - began >= LOOKS_MS) break;
-        const p = queue.shift()!, { due } = p; looks++; let saw = false;
-        try { plans.push(...(await look(due, (e) => { saw ||= inner(e); return refused(e) || ((p.split || !!p.alone) && inner(e)); }))); common = Promise.resolve(true); } catch (e) {
+        const p = queue.shift()!, { due } = p; looks++; let saw = false; if (p.alone) this.oddMs = this.now;
+        try { plans.push(...(await look(due, (e) => { saw ||= inner(e); return refused(e) || ((p.split || !!p.alone) && inner(e)); }))); common = Promise.resolve(true); if (p.alone) this.oddMs = -Infinity; } catch (e) {
           if (!saw && !refused(e)) { // (no answer: the next round begins with another one)
             if (p.split) queue.push(p); else if (p.alone) this.place(due[0]![0]); if (!from && !plans.length) throw e; this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break;
           }
