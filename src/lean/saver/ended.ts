@@ -33,12 +33,12 @@ export class Rule {
   /** asks, when it is time to: one request, and one more for a file that it has not read. Called only while a pool is a day past its end, and nobody waits for it: a node that does not show the program is not to hold up a round */
   async learn(): Promise<void> {
     const { clock } = this.nodes; const at = clock.now(); if (at < this.nextMs) return; this.nextMs = Infinity; const was = this.on, is = await this.isNext().catch(() => null);
-    if (is !== null) { this.knownMs = clock.now(); this.shownMs = is ? clock.now() : -Infinity; if (is !== was) this.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); } this.nextMs = at + RULE_MS;
+    if (is === undefined) this.shownMs = -Infinity; if (is !== null && is !== undefined) { this.knownMs = clock.now(); this.shownMs = is ? clock.now() : -Infinity; if (is !== was) this.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); } this.nextMs = at + RULE_MS;
   }
-  /** its header, and the whole file only when it was made live in another slot than the one read last */
-  private async isNext(): Promise<boolean> {
-    const key = PublicKey.findProgramAddressSync([this.program.toBuffer()], LOADER)[0], read = (length: number) => this.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } }).then((r) => { const d = r.value[0]?.data; if (!d || d.length < HEADER) throw new Error("no program data"); return Buffer.from(d); }), { ms: WAIT_MS, no: () => true });
-    const slot = (await read(HEADER)).readBigUInt64LE(4); if (this.build?.slot !== slot) { const all = await read(HEADER + NEXT_SIZE); if (all.readBigUInt64LE(4) !== slot) throw new Error("another program meanwhile"); this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER)).digest("hex") === NEXT }; } return this.build.is;
+  /** its header, and the whole file only when it was made live in another slot than the one read last. Undefined: the node answers, and shows no such account: then no seat is closed until it does. (No answer throws: then what was shown last counts on) */
+  private async isNext(): Promise<boolean | undefined> {
+    const key = PublicKey.findProgramAddressSync([this.program.toBuffer()], LOADER)[0], read = (length: number) => this.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } }).then((r) => { const d = r.value[0]?.data; return d && d.length >= HEADER ? Buffer.from(d) : null; }), { ms: WAIT_MS, no: () => true });
+    const head = await read(HEADER); if (!head) return undefined; const slot = head.readBigUInt64LE(4); if (this.build?.slot !== slot) { const all = await read(HEADER + NEXT_SIZE); if (!all) return undefined; if (all.readBigUInt64LE(4) !== slot) throw new Error("another program meanwhile"); this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER)).digest("hex") === NEXT }; } return this.build.is;
   }
 }
 

@@ -6,12 +6,14 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import bs58 from "bs58";
+import { readPortfolio } from "../../rewrite/core.js";
 import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import { LAST, test } from "../../rewrite/e2e/world.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { setHalt } from "../../rewrite/vendor/companions/feedrelay.js";
-import { closeUnder } from "../../rewrite/vendor/companions/orders.js";
+import { ALL, askClose, closeUnder } from "../../rewrite/vendor/companions/orders.js";
 import { deriveRcPda, lpWithdraw } from "../../rewrite/vendor/companions/risk.js";
 import { deriveDexVault, refreshPortfolio } from "../../rewrite/vendor/core2/index.js";
 import { endOf } from "../ended.js";
@@ -42,7 +44,8 @@ function takes(s: Sim, p: Pool): number | string | null | undefined {
 const crowd = (s: Sim, p: Pool, n: number, usd = (i: number) => 20 + 37 * i) => Array.from({ length: n }, (_, i) => s.sit(p, usd(i), i % 3 !== 2, 5_000));
 /** the two processes of one machine: one key, one node. `as`: another helper */
 const both = (s: Sim, h: Habit | Habit[] = {}, as: typeof Helper = Helper, perMin = 120) => { const n = [h].flat().map((x) => s.node(x)), payer = s.w.keeperKey; return { saver: s.saver(n, { perMin: 120, payer }), helper: s.saver(n, { perMin, payer, as }) }; };
-/** the helper of before: it knows no end */ class Off extends Helper {} Object.assign(Off.prototype, { closeNext: () => false, last: async () => undefined });
+const programData = (s: Sim) => PublicKey.findProgramAddressSync([s.w.ids.risk_controller.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0];
+/** the helper of before: it knows no end */ class Off extends Helper {} Object.assign(Off.prototype, { closeNext: () => false, last: () => undefined });
 
 test("ENDED_ALL nobody is closed before the end, nor on the day after it; from then on every seat is, and the creator gets the pool", T, async (c) => {
   const s = new Sim(5, LAST), p = await locked(s, "T0", 50_000), l = crowd(s, p, 12); both(s); says(s, p); await s.run(200); assert.equal(left(s, l), 12); await later(s, 6.99); await s.run(200); assert.equal(left(s, l), 12, "a quarter of an hour before the end"); assert.equal(takes(s, p), 1056);
@@ -66,6 +69,19 @@ for (const [name, h] of [["a node that is 35 slots behind", { lag: 35 }], ["a no
 test("ENDED_HOMES the helpers of two homes beside each other, and one that starts with nothing when another was stopped in the middle", T, async (c) => {
   const s = new Sim(9, LAST), p = await locked(s, "T0", 100_000), l = crowd(s, p, 60, () => 20), a = both(s); s.saver([s.node()], { as: Helper }); await s.run(60); says(s, p); await later(s, 8.02); await s.run(1_500, () => left(s, l) < 40); for (const x of s.savers) s.kill(x.is); const at = left(s, l); assert.ok(at > 0 && at < 60, `${at}`); void a; await s.run(100); assert.equal(left(s, l), at);
   s.saver([s.node()], { as: Helper }); s.saver([s.node()], { as: Helper }); const n = await s.run(1_500, () => !left(s, l)); c.diagnostic(`${at} were left, closed ${n} slots later`); assert.equal(left(s, l), 0);
+});
+for (const how of ["both run", "one is stopped in the middle", "one sees the chain 35 slots late", "both are stopped in the middle"]) test(`ENDED_TWO the helpers of two places, each with its own key and node, on the same ended pools, ${how}`, T, async (c) => {
+  const scene = async (two: boolean) => {
+    const s = new Sim(25, LAST), ps = [await locked(s, "T0", 100_000), await locked(s, "T1", 50_000)], l = ps.flatMap((p, i) => crowd(s, p, i ? 20 : 60, (k) => 20 + 7 * (k % 9))), h = [s.saver([s.node()], { perMin: 120, as: Helper })]; if (two) h.push(s.saver([s.node(how.startsWith("one sees") ? { lag: 35 } : {})], { perMin: 120, as: Helper, payer: Keypair.generate() }));
+    await s.run(60); for (const p of ps) says(s, p); await later(s, 8.02); const was = l.map((x) => s.money(x)), b = ps.map((p) => buf(s, p)), from = s.w.landed.length, sent = asked(s), sol = s.savers.map((x) => x.paid().sol); let n = 0;
+    if (two && how.includes("stopped")) { n = await s.run(1_500, () => left(s, l) < 50); s.kill(h[0]!); if (how.startsWith("both")) s.kill(h[1]!); } const at = left(s, l);
+    if (two && how.startsWith("both are")) { await s.run(60); const o = outsider(s), then = left(s, l); await later(s, 0.01); const x = await o(); await later(s, 0.04); const y = await o(); assert.equal(left(s, l), then); assert.ok(x.code >= 1 && x.x.length >= 1, "the alarm within a quarter of an hour"); assert.equal(y.code, 2); return { n, at, sent: 0, failed: 0, sol: 0 }; }
+    n += await s.run(1_500, () => !left(s, l)); await s.run(40); assert.equal(left(s, l), 0); ps.forEach((p, i) => { assert.equal(buf(s, p), b[i]); assert.equal(takes(s, p), "paid"); });
+    l.forEach((x, i) => { const usd = 20 + 7 * ((i < 60 ? i : i - 60) % 9), less = was[i]! - s.money(x); assert.ok(less <= usd * 0.0115 + 0.01, `seat ${i} of $${usd} lost $${less}`); });
+    return { n, at, sent: asked(s) - sent, failed: s.w.landed.slice(from).filter((x) => !x.ok).length, sol: s.savers.reduce((a, x, i) => a + x.paid().sol - sol[i]!, 0) };
+  }, two = await scene(true); if (how.startsWith("both are")) return c.diagnostic(`${two.at} of 80 were open when both were stopped: the outsider said 1, then 2`);
+  const one = await scene(false); c.diagnostic(`one alone: ${one.n} slots, ${one.sent} closes sent, ${one.failed} failed, ${one.sol.toFixed(6)} SOL; two: ${two.n} slots, ${two.sent} sent, ${two.failed} failed, ${two.sol.toFixed(6)} SOL`);
+  assert.ok(two.n <= one.n * 1.1 + 30, "two are no slower than one"); assert.equal(two.failed, 0, "a close that came second is no failure"); assert.ok(two.sol <= one.sol * 2.5 + 0.0002, `${two.sol} SOL`);
 });
 test("ENDED_FAR the price stays 3 % from the mark, on one side and then on the other: every seat is closed all the same, near the mark", T, async (c) => {
   const s = new Sim(14, LAST), p = await locked(s, "T0", 50_000), l = crowd(s, p, 12); says(s, p); await later(s, 8.02); let i = 0; const wob = (x: number) => { if (x % 3 === 0) s.price(p, mark(s, p) * (i++ % 2 ? 1.03 : 0.97)); }; wob(0); await s.run(3); s.each.push(wob); const was = l.map((x) => s.money(x)), b = buf(s, p); both(s); const n = await s.run(600, () => !left(s, l)); c.diagnostic(`all closed after ${n} slots`);
@@ -115,7 +131,7 @@ test("ENDED_REST what is left of such a market when its last seat is closed: uni
   await later(s, 8.02); await s.run(600, () => !left(s, l)); await s.run(300); const m = s.w.M(p.l.market); c.diagnostic(`fees ${fees(p)} and ${fees(q)}`); assert.equal(left(s, l), 0); assert.ok(fees(p) < 0.01, `${fees(p)}`); assert.ok(fees(q) > 0.01, "the other market's wait for a dollar"); assert.equal(m.rawBasisLong + m.rawBasisShort, 0n); assert.equal(takes(s, p), "paid");
 });
 const outsider = (s: Sim, node = s.node()) => { const o = new Outsider({ nodes: new Nodes([node], s.clock), pins: s.pins, log: () => undefined }); void o.run(new AbortController().signal); return async () => { await s.run(60); const v = o.verdict(), x = v.reasons.filter((y) => /can be closed/.test(y)); return { code: v.code, x }; }; };
-/** a node that does not show the program data */ const mute = (s: Sim) => { const pd = PublicKey.findProgramAddressSync([s.w.ids.risk_controller.toBuffer()], new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"))[0], n = s.node(), get = n.getMultipleAccountsInfoAndContext.bind(n); (n as any).getMultipleAccountsInfoAndContext = async (k: PublicKey[], o: any) => { const r = await get(k, o); return { ...r, value: r.value.map((x, i) => (k[i]!.equals(pd) ? null : x)) }; }; return n; };
+/** a node that does not show the program data */ const mute = (s: Sim) => { const pd = programData(s), n = s.node(), get = n.getMultipleAccountsInfoAndContext.bind(n); (n as any).getMultipleAccountsInfoAndContext = async (k: PublicKey[], o: any) => { const r = await get(k, o); return { ...r, value: r.value.map((x, i) => (k[i]!.equals(pd) ? null : x)) }; }; return n; };
 test("ENDED_TOLD nobody closes: the outsider says 1 five minutes after they can be closed and 2 after an hour, of that pool alone, and nothing more once its seats are closed", T, async (c) => {
   const s = new Sim(16, LAST), p = await locked(s, "T0", 50_000), q = await locked(s, "T1", 50_000), l = crowd(s, p, 3); crowd(s, q, 3); const told = outsider(s); says(s, p); await later(s, 7.99); assert.deepEqual((await told()).x, []); await later(s, 0.0105); assert.deepEqual((await told()).x, [], "within the first five minutes");
   await later(s, 0.01); const a = await told(); c.diagnostic(`${a.code}: ${a.x[0]}`); assert.equal(a.x.length, 1); assert.match(a.x[0]!, /^3 seat/); assert.ok(a.x[0]!.includes(p.l.market.toBase58().slice(0, 6))); assert.ok(a.code >= 1); await later(s, 0.04); const b = await told(); c.diagnostic(`${b.code}: ${b.x[0]}`); assert.equal(b.code, 2); assert.equal(b.x.length, 1); both(s); await s.run(600, () => !left(s, l)); assert.equal(left(s, l), 0); assert.deepEqual((await told()).x, []);
@@ -128,6 +144,28 @@ test("ENDED_TODAY on today's program nobody is asked for; when it is updated und
   live(LAST.risk_controller!); const n = await s.run(600, () => !left(s, l)); c.diagnostic(`all closed ${n} slots after the update`); assert.equal(left(s, l), 0); assert.equal(left(s, m), 6); assert.equal(takes(s, p), "paid");
   // the other pool: no price while its day goes by, so nobody is closed; then the program is put back and the price comes
   feed(q).live = false; await later(s, 1, false); await s.run(200); const was = asked(s); live(today); feed(q).live = true; s.price(q, 1); await s.run(200); const then = asked(s); await s.run(600); c.diagnostic(`asked for ${then - was} times in the first 200 slots after it was put back, ${asked(s) - then} in the next 600`); assert.equal(asked(s), then); assert.equal(left(s, m), 6);
+});
+for (const [how, perMin] of [["a node that shows no such account", 120], ["a node that gives no answer", 120], ["a node that gives no answer", 60]] as const) test(`ENDED_MUTE ${how} when it is asked which program is live, ${perMin} requests a minute: the rounds are as long as without the question, and owners of another market are served as soon`, T, async (c) => {
+  const scene = async (as: typeof Helper) => {
+    const s = new Sim(26, LAST); s.slotMs = [240, 240]; const p = await locked(s, "T0", 50_000), q = await locked(s, "Q", 50_000), own = Array.from({ length: 30 }, (_, i) => s.sit(q, 200, i % 2 === 0, 9_000)); s.sit(p, 50, true, 5_000); says(s, p); await later(s, 8.02);
+    const pd = programData(s); let asks = 0; const node = s.node({ also: (m, a) => { if (m !== "getMultipleAccounts" || a[0].length !== 1 || !a[0][0].equals(pd)) return undefined; asks++; return how.includes("no such") ? { context: { slot: s.w.slot }, value: [null] } : new Promise(() => undefined); } });
+    s.saver([node], { perMin: 120, payer: s.w.keeperKey }); const h = s.saver([node], { perMin, payer: s.w.keeperKey, as }).is[0] as any, round = h.round.bind(h), long: number[] = []; h.round = async () => { const t = s.t, wait = await round(); long.push(s.t - t + wait); return wait; }; await s.run(200); asks = 0; const t0 = s.t;
+    const when = own.map((_, i) => i * 67 + ((i * i * 13) % 31)), at = own.map(() => -1), from = s.w.slot; s.each.push((x) => own.forEach((y, j) => { if (x - from === when[j]) s.w.must([askClose(q.keys, { seat: y.seat, signer: y.kp.publicKey, qty: ALL })], [y.kp]); if (x - from > when[j]! && at[j]! < 0 && !s.open(y)) at[j] = x - from - when[j]!; })); await s.run(when.at(-1)! + 200);
+    const mean = (l: number[]) => l.reduce((a, b) => a + b, 0) / l.length; assert.ok(at.every((x) => x >= 0), "all are served"); return { mean: mean(at), most: Math.max(...at), round: mean(long) / 1_000, asks, per: (asks * 15_000) / (s.t - t0) };
+  }, a = await scene(Helper), b = await scene(Off); c.diagnostic(`with: a round ${a.round.toFixed(1)} s, owners wait ${a.mean.toFixed(1)} slots (${a.most} at the most), asked ${a.asks} times, ${a.per.toFixed(1)} in 15 s; without: ${b.round.toFixed(1)} s, ${b.mean.toFixed(1)} (${b.most})`);
+  assert.equal(b.asks, 0); assert.ok(a.asks > 0); assert.ok(a.per <= (how.includes("no such") ? 1.1 : 5), `${a.per} requests in fifteen seconds`); assert.ok(a.round <= b.round * 1.05 + 0.3, `${a.round} ${b.round}`); assert.ok(a.mean <= b.mean * 1.1 + 2, `${a.mean} ${b.mean}`);
+});
+for (const [perMin, lost] of [[120, false], [60, false], [120, true]] as const) test(`ENDED_GAIN somebody leaves an ended pool with a gain while three hundred others are closed, ${perMin} requests a minute${lost ? ", and no op 22 ever lands" : ""}: it can be paid as soon as without the closes`, T, async (c) => {
+  const scene = async (as: typeof Helper) => {
+    const s = new Sim(9301, LAST); s.slotMs = [240, 240]; const p = await locked(s, "W0", 200_000), him = s.sit(p, 500, true, 9_000), l = Array.from({ length: 300 }, (_, i) => s.sit(p, 30 + 10 * (i % 7), i % 2 === 0, 9_000)); says(s, p); await later(s, 7.99);
+    const node: any = s.node(), send = node.sendRawTransaction; node.sendRawTransaction = (raw: Buffer, o: unknown) => { const tx = Transaction.from(raw); return lost && tx.instructions.some((i) => i.programId.equals(s.w.ids.risk_controller) && i.data[0] === 22) ? Promise.resolve(bs58.encode(tx.signature!)) : send(raw, o); };
+    s.saver([node], { perMin: 120, payer: s.w.keeperKey }); s.saver([node], { perMin, payer: s.w.keeperKey, as }); await s.run(200); await later(s, 0.02, false); s.price(p, 1.2); const t0 = s.w.slot, owed = (d?: Buffer) => (d ? readPortfolio(him.pfl, d) : s.w.P(him.pfl)).legs.reduce((a, y) => a + y.posPnl, 0n); let out = -1, paid = -1, gain = 0n;
+    s.each.push((x) => {
+      if (out < 0) { if (x - t0 >= 4 && s.open(him)) s.w.fill(him, false, 100_000_000_000n, true, 1_200_000n); if (!s.open(him)) { out = x; gain = owed(); } return; }
+      if (paid < 0 && owed(s.w.would([refreshPortfolio(s.w.ids.percolator, { dex: s.w.dex.publicKey, portfolio: him.pfl, markets: [p.l.market] })])?.get(him.pfl.toBase58())) === 0n) paid = x;
+    });
+    await s.run(1_300, () => paid >= 0); assert.ok(gain > U, "the scene is not what it says"); return { wait: paid < 0 ? Infinity : paid - out, open: left(s, l) };
+  }, a = await scene(Helper), b = await scene(Off); c.diagnostic(`payable after ${a.wait} slots with the closes (${a.open} of 300 open), ${b.wait} without`); assert.ok(a.wait <= b.wait + 15, `${a.wait} ${b.wait}`);
 });
 for (const floor of [0, 300_000]) test(`ENDED_BESIDE the chain takes nothing under ${floor}: four ended pools whose seats the helper closes do not slow the saver's closes of another pool, with one key and one node`, T, async (c) => {
   const scene = async (as: typeof Helper) => { const s = new Sim(121, LAST), ps: Pool[] = []; for (let i = 0; i < 4; i++) ps.push(await locked(s, `T${i}`, 1_000)); const q = await locked(s, "V", 20_000), thin = Array.from({ length: 5 }, () => s.sit(q, 300, true, 2_300)), l = ps.flatMap((p) => Array.from({ length: 10 }, (_, i) => s.sit(p, i % 2 ? 36 : 40, i % 2 === 0, i % 2 ? 90_000 : 20_000))); for (const p of ps) says(s, p); await later(s, 8.02, false);
