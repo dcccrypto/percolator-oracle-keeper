@@ -9,6 +9,8 @@ M={
  "after":("src/lean/saver/work.ts","after: true, ...(tried","...(tried"),
  "late":("src/lean/saver/work.ts","after: true, ...(tried","...(tried >= 40 ? { after: true } : {}), ...(tried"),
  "first":("src/lean/saver/work.ts","size !== 0n && !first)","size !== 0n)"),
+ "reads":("src/lean/saver/saver.ts","r.slot < (well.get(r.p.key) ?? -Infinity) + LANDS ? EXTRA : 0","well.has(r.p.key) ? 1 : 0"),
+ "gap":("src/lean/saver/helper.ts","at - q.last <= APART","at - q.last <= QUIET"),
  "half":("src/lean/saver/work.ts","far = behind(m, price) && !last","far = behind(m, price)"),
 }
 if len(sys.argv)<2: print(*M)
