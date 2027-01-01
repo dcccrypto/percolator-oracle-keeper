@@ -25,7 +25,7 @@ export const DEVNET: Chain = { genesis: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxP
   percolator: key("4Az46WvF3DG3pDQjrGQtZcrxMPyrhdUd4BcJGjmwSjKa"), dex: key("5CuDemDHRmupGrFhA2D7M8zwcZLniwNw98qr1LqttuaU"), launcher: key("AcJrdUVAEEvxg7StF7LvyWf6ALH2wY7kKf7vkxR2T5Rt"),
   launcherCfgs: [key("39NwoYfAtSjFAYJafk91SggF1dYwRN9tTyjrKmYTds8M"), key("3Z2UsSpyPXrenvxhXkDVTxBFLopn8S4wS5wVmJd9SrYt")], feedRelay: key("4jFuWmjNRanhsMtB1bPUDXR6xJ51WfRpTd2EoV8su76f"), riskController: key("GGdBYP2u4xiA9Ukf2GyEY4x9j5uuxn47fJR6FKxhcx4z") } };
 const PUBLIC_NODE = "https://api.devnet.solana.com", PAGE = "page.html", SIG = /^[1-9A-HJ-NP-Za-km-z]{64,90}$/;
-/** between two requests: under 60 a minute, whatever is due */ const GAP_MS = Number(process.env.GAP ?? 1_050); /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: Number(process.env.KS ?? 24), helper: Number(process.env.KH ?? 55) };
+/** between two requests: under 120 a minute, whatever is due. Two a second is what the saver needs of its node (docs/lean-saver.md); saver and helper are paced for less than that together */ const GAP_MS = 525; /** what waited longer than this is dropped, by its places */ const WAIT_MS: Record<number, number> = { 1: 3_500, 2: 2_500 }; /** so many of them each may plan with; the rest is for the question before a send and for the purse */ const PER_MIN = { saver: 24, helper: 55 };
 /** the purse counts as empty below this: an account can not go under 0.00089 SOL, and a transaction costs about 0.000005 */ export const EMPTY = LAMPORTS_PER_SOL / 1_000;
 const LATER_MS = Number(process.env.KL ?? 35_000), MINUTE_MS = 60_000, HANG_MS = 10_000, TRIES = 5, PAGE_MS = 10_000, FIRST_MS = 20_000, SHOWN = 100;
 /** a cost per day is only said after so long: a few minutes say nothing about a day */ const DAY_AFTER_MS = 10 * MINUTE_MS;
@@ -52,13 +52,15 @@ export function nodeIn(folder: string): string {
 export const connect = (url: string): Connection => new Connection(url, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: ((i: any, init: any) => fetch(i, { ...init, redirect: "error", signal: AbortSignal.timeout(HANG_MS) })) as typeof fetch });
 
 /**
- * All that the kit asks of its node goes through one door, one request after the other, so a node that gives one place a second has nothing to refuse. Saver and helper have a line each and are served in turns: neither can take the other's places, and what one leaves the other has. In a line a transaction comes first, and after one a read that waits.
+ * All that the kit asks of its node goes through one door, one request after the other, so a node that gives two places a second has nothing to refuse. Saver and helper have a line each and are served in turns: neither can take the other's places, and what one leaves the other has. In a line a transaction comes first, and after one a read that waits.
  * Who asks gives up after a few seconds: what waited longer than that is not asked any more, else the kit would soon only do what nobody waits for. What is asked again while it waits is one request; a transaction (`places` 2) also while it is on its way.
  */
 export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f: () => Promise<T>, places?: 1 | 2) => Promise<T>> {
   interface Job { ms: number; places: number; go: () => void; no: (e: Error) => void }
   interface Line { txs: Job[]; reads: Job[]; sent: boolean }
-  const fresh = (): Line => ({ txs: [], reads: [], sent: false }), saver = fresh(), helper = fresh(), lines = [saver, helper]; let open = false, lastTx = false, lastHelperTx = false;
+  const fresh = (): Line => ({ txs: [], reads: [], sent: false }), saver = fresh(), helper = fresh(), lines = [saver, helper]; let open = false;
+  // a transaction waits from when it was first handed in: tried again after an error it gets no new time, else it could leave after its sender has given up
+  const first = new Map<string, number>(), since = (id: string): number => { const now = clock.now(); if (first.size > 100) for (const [k, ms] of first) if (now - ms > MINUTE_MS) first.delete(k); const ms = first.get(id) ?? now; first.set(id, ms); return ms; };
   const serve = async (): Promise<void> => {
     if (open) return; open = true; while (lines.some((l) => l.txs.length + l.reads.length)) {
       let l = lines[0], tx: boolean; const O = process.env.ORDER;
@@ -70,7 +72,7 @@ export function door(clock: Clock): Record<"saver" | "helper", <T>(id: string, f
     } open = false;
   };
   const line = (l: Line) => { const had = new Map<string, Promise<any>>(); return <T>(id: string, f: () => Promise<T>, places: 1 | 2 = 1): Promise<T> => {
-    const same = had.get(id); if (same) return same; const done = () => { had.delete(id); }, p = new Promise<void>((go, no) => { (places === 2 ? l.txs : l.reads).push({ ms: clock.now(), places, go, no }); }).then(() => { if (places === 1) done(); return f(); }); had.set(id, p); p.then(places === 2 ? done : () => undefined, done); void serve(); return p;
+    const same = had.get(id); if (same) return same; const done = () => { had.delete(id); }, p = new Promise<void>((go, no) => { (places === 2 ? l.txs : l.reads).push({ ms: places === 2 ? since(id) : clock.now(), places, go, no }); }).then(() => { if (places === 1) done(); return f(); }); had.set(id, p); p.then(places === 2 ? done : () => undefined, done); void serve(); return p;
   }; };
   return { saver: line(saver), helper: line(helper) };
 }
@@ -96,7 +98,7 @@ export async function keep(o: { conn: Connection; key: Keypair; chain: Chain; cl
       : { simulateTransaction: async () => ({ value: { err: null } }) }),
   } as unknown as Connection; };
   const worker = (Kind: typeof Saver, line: "saver" | "helper", perMin: number) => new Lanes<Saver>({ nodes: [node(line)], clock, log, make: (nodes) => new Kind({ nodes, pins: chain.pins, payer: o.key, live, perMin, dice: o.dice, log }) });
-  /** Is a pool or a seat being saved? Then the helper only closes for owners: its rounds (records, fees, empty markets) can wait, and they would take a third of all places. Not for more than LATER_MS: a worker that has not looked for a minute counts as stuck */
+  /** Is a pool or a seat being saved? Then the helper's round waits, with all that it does: it would take places that the saver needs now. Not for more than LATER_MS: a worker that has not looked for a minute counts as stuck */
   const saver = worker(Saver, "saver", PER_MIN.saver), busy = () => [...saver.is[0].due.keys()].some((id) => /^(ask|fill|under|broke|two):/.test(id));
   class Later extends Helper { private last = clock.now(); override async round(): Promise<number> { if (this.slot && busy() && clock.now() - this.last < LATER_MS) { if (process.env.WONLY) { await this.see(() => 2); this.send(this.plan().filter((j) => j.kind === "wish"), 2); return Number(process.env.WONLY) * 1_000; } return 1_000; } const pause = await super.round(); this.last = clock.now(); return pause; } }
   const helper = worker(Later, "helper", PER_MIN.helper);

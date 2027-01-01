@@ -23,7 +23,7 @@ export function render(s: State): string {
 ${rows([["Markets", String(s.markets)], ["Seats", String(s.seats)], ...s.work.map(([w, n]) => [s.dry ? `Would have sent for ${w}` : `Sent for ${w}`, String(n)] as const)])}
 ${rows(money)}
 <h2>${s.dry ? "What it would have sent" : "What it sent"} (newest first, at most 100)</h2>
-${s.dry ? "" : "<p>Sent is not the same as landed: somebody else may have been first. The link shows what the chain says.</p>"}
+${s.dry ? "<p>Nothing is tried on the chain, so what the chain would have refused is counted too.</p>" : "<p>Sent is not the same as landed: somebody else may have been first. The link shows what the chain says.</p>"}
 <table><tr><th>When</th><th>For</th><th>Transaction</th></tr>${did || '<tr><td colspan="3">nothing so far</td></tr>'}</table>
 `;
 }
