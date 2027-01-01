@@ -73,6 +73,8 @@ export class PushFeedPusher {
   private first = new Set<string>();
   private stopped = false;
   private running: Promise<TickResult> | null = null;
+  /** beats that wait for the end of the one that runs: one for readings, or the regular ones */
+  private next: { asks?: Set<string>; beat: Promise<TickResult>; go: (r: Promise<TickResult>) => void }[] = [];
   private nextPolicies: LoadedPolicy[] | null = null;
   private bh: { v: Blockhash; atMs: number } | null = null;
   private bhFails = 0; private bhRetryAt = 0;
@@ -158,9 +160,14 @@ export class PushFeedPusher {
     this.logOnce(`skip:${market}:${reason}`, pfp("SKIP", { market, reason, detail }));
   }
 
-  /** beats never overlap: one that is asked for while another runs starts after it. `asks`: one between the beats, for the market in `first` whose reading asks for it. The other feeds without a price are left as they are, with what they have sent: each has the beats, and its own readings */
-  tick(asks?: string): Promise<TickResult> { return this.running ? this.running.then(() => this.tick(asks)) : (this.running = this.tickNow(asks).finally(() => { this.running = null; })); }
-  private async tickNow(asks?: string): Promise<TickResult> {
+  /** beats never overlap: one that is asked for while another runs starts after it. `asks`: one between the beats, for the market in `first` whose reading asks for it. The other feeds without a price are left as they are, with what they have sent: each has the beats, and its own readings. However many readings ask, one such beat waits for them all; a regular beat takes its place and serves them too, so it waits for no more than the beat that runs */
+  tick(asks?: string): Promise<TickResult> {
+    const mine = asks === undefined ? undefined : new Set([asks]); if (!this.running) return this.start(mine);
+    const w = this.next[0]; if (w && asks !== undefined) { w.asks?.add(asks); return w.beat; } if (w?.asks) { w.asks = undefined; return w.beat; }
+    let go!: (r: Promise<TickResult>) => void; const beat = new Promise<TickResult>((ok) => { go = ok; }); this.next.push({ asks: mine, beat, go }); return beat;
+  }
+  private start(asks?: Set<string>): Promise<TickResult> { return (this.running = this.tickNow(asks).finally(() => { this.running = null; const w = this.next.shift(); if (w) w.go(this.start(w.asks)); })); }
+  private async tickNow(asks?: Set<string>): Promise<TickResult> {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 }, nowMs = this.now();
     this.applyPolicies(); this.h.ticks++;
     try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000), asks); }
@@ -172,7 +179,7 @@ export class PushFeedPusher {
     return res;
   }
 
-  private async tickInner(res: TickResult, nowMs: number, nowSec: number, asks?: string) {
+  private async tickInner(res: TickResult, nowMs: number, nowSec: number, asks?: Set<string>) {
     const { conn, policies, payer } = this.o;
     const { slot, came, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
       // what was so at the last read is not said of now
@@ -208,7 +215,7 @@ export class PushFeedPusher {
       // the program of a feed of the first version limits no step
       if (!f.limited) return this.skip(lp.policy.market, "feed_mismatch", "not a feed of version 2", res);
       if (f.paused) { this.first.delete(lp.policy.market); return this.skip(lp.policy.market, "paused", "feed is paused", res); }
-      if (f.aggCount === 0n && asks !== undefined && (asks !== lp.policy.market || !this.first.has(asks))) { left.add(lp.policy.market); m.servable = was; return; }
+      if (f.aggCount === 0n && asks && !(asks.has(lp.policy.market) && this.first.has(lp.policy.market))) { left.add(lp.policy.market); m.servable = was; return; }
       if (f.aggCount === 0n) this.first.add(lp.policy.market); else this.first.delete(lp.policy.market);
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;

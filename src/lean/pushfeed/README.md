@@ -4,7 +4,7 @@ Posts prices to the on-chain PushFeed program (`Companions.PushFeed`: the lower 
 
 Each beat: read the set, the chain's clock and every feed in one call; take each market's price from `../price` (three providers, the mean of 20 s; its README says what it withstands); send a `Post` for what is due: moved more than `moveBps` since our last landed post, `heartbeatSec` over, or never posted. A post in flight is waited for. The robot judges no move and limits none: a version 2 feed walks to the agreed price by 10 % in 150 slots at most, in the program. **Feeds of version 1 are not served** (their program has no such limit), nor feeds without a DEX pool (Pyth, Jupiter and CoinGecko are no longer read).
 
-A feed that never had a price takes the first single reading, without waiting for the mean: nobody has a position yet. Where a running robot has just been given such a feed, also again after it was away or paused, it waits for the beat that first reads it, whatever the other feeds do; when that beat has no reading yet, the next one starts a beat of its own. Such a beat is for that feed: others without a price are left as they are.
+A feed that never had a price takes the first single reading, without waiting for the mean: nobody has a position yet. Where a running robot has just been given such a feed, also again after it was away or paused, it waits for the beat that first reads it; when that beat has no reading yet, the next one starts a beat of its own. Such a beat is for that feed: others without a price are left as they are. However many readings ask, one such beat waits for them all, and a regular beat comes before it.
 
 ## Run
 ```

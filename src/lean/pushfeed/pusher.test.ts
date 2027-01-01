@@ -340,6 +340,12 @@ test("a beat that a reading asks for serves the feeds that have a price as any b
   const r = rig({ markets: 2, feedOver: (i) => (i ? { aggCount: 3n } : {}), prices: pricesOf((m) => (m === "M1" ? said(r.now.ms) : undefined), () => undefined) }), [a] = r.policies; r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.pusher.setPolicies(r.policies); assert.equal(r.conn.sent.length, 0);
   await r.pusher.tick("M0"); assert.equal(r.conn.sent.length, 1); assert.equal(entry(r.conn.sent[0]!).price, 100_100_000n); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent");
 });
+test("a feed that has its first price is served by the next beat of any kind, by the mean and no more by a single reading", async () => {
+  let px = 7, mean = false; const r = rig({ markets: 2, prices: pricesOf((m) => (m === "M1" && mean ? said(r.now.ms) : undefined), (m) => (m === "M1" ? { px, at: r.now.ms - 500 } : undefined)) }); await r.pusher.init(); await r.pusher.tick(); assert.equal(r.conn.sent.length, 1);
+  r.conn.accounts.get(r.policies[1]!.policy.feed)!.data.writeBigUInt64LE(1n, 112); px = 9;
+  for (const asks of ["M0", undefined]) { r.now.ms += 10_000; await r.pusher.tick(asks); assert.equal(r.conn.sent.length, 1, "a single reading"); assert.equal(r.pusher.health.markets.M1!.lastReason, "no_price"); assert.equal(r.pusher.waits("M1"), false); }
+  mean = true; r.now.ms += 2_000; await r.pusher.tick("M0"); assert.equal(r.conn.sent.length, 2); assert.equal(entry(r.conn.sent[1]!).price, 100_100_000n);
+});
 test("a transaction counts once as landed, also when a beat for one market of it sees it first; two count as two", async () => {
   for (const n of [1, 2]) {
     const r = rig({ markets: 2, opts: { maxEntries: n === 1 ? 2 : 1 } }); await r.pusher.init(); await r.pusher.tick(); assert.equal(r.conn.sent.length, n);
@@ -372,6 +378,14 @@ test("isDue: first, moved, heartbeat", () => {
 test("beats that are asked for while one runs wait for its end, and none is lost", async () => {
   const r = rig(); await r.pusher.init(); let at = 0, most = 0; const read = r.conn.getMultipleAccountsInfoAndContext.bind(r.conn); r.conn.getMultipleAccountsInfoAndContext = async (k) => { most = Math.max(most, ++at); await new Promise((ok) => setTimeout(ok, 5)); at--; return read(k); };
   await Promise.all([r.pusher.tick(), r.pusher.tick(), r.pusher.tick()]); assert.equal(most, 1); assert.equal(r.pusher.health.ticks, 3); assert.equal(r.conn.sent.length, 1);
+});
+test("however many readings ask while a beat runs, one beat waits for them all, and a regular one comes next and serves them too", async () => {
+  const r = rig({ markets: 14, prices: pricesOf(() => undefined, (m) => (m === "M12" || m === "M13" ? { px: 7, at: r.now.ms - 500 } : undefined)) }), old = r.policies.slice(0, 13); r.pusher.setPolicies(r.policies.slice(0, 12)); await r.pusher.init(); await r.pusher.tick();
+  const read = r.conn.getMultipleAccountsInfoAndContext.bind(r.conn); r.conn.getMultipleAccountsInfoAndContext = async (k) => { await new Promise((ok) => setTimeout(ok, 5)); return read(k); };
+  const ask = () => Array.from({ length: 120 }, (_, i) => r.pusher.tick(`M${i % 12}`)), ticks = () => r.pusher.health.ticks;
+  await Promise.all(ask()); assert.equal(ticks(), 3, "the one that ran, and one for all the others"); assert.equal(Object.keys((await r.pusher.tick("M3")).skipped).join(), "M3", "only who asked is looked at");
+  const both = ask(); r.pusher.setPolicies(old); assert.deepEqual(Object.keys((await both[1]!).skipped).sort(), old.slice(0, 12).map((p) => p.policy.market).sort(), "all that asked"); assert.equal(r.conn.sent.length, 0);
+  const before = ticks(), asks = ask(), regular = r.pusher.tick(), later = ask(); await regular; assert.equal(ticks(), before + 2, "the regular one is next"); assert.equal(r.conn.sent.length, 1, "and the new market has its price"); await Promise.all([...asks, ...later]); assert.equal(ticks(), before + 2);
 });
 test("a node that quotes the address it was asked at, with the key in it: no log line, no health and no archive has any of it", async () => {
   for (const key of ["ab12", "k9x2short", "A".repeat(80), "SECRET-with.dots_and-dashes"]) for (const [i, said2] of [`401 bad key ${key}`, `${key}`, `Error: 429 ${key}: slow down`, `fetch https://x/?api-key=${key} failed`].entries()) {
