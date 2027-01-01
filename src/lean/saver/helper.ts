@@ -130,7 +130,7 @@ export class Helper extends Saver {
   }
   // ---- the token accounts of payouts
   /** from the node, in pieces that one request holds beside the clock: with 25 creators whose usual account is gone there are a hundred further ones */
-  private async accounts(keys: readonly PublicKey[], no: (e: unknown) => boolean): Promise<Map<string, Acc>> { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, Acc>(); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1), undefined, no)).of) of.set(k, a); return of; }
+  private async accounts(keys: readonly PublicKey[], no: (e: unknown) => boolean): Promise<Map<string, Acc>> { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, Acc>(l.map((x) => [x.toBase58(), null])); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1), undefined, no)).of) of.set(k, a); return of; }
   /** who is paid by a payout of each of these markets, and the usual token account of each */
   private ways(keys: readonly string[]) { return keys.flatMap((k) => { const pool = this.pools.get(k)?.pool, r = this.records.get(k), c = r && this.launch.get(r.cfg.toBase58()); if (!pool || !r || !c) return []; const split = deriveSplitPda(this.o.pins.launcher, r.key)[0]; return [{ k, pool, r, c, split, to: [c.protocolOwner, r.creator, split].map((owner) => ({ owner, at: getAssociatedTokenAddressSync(c.quoteMint, owner, true) })) }]; }); }
   /** One look at the accounts of these markets. `no`: the errors that are a refusal */
