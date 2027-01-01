@@ -52,6 +52,9 @@ export const WAKES_MAX = 500, WAKE_CHECKS_PER_POLL = 20;
 const UNREAD_REST_SEC = 30;
 /** the newest version of a transaction that web3.js reads, and the node's error for one of a newer version than was asked for */
 const TX_VERSION = 1, VERSION_UNSUPPORTED = -32015;
+/** what web3.js (1.99.0, getTransaction) throws while it builds the transaction from an answer that has come: this one's answer cannot be read, as with a StructError. Every other failure may be the node's */
+const REFUSED_ANSWER = /^(Non-base58 character|Invalid public key input|Expected a version 1)/;
+const cannotRead = (e: unknown) => (e as Error | null)?.name === "StructError" || REFUSED_ANSWER.test((e as Error | null)?.message ?? "");
 const PAGES_PER_POLL = 20;
 
 export const feedLogAddress = (program: PublicKey, set: PublicKey): PublicKey => PublicKey.findProgramAddressSync([Buffer.from(FEED_LOG_SEED), set.toBuffer()], program)[0];
@@ -305,12 +308,12 @@ export class UserFeeds {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      // the node's error for a version that is not read is about this one transaction, and asking again changes nothing: it is let go and the next is looked at. An answer that web3.js cannot read (StructError)
+      // the node's error for a version that is not read is about this one transaction, and asking again changes nothing: it is let go and the next is looked at. An answer that web3.js cannot read (`cannotRead`)
       // is about this one too, but the next one may be better: the wake is kept and the next is looked at. Any other failure ends the round, and the wake is kept at the place that its age gives it
       const before = this.unreadable.delete(w.sig);
       let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: TX_VERSION }); } catch (e) {
         if ((e as { code?: unknown } | null)?.code === VERSION_UNSUPPORTED) { this.wakes.delete(w.sig); this.dirty = true; }
-        else if ((e as Error | null)?.name !== "StructError") throw e;
+        else if (!cannotRead(e)) throw e;
         else this.unreadable.set(w.sig, before ? now + UNREAD_REST_SEC : 0);
         unread++; why = e; continue;
       }
