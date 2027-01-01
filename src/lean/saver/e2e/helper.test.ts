@@ -25,6 +25,19 @@ test("HELP_FIRST a new market has its first price seconds after its creator is d
   const s = new Sim(3), { w } = s, f = w.pushFeed("NEW", U); help(s); await s.run(100); const l = w.launchUser(f), t0 = s.t; await s.run(200, () => w.M(l.market).markPrice > 0n); const first = (s.t - t0) / 1_000; assert.ok(first <= 8, `${first} s`); await s.run(60);
   w.post(f, (U * 104n) / 100n); const slots = await s.run(400, () => w.M(l.market).markPrice >= (U * 1_039n) / 1_000n); let old = 0; s.each.push(() => { const m = w.M(l.market); old = Math.max(old, (w.slot - Number(m.lastOracleSlot)) / Number(m.maxStaleness)); }); await s.run(3_000); c.diagnostic(`first price after ${first} s, 4 % within ${slots} slots, at most ${(old * 100).toFixed(0)} % of its life`); assert.ok(old < 0.95); assert.ok(slots < 400); fine(s);
 });
+test("HELP_PAY_CLOSES payouts are due while owners ask to close through the helper alone: no more of them run out than where the draw alone chooses what is sent", T, async (c) => {
+  /** as the saver sends: whatever the draw puts first */ class Plain extends Helper { protected override pick(drawn: Parameters<Helper["pick"]>[0], places: number) { return drawn.slice(0, places); } }
+  for (const [perMin, owners] of [[60, 20], [120, 40]] as const) {
+    const left: number[] = [], paid: number[] = [];
+    for (const as of [Plain, Helper]) {
+      const s = new Sim(6), { w } = s, p = await s.market("T0", 50_000), all = Array.from({ length: owners }, (_, i) => s.sit(p, 200, i % 2 === 0, 9_000)), l: Pool[] = [];
+      for (let i = 0; i < 25; i++) { const q = await s.market(`C${i}`, 20_000), b = Buffer.alloc(165); l.push(q); w.mint.toBuffer().copy(b, 0); q.l.creator.publicKey.toBuffer().copy(b, 32); b[108] = 1; w.set(getAssociatedTokenAddressSync(w.mint, q.l.creator.publicKey, true), b, TOKEN_PROGRAM_ID); }
+      s.saver([s.node()], { perMin, as }); await s.run(100); for (const q of l) earn(s, q, 1.5); for (const x of all) wish(s, x); await s.run(150, () => !all.some((x) => s.open(x)));
+      left.push(all.filter((x) => s.open(x)).length); paid.push(l.filter((q) => M(s, q).rewardAccrued === 0n).length);
+    }
+    c.diagnostic(`${perMin} a minute, ${owners} owners: still open ${left[0]} by the draw alone, ${left[1]} by the helper; markets paid ${paid}`); assert.ok(left[1]! <= left[0]!, `${perMin}: ${left}`); assert.ok(paid[1]! > 0, "some are paid beside them");
+  }
+});
 // (found by live-test-1225 beside c51: since then the relay asks for the pool in each market that ever had a position, and the helper cranked without it. 984 for ever, and nobody could open there again)
 test("HELP_EMPTY nine markets whose last position was closed: their marks follow the feeds and never get too old, and people can open there again; without a helper the outsider says it", T, async (c) => {
   const s = new Sim(13), { w } = s, l: Pool[] = []; s.slotMs = [240, 240]; for (let i = 0; i < 9; i++) { const p = await s.market(`T${i}`, 50_000), a = s.sit(p, 500, true, 9_000), b = s.sit(p, 400, false, 9_000); l.push(p); for (const [x, buys] of [[a, false], [b, true]] as const) { const r = w.fill(x, buys, 10_000n * U, true); assert.ok(r.ok, `${r.code}`); } } assert.ok(l.every((p) => M(s, p).oiLong === 0n && M(s, p).oiShort === 0n));
