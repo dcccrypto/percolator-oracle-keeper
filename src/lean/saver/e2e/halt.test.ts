@@ -66,7 +66,9 @@ test("HALT_PAUSED_16 halted relay and a paused feed: op 16 does not fill a marke
 });
 test("HALT_OUTSIDER halted relay and a side that stays above half of its pool's money: the outsider says 2 and names it", T, async () => {
   const { s, p } = await stage(35, 20_000); for (let i = 0; i < 8; i++) { s.sit(p, 1_100, true, 9_000); s.sit(p, 1_100, false, 70_000); } await move(s, p, 3); halt(s, p);
-  const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(200); const v = o.verdict(); stop.abort(); await s.run(10);
+  const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal);
+  // (the outsider judges when it is asked for its verdict: asked all the time, as the process does)
+  let v = o.verdict(); for (let i = 0; i < 40; i++) { await s.run(10); v = o.verdict(); } stop.abort(); await s.run(10);
   assert.ok(v.reasons.some((r) => /a side of .* is worth more than .* of its pool .*relay is halted/.test(r)), v.reasons.join("; ")); assert.equal(v.code, 2);
 });
 
