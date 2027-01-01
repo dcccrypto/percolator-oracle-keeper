@@ -162,7 +162,7 @@ export class Chain {
   pool(o: PoolOpts): Pool { const p = new Pool(o); this.pools.set(p.address, p); if (!this.mints.has(o.base)) this.mints.set(o.base, o.baseDecimals); return p; }
   account(key: string, slot: number): Account | null {
     if (key === CLOCK) {
-      const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(BigInt(Math.floor((this.now() - (this.slot() - slot) * this.slotMs) / 1000)), 32);
+      const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(BigInt(Math.floor((this.now() - (this.slot() - slot) * (this.halted ? 400 : this.slotMs)) / 1000)), 32); // (a chain that stands has no length of slot)
       return { data: d, owner: "Sysvar1111111111111111111111111111111111111" };
     }
     const known = this.owner.get(key);

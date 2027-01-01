@@ -13,10 +13,12 @@ export const PROGRAMS: Record<string, string> = {
   pumpswap: "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA", "orca-whirlpool": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc", "meteora-damm-v2": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
 };
 const key = (s: string) => new PublicKey(s);
+/** the chain's clock: slot at 0, unix seconds at 32 */
+const CLOCK = "SysvarC1ock11111111111111111111111111111111", SYSVAR = "Sysvar1111111111111111111111111111111111111";
 /** PumpSwap's one switch for all its pools */
 const PUMP_GLOBAL = PublicKey.findProgramAddressSync([Buffer.from("global_config")], key(PROGRAMS.pumpswap!))[0].toBase58();
 const SOL = "So11111111111111111111111111111111111111112";
-const disc = (...b: number[]) => Buffer.from(b), STATE = disc(247, 237, 227, 245, 215, 195, 222, 70), POOL = disc(241, 154, 109, 4, 17, 177, 109, 188), WHIRL = disc(63, 149, 209, 12, 225, 128, 99, 9), GLOBAL = disc(149, 8, 156, 202, 160, 252, 176, 217);
+const disc = (...b: number[]) => Buffer.from(b), STATE = disc(247, 237, 227, 245, 215, 195, 222, 70), POOL = disc(241, 154, 109, 4, 17, 177, 109, 188), WHIRL = disc(63, 149, 209, 12, 225, 128, 99, 9), GLOBAL = disc(149, 8, 156, 202, 160, 252, 176, 217), ORACLE = disc(139, 194, 131, 179, 140, 179, 229, 244);
 const pk = (b: Buffer, o: number) => new PublicKey(b.subarray(o, o + 32)).toBase58(), u64 = (b: Buffer, o: number) => b.readBigUInt64LE(o), u128 = (b: Buffer, o: number) => u64(b, o) | (u64(b, o + 8) << 64n), q64 = (b: Buffer, o: number) => Number(u128(b, o)) / 2 ** 64;
 
 /** the picture lacks an account that nobody could know of before (a vault, a step, a fee): ask again, with it */
@@ -30,7 +32,12 @@ interface View {
   /** in the vaults, but not the pool's */ takeA: bigint; takeB: bigint; /** priced, but not in the vault (PumpSwap, signed) */ virtualB: bigint;
   /** the kinds that state a price */ curve?: Curve;
   /** hundredths of a basis point; or the account that states it, and where */ fee: number | { at: string; read: (d: Buffer) => number };
+  /** the pool's program lets a swap through from this slot or this time of the chain's clock on */ from?: Start;
+  /** Orca with an adaptive fee: `from` is stated by the pool's oracle account */ oracle?: boolean;
 }
+type Start = { slot: bigint } | { time: bigint };
+/** `after`: swaps from the second after this one. 0 = from the start */
+const timed = (t: bigint, after = 0n): { from?: Start } => (t === 0n ? {} : { from: { time: t + after } });
 /** `root` = root of B atoms per A atom; `every` = the steps lie this far apart, in accounts of their own; `from`, `to`: all of the liquidity is between these two roots */
 export interface Curve { liquidity: number; root: number; now: number; every?: number; from?: number; to?: number }
 
@@ -47,45 +54,49 @@ export function leastFee(d: Buffer): number {
 const VIEWS: Record<string, (d: Buffer) => View> = {
   // status 6 (swaps only): in the others a part of the money lies in an order book
   "raydium-amm-v4": (d) => { is(d, 752); return { ...plain, off: u64(d, 0) !== 6n, decA: Number(u64(d, 32)), decB: Number(u64(d, 40)), takeA: u64(d, 192), takeB: u64(d, 200), va: pk(d, 336), vb: pk(d, 368), a: pk(d, 400), b: pk(d, 432), fee: (1e6 * Number(u64(d, 176))) / Number(u64(d, 184)) }; },
-  "raydium-cpmm": (d) => { is(d, 637, STATE); return { ...plain, va: pk(d, 72), vb: pk(d, 104), a: pk(d, 168), b: pk(d, 200), off: !!(d[329]! & 4), decA: d[331]!, decB: d[332]!, takeA: u64(d, 341) + u64(d, 357) + u64(d, 397), takeB: u64(d, 349) + u64(d, 365) + u64(d, 405), fee: { at: pk(d, 8), read: (c) => Number(u64(c, 12)) } }; },
-  "raydium-clmm": (d) => { is(d, 1544, STATE); return { ...plain, a: pk(d, 73), b: pk(d, 105), va: pk(d, 137), vb: pk(d, 169), decA: d[233]!, decB: d[234]!, off: !!(d[389]! & 16), curve: { liquidity: Number(u128(d, 237)), root: q64(d, 253), now: d.readInt32LE(269), every: d.readUInt16LE(235) }, fee: { at: pk(d, 9), read: (c) => c.readUInt32LE(47) } }; },
-  "orca-whirlpool": (d) => { is(d, 653, WHIRL); return { ...plain, a: pk(d, 101), va: pk(d, 133), b: pk(d, 181), vb: pk(d, 213), curve: { liquidity: Number(u128(d, 49)), root: q64(d, 65), now: d.readInt32LE(81), every: d.readUInt16LE(41) }, fee: d.readUInt16LE(45) }; },
+  "raydium-cpmm": (d) => { is(d, 637, STATE); return { ...plain, va: pk(d, 72), vb: pk(d, 104), a: pk(d, 168), b: pk(d, 200), off: !!(d[329]! & 4), decA: d[331]!, decB: d[332]!, takeA: u64(d, 341) + u64(d, 357) + u64(d, 397), takeB: u64(d, 349) + u64(d, 365) + u64(d, 405), fee: { at: pk(d, 8), read: (c) => Number(u64(c, 12)) }, ...timed(u64(d, 373)) }; },
+  "raydium-clmm": (d) => { is(d, 1544, STATE); return { ...plain, a: pk(d, 73), b: pk(d, 105), va: pk(d, 137), vb: pk(d, 169), decA: d[233]!, decB: d[234]!, off: !!(d[389]! & 16), curve: { liquidity: Number(u128(d, 237)), root: q64(d, 253), now: d.readInt32LE(269), every: d.readUInt16LE(235) }, fee: { at: pk(d, 9), read: (c) => c.readUInt32LE(47) }, ...timed(u64(d, 1080), 1n) }; },
+  "orca-whirlpool": (d) => { is(d, 653, WHIRL); return { ...plain, a: pk(d, 101), va: pk(d, 133), b: pk(d, 181), vb: pk(d, 213), curve: { liquidity: Number(u128(d, 49)), root: q64(d, 65), now: d.readInt32LE(81), every: d.readUInt16LE(41) }, fee: d.readUInt16LE(45), oracle: d.readUInt16LE(43) !== d.readUInt16LE(41) }; },
   pumpswap: (d) => { is(d, [211, 243, 300, 301], POOL); return { ...plain, a: pk(d, 43), b: pk(d, 75), va: pk(d, 139), vb: pk(d, 171), virtualB: d.length >= 261 ? BigInt.asIntN(128, u128(d, 245)) : 0n, fee: 2_500 }; },
-  "meteora-damm-v2": (d) => { is(d, 1112, POOL); if (d[484]! > 1) no("a kind whose price is not known"); return { ...plain, a: pk(d, 168), b: pk(d, 200), va: pk(d, 232), vb: pk(d, 264), off: d[481] !== 0, curve: { liquidity: Number(u128(d, 360) >> 64n), root: q64(d, 456), now: 0, from: q64(d, 424), to: q64(d, 440) || Infinity }, fee: leastFee(d) }; },
+  "meteora-damm-v2": (d) => { is(d, 1112, POOL); if (d[484]! > 1) no("a kind whose price is not known"); const point = u64(d, 472); if (point !== 0n && d[480]! > 1) no("a kind of start that is not known"); return { ...plain, a: pk(d, 168), b: pk(d, 200), va: pk(d, 232), vb: pk(d, 264), off: d[481] !== 0, curve: { liquidity: Number(u128(d, 360) >> 64n), root: q64(d, 456), now: 0, from: q64(d, 424), to: q64(d, 440) || Infinity }, fee: leastFee(d), ...(d[480] === 0 && point !== 0n ? { from: { slot: point } } : timed(point)) }; },
 };
 
 /** Which accounts to ask one node for: learnt from what that node itself said last. A wrong word costs only its own next picture */
 export class Plan {
-  private of = new Map<string, { vaults: [string, string]; fee?: string; steps: string[]; fine: boolean }>();
+  private of = new Map<string, { vaults: [string, string]; fee?: string; steps: string[]; gate: string[]; fine: boolean }>();
   /** the pools that had no price in what this node said last, and why (in our own words): for the alarm, no price depends on it */
   readonly mute = new Map<string, string>();
   learn(pool: string, v: View): boolean {
-    const old = this.of.get(pool), fee = typeof v.fee === "object" ? v.fee.at : undefined, steps = v.curve?.every ? stepAccounts(pool, v) : [];
-    if (old && old.vaults[0] === v.va && old.vaults[1] === v.vb && old.fee === fee && steps.every((k) => old.steps.includes(k))) return false;
-    this.of.set(pool, { vaults: [v.va, v.vb], ...(fee ? { fee } : {}), steps, fine: !!v.curve?.every && (2 * BAND_STEPS) / spanOf(v) > FINE }); return true;
+    const old = this.of.get(pool), fee = typeof v.fee === "object" ? v.fee.at : undefined, steps = v.curve?.every ? stepAccounts(pool, v) : [], gate = gateOf(pool, v);
+    if (old && old.vaults[0] === v.va && old.vaults[1] === v.vb && old.fee === fee && old.gate.join() === gate.join() && steps.every((k) => old.steps.includes(k))) return false;
+    this.of.set(pool, { vaults: [v.va, v.vb], ...(fee ? { fee } : {}), steps, gate, fine: !!v.oracle || (!!v.curve?.every && (2 * BAND_STEPS) / spanOf(v) > FINE) }); return true;
   }
-  /** are its steps so fine that its depth takes many accounts? undefined = not seen yet */
+  /** does it take more than a pool of its kind: steps so fine that its depth takes many accounts, or an oracle account beside it? undefined = not seen yet */
   fine(pool: string): boolean | undefined { return this.of.get(pool)?.fine; }
   /** `deep`: with all that says how much lies there */
   keys(m: MarketCfg, deep = false): string[] {
-    const out = new Set<string>(); for (const l of legs(m)) { out.add(l.pool); const p = this.of.get(l.pool); if (l.dex === "pumpswap") out.add(PUMP_GLOBAL); if (p && (deep || !curved(l.dex))) p.vaults.forEach((k) => out.add(k)); if (p && deep && l !== m.quote) { if (p.fee) out.add(p.fee); p.steps.forEach((k) => out.add(k)); } }
+    const out = new Set<string>(); for (const l of legs(m)) { out.add(l.pool); const p = this.of.get(l.pool); if (l.dex === "pumpswap") out.add(PUMP_GLOBAL); p?.gate.forEach((k) => out.add(k)); if (p && (deep || !curved(l.dex))) p.vaults.forEach((k) => out.add(k)); if (p && deep && l !== m.quote) { if (p.fee) out.add(p.fee); p.steps.forEach((k) => out.add(k)); } }
     return [...out];
   }
 }
 const curved = (dex: string) => dex === "raydium-clmm" || dex === "orca-whirlpool" || dex === "meteora-damm-v2";
 /** (a step never changes, so this does not either) */
 const FINE = 12;
-/** the accounts that a look at this token needs at most (and three for a pool with fine steps: its depth, read once a minute, takes 14 to 80), without the two that all tokens share (SHARED: what SOL costs, PumpSwap's switch); a feed names three pools at most, so none needs more than DEAREST */
+/** the accounts that a look at this token needs at most (and three for a pool with fine steps: its depth, read once a minute, takes 14 to 80; three too for an Orca pool with an adaptive fee), without the three that all tokens share (SHARED: what SOL costs, PumpSwap's switch, the chain's clock); a feed names three pools at most, so none needs more than DEAREST */
 export const accountsOf = (m: Pick<MarketCfg, "pools">, fine: (pool: string) => boolean = () => false): number => m.pools.reduce((n, l) => n + (curved(l.dex) && !fine(l.pool) ? 1 : 3), 0);
-export const SHARED = 2, DEAREST = 9;
+export const SHARED = 3, DEAREST = 9;
 /** all that a price of this market is read from: its pools, and what SOL costs when one of them is in SOL */
 export const legs = (m: MarketCfg): PoolLeg[] => [...m.pools, ...(m.quote && m.pools.some((p) => p.quoteMint === SOL) ? [m.quote] : [])];
 
 export type At = ReadonlyMap<string, Account | null>;
-/** `dead`: the picture is whole, and shows that nobody can trade in this pool now: it is closed, empty, frozen or without liquidity at its price. That is no fault of the picture (`No`) */
+/** `dead`: the picture is whole, and shows that nobody can trade in this pool now: it is closed, not open yet, empty, frozen or without liquidity at its price. That is no fault of the picture (`No`) */
 /** a concentrated pool with nothing at its price: a swap can do that, and the next one can undo it */
 export const SWEPT = "nothing at its price";
 interface Pool { px: number; base: number; quote: number; fee: number; dead?: string }
+/** what has to be read to know whether the pool takes swaps yet; nothing for a pool without such a start */
+const gateOf = (pool: string, v: View): string[] => (v.oracle ? [oracleOf(pool), CLOCK] : v.from ? [CLOCK] : []);
+const oracles = new Map<string, string>();
+function oracleOf(pool: string): string { let a = oracles.get(pool); if (!a) { if (oracles.size > 20_000) oracles.clear(); oracles.set(pool, (a = PublicKey.findProgramAddressSync([Buffer.from("oracle"), key(pool).toBuffer()], key(PROGRAMS["orca-whirlpool"]!))[0].toBase58())); } return a; }
 /** one pool: quote per base, and with `deep` how many whole quote and base tokens lie within a quarter of it, and its fee */
 function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
   const get = (k: string, owner?: string): Buffer => { const a = at.get(k); if (a === undefined) throw new More(); if (!a || (owner && a.owner !== owner)) return no("not there"); return a.data; };
@@ -94,6 +105,13 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
   const decA = first ? l.baseDecimals : l.quoteDecimals, decB = first ? l.quoteDecimals : l.baseDecimals; if ((v.decA ?? decA) !== decA || (v.decB ?? decB) !== decB) no("other decimals");
   const fee = () => (!deep ? 0 : typeof v.fee === "number" ? v.fee : v.fee.read(get(v.fee.at, program))), dead = (why: string): Pool => ({ px: 0, base: 0, quote: 0, fee: fee(), dead: why }); if (v.off) return dead("closed");
   if (l.dex === "pumpswap") { const g = get(PUMP_GLOBAL, program); if (g.length < 57 || !g.subarray(0, 8).equals(GLOBAL)) no("no switch"); if (g[56]! & 0b11000) return dead("closed"); }
+  // by the chain's own clock, in the same picture: that is what the pool's program asks
+  if (gateOf(l.pool, v).length) {
+    let from = v.from;
+    if (v.oracle) { const o = get(oracleOf(l.pool), program); if (o.length < 48 || !o.subarray(0, 8).equals(ORACLE) || pk(o, 8) !== l.pool) no("not its oracle"); from = { time: u64(o, 40) }; }
+    const c = get(CLOCK, SYSVAR); if (c.length < 40) no("no clock");
+    if (from && ("slot" in from ? u64(c, 0) < from.slot : c.readBigInt64LE(32) < from.time)) return dead("not open yet");
+  }
   let frozen = false;
   const vault = (k: string, mint: string, take: bigint) => { const d = get(k); if (d.length < 72 || pk(d, 0) !== mint) no("not its vault"); if (d[108] === 2) frozen = true; return Number(u64(d, 64) - take); };
   let a = 0, b = 0, raw: number; const c = v.curve;

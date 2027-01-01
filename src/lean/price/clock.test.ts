@@ -48,7 +48,7 @@ for (const [what, { m, now, first, set }] of Object.entries(KINDS)) test(`clock,
     for (const t of [first, first + 3_600n, 2n ** 62n]) { const plan = new Plan(); assert.equal(ask(m, set(w, t), deep, plan), undefined, `deep ${deep}, ${t - now} from the clock`); assert.equal(plan.mute.get(pool), "not open yet"); }
     const plan = new Plan(); ask(m, set(w, first), deep, plan); assert.equal(ask(m, set(w, first - 1n), deep, plan)!.px, open.px, "the same memory, once it is time"); assert.equal(plan.mute.size, 0);
   }
-  const plan = new Plan(); ask(m, w, false, plan); assert.ok(plan.keys(m).length <= accountsOf(m, (p) => plan.fine(p) === true) + SHARED, `${plan.keys(m).length} accounts`);
+  const plan = new Plan(); ask(m, w, false, plan); assert.ok(plan.keys(m).length <= accountsOf(m, (p) => plan.fine(p) === true) + SHARED, `${plan.keys(m).length} accounts`); assert.ok(plan.keys(m).includes(CLOCK_KEY), "also long after");
 });
 
 test("clock: a pool with such a field says nothing without the chain's clock, nor with an account that is not it", () => {
@@ -98,4 +98,12 @@ test("clock: robots, orders and room over three providers get nothing from a poo
     const end = Date.now() + 30_000; while (!p.mean(m.id) && Date.now() < end) await sleep(100); assert.ok((await p.robot(m.id))!.px > 0); assert.ok((await p.order(m.id, "long"))!.px > 0);
     q = createPrices(env(), cfg); const until = Date.now() + 20_000; while (!(q.room(m.id) > 0) && Date.now() < until) await sleep(100); assert.ok(q.room(m.id) > 0, "the room of a pool that is open");
   } finally { p.stop(); q?.stop(); for (const n of nodes) n.close(); }
+});
+
+test("clock: one provider whose clock says otherwise than that of the two others decides nothing", { timeout: 90_000 }, async () => {
+  const { m, set } = KINDS["raydium-cpmm"]!, opens = NOW + 1_000n, before = set(chain(), opens) as unknown as Made, after = new Map(before).set(CLOCK_KEY, clockAt(opens + 1_000n, SLOT + 5_000n));
+  for (const [maps, priced] of [[[after, before, before], false], [[before, after, after], true]] as const) {
+    const nodes = await Promise.all(["a", "b", "c"].map((k, i) => fakeProvider(maps[i]!, k))), p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
+    try { const end = Date.now() + (priced ? 30_000 : 14_000); while (!p.mean(m.id) && Date.now() < end) await sleep(100); assert.equal(!!p.mean(m.id), priced); } finally { p.stop(); for (const n of nodes) n.close(); }
+  }
 });
