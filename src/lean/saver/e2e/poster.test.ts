@@ -191,16 +191,54 @@ test("WISH_WORST a worst price that does not hold: the wish is not ended by us, 
 });
 
 /** one owner of 1,000 contracts, the pool holds 600 and the price is 12 % under: he is filled in part */
-const inPart = async (seed: number) => { const t = await stage(seed, 1), { s, w, wire, l: [p] } = t, a = wire.sit(p, 1_000, true); wire.sit(p, 400, false); await s.run(20); return { t, s, w, a, p, go: async () => { await s.run(40); const mark = Number(w.M(p.l.market).markPrice) / 1e6; assert.ok(wire.ask(a)); s.price(p, mark * 0.88); await s.run(80); return mark; } }; };
+const inPart = async (seed: number) => { const t = await stage(seed, 1), { s, w, wire, l: [p] } = t, a = wire.sit(p, 1_000, true); wire.sit(p, 400, false); await s.run(20); return { t, s, w, a, p, go: async (qty?: bigint) => { await s.run(40); const mark = Number(w.M(p.l.market).markPrice) / 1e6; assert.ok(wire.ask(a, qty ? { qty } : {})); s.price(p, mark * 0.88); await s.run(80); return mark; } }; };
 test("WISH_LINE_OF_ONE_NODE one of two nodes tells of each close of ours, before the other, that all was filled: the rest of a part is still filled", T, async (c) => {
-  for (const first of [true, false]) {
-    const x = await inPart(first ? 531 : 532), { s, w, a, p } = x, sigs: string[] = [], note: Habit = { also: (m, args) => { if (m === "sendTransaction") sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return undefined; } };
+  for (const [first, seed] of [[true, 531], [false, 532], [true, 1531], [false, 1532]] as const) { // (the last two: a look has already denied the close when the logs of the nodes differ)
+    const x = await inPart(seed), { s, w, a, p } = x, sigs: string[] = [], note: Habit = { also: (m, args) => { if (m === "sendTransaction") sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return undefined; } };
     let on = false; const other: EarHabit = { get late(): [number, number] { return on ? [1, 2] : [900, 901]; }, lies: (slot, tell) => { on = true; for (const signature of sigs) tell("logs", { signature, err: null, logs: ["Program log: 0xab, 0x2, 0xd6d80, 0xffffffffffff, 0x1"] }, slot); on = false; } };
     const { k, rest, lines } = start(x.t, [note, note], first ? [other, {}] : [{}, other]), mark = await x.go(); assert.ok(s.open(a), "the scene: filled in part"); s.price(p, mark * 0.97); await s.run(60, () => !s.open(a)); c.diagnostic(`${first ? "first" : "second"}: ${s.open(a) ? rest() : "filled"}`); assert.ok(!s.open(a)); assert.equal(w.conserved(), 0n);
     await s.run(150); const said = lines.filter((l) => /^\d+ (FILLED |ALARM UNTOLD:|ALARM ENDED UNFILLED )/.test(l)); assert.ok(said.length >= 2, `no close of ours goes without a word: ${said}`);
   }
 });
-test("WISH_PART_SAID the rest of a close that was filled in part runs out: one line says so, and it is counted", T, async (c) => {
-  const x = await inPart(533), { s, w, a } = x, { k, lines } = start(x.t); await x.go(); assert.ok(s.open(a) && w.get(a.seat)!.data[6] === 1, "the scene: filled in part, the rest still asked for"); await s.run(300);
-  c.diagnostic(`${JSON.stringify(k.n)} ${lines.filter((l) => /FILLED|RAN OUT/.test(l))}`); assert.equal(lines.filter((l) => /RAN OUT/.test(l)).length, 1); assert.equal((k.n as { partLeft?: number }).partLeft, 1); assert.equal(w.conserved(), 0n);
+const ALL_FILLED = ["Program log: 0xab, 0x2, 0xd6d80, 0xffffffffffff, 0x1"], SOME_FILLED = ["Program log: 0xab, 0x2, 0xd6d80, 0x1, 0x1"];
+/** how many lines say each end of a wish, and what is counted */ const ends = (lines: readonly string[], n: object) => ({ ran: lines.filter((l) => /ALARM RAN OUT (?!IN PART)/.test(l)).length, inPart: lines.filter((l) => /ALARM RAN OUT IN PART/.test(l)).length, ranOut: (n as { ranOut?: number }).ranOut ?? 0, partLeft: (n as { partLeft?: number }).partLeft ?? 0 });
+const NONE_FILLED = { ran: 1, inPart: 0, ranOut: 1, partLeft: 0 }, PART_FILLED = { ran: 0, inPart: 1, ranOut: 0, partLeft: 1 };
+test("WISH_TOLD_NOT_FILLED one node tells of closes that are in no block: nothing of the wish is filled, and the line at its end says ran out", T, async (c) => {
+  const got: object[] = [];
+  for (const [seed, logs, number, first] of [[536, ALL_FILLED, false, 1], [537, SOME_FILLED, false, 1], [538, [], false, 1], [539, ALL_FILLED, true, 1], [545, ALL_FILLED, false, 1_000]] as const) { // (the last one: of each close, not of the first only)
+    const { t, s, w, a } = await inPart(seed), sigs: string[] = [], lose: Habit = { also: (m, args) => { if (m !== "sendTransaction") return undefined; sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return "lost"; } };
+    const liar: EarHabit = { lies: (slot, tell) => { for (const signature of sigs.slice(0, first)) tell("logs", { signature, err: null, logs: [...logs] }, slot); } };
+    const { k, lines } = start(t, [lose, lose], [liar, {}]); await s.run(40); const held = w.P(a).legs[0].rawBasis; assert.ok(t.wire.ask(a, number ? { qty: held / 2n } : {})); await s.run(300);
+    c.diagnostic(`${seed}: ${sigs.length} sent, ${JSON.stringify(k.n)} ${lines.filter((l) => /RAN OUT|UNTOLD/.test(l))}`); assert.ok(sigs.length > 0 && w.P(a).legs[0].rawBasis === held, "the scene: signed, and nothing filled"); got.push({ seed, ...ends(lines, k.n) }); assert.equal(w.conserved(), 0n);
+  }
+  assert.deepEqual(got, [536, 537, 538, 539, 545].map((seed) => ({ seed, ...NONE_FILLED })));
+});
+test("WISH_TOLD_LATE one node tells of a close and the next looks are after the wish's time: the line says what those looks show, in part or not at all filled", T, async (c) => {
+  const got: object[] = [];
+  for (const [seed, lands, ahead] of [[540, false, 0], [541, true, 0], [544, false, 1_000]] as const) { // (the last one: the node names a slot that no look reaches)
+    const { t, s, w, a, go } = await inPart(seed), sigs: string[] = []; let asked = 0;
+    const node: Habit = { also: (m, args) => { if (m === "getMultipleAccounts" && sigs.length) return { context: { slot: asked + 151 }, value: args[0].map((x: PublicKey, i: number) => { const y = w.get(x); if (i || !y) return y; const d = Buffer.from(y.data); d.writeBigUInt64LE(BigInt(asked + 151), 0); return { ...y, data: d }; }) }; /* (the clock first: this look is after the wish's time) */ if (m !== "sendTransaction") return undefined; asked ||= Number(w.get(a.seat)!.data.readBigUInt64LE(128)); sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return lands ? undefined : "lost"; } };
+    const ear: EarHabit = lands ? {} : { lies: (slot, tell) => { for (const signature of sigs) tell("logs", { signature, err: null, logs: ALL_FILLED }, slot + ahead); } };
+    const { k, lines } = start(t, [node, node], [ear, { refuses: "logsSubscribe" }]), held = () => w.P(a).legs[0].rawBasis, before = held(); await go(); await s.run(300);
+    c.diagnostic(`${seed}: ${sigs.length} sent, ${JSON.stringify(k.n)} ${lines.filter((l) => /RAN OUT|UNTOLD|FILLED/.test(l))}`); assert.equal(held() < before, lands, "the scene"); assert.ok(w.get(a.seat)!.data[6] === 1, "the scene: still asked for"); got.push({ seed, ...ends(lines, k.n) }); assert.equal(w.conserved(), 0n);
+  }
+  assert.deepEqual(got, [{ seed: 540, ...NONE_FILLED }, { seed: 541, ...PART_FILLED }, { seed: 544, ...NONE_FILLED }]);
+});
+test("WISH_PART_STAYS a part is filled, and later both nodes name another close in a slot that no look reaches: the line still says in part", T, async (c) => {
+  const got: object[] = [];
+  for (const [seed, number] of [[542, false], [543, true]] as const) {
+    const { t, s, w, a, p, go } = await inPart(seed), sigs: string[] = []; let lose = false;
+    const node: Habit = { also: (m, args) => { if (m !== "sendTransaction" || !lose) return undefined; sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return "lost"; } };
+    const liar: EarHabit = { lies: (slot, tell) => { for (const signature of sigs) tell("logs", { signature, err: null, logs: SOME_FILLED }, slot + 1_000); } };
+    const { k, lines } = start(t, [node, node], [liar, liar]), held = () => w.P(a).legs[0].rawBasis, before = held(), mark = await go(number ? before - 1n : undefined); assert.ok(held() < before && w.get(a.seat)!.data[6] === 1, "the scene: filled in part"); const left = held(); lose = true; s.price(p, mark * 0.97); await s.run(300);
+    c.diagnostic(`${seed}: ${sigs.length} sent, ${JSON.stringify(k.n)} ${lines.filter((l) => /RAN OUT|UNTOLD|FILLED/.test(l))}`); assert.ok(sigs.length > 0 && held() === left, "the scene: signed again, and nothing more filled"); got.push({ seed, ...ends(lines, k.n) }); assert.equal(w.conserved(), 0n);
+  }
+  assert.deepEqual(got, [542, 543].map((seed) => ({ seed, ...PART_FILLED })));
+});
+test("WISH_PART_SAID the rest of a close that was filled in part runs out: one line says so, and it is counted, also when one of two nodes sends no logs", T, async (c) => {
+  const deaf: EarHabit = { refuses: "logsSubscribe" };
+  for (const [seed, ears] of [[533, undefined], [534, [deaf, {}]], [535, [{}, deaf]]] as const) {
+    const x = await inPart(seed), { s, w, a } = x, { k, lines } = ears ? start(x.t, [{}, {}], ears) : start(x.t); await x.go(); assert.ok(s.open(a) && w.get(a.seat)!.data[6] === 1, "the scene: filled in part, the rest still asked for"); await s.run(300);
+    c.diagnostic(`${seed}: ${JSON.stringify(k.n)} ${lines.filter((l) => /FILLED|RAN OUT|UNTOLD/.test(l))}`); assert.equal(lines.filter((l) => /RAN OUT/.test(l)).length, 1, `${seed}`); assert.equal((k.n as { partLeft?: number }).partLeft, 1, `${seed}`); assert.equal(w.conserved(), 0n);
+  }
 });
