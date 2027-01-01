@@ -37,7 +37,9 @@ export class Rule {
   }
   /** its header, and the whole file only when it was made live in another slot than the one read last. Undefined: the node answers, and shows no such account: then no seat is closed until it does. (No answer throws: then what was shown last counts on) */
   private async isNext(): Promise<boolean | undefined> {
-    const key = PublicKey.findProgramAddressSync([this.program.toBuffer()], LOADER)[0], read = (length: number) => this.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } }).then((r) => { const d = r.value[0]?.data; return d && d.length >= HEADER ? Buffer.from(d) : null; }), { ms: WAIT_MS, no: () => true });
+    const key = PublicKey.findProgramAddressSync([this.program.toBuffer()], LOADER)[0], { nodes } = this;
+    // (not through Nodes.ask: that one asks a silent node again and again, and each of those requests makes the round longer)
+    const read = async (length: number) => { nodes.asked++; const r = await Promise.race([nodes.list[0]!.getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } }), nodes.clock.sleep(WAIT_MS).then(() => { throw new Error("no answer"); })]), d = r.value[0]?.data; return d && d.length >= HEADER ? Buffer.from(d) : null; };
     const head = await read(HEADER); if (!head) return undefined; const slot = head.readBigUInt64LE(4); if (this.build?.slot !== slot) { const all = await read(HEADER + NEXT_SIZE); if (!all) return undefined; if (all.readBigUInt64LE(4) !== slot) throw new Error("another program meanwhile"); this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER)).digest("hex") === NEXT }; } return this.build.is;
   }
 }
