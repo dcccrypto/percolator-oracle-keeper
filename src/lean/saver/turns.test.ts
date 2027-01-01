@@ -113,10 +113,11 @@ test("the further accounts of a creator whose usual one is gone are refused: the
   await base.round(); const { sent } = await w.round(); assert.equal(sent.size, 24); assert.ok(!sent.has(bad.k)); for (const x of [base, w]) for (const m of x.l) m.fees ||= 9n * D;
   const a = await base.round(), b = await w.round(); assert.equal(b.sent.size, 24); assert.ok(b.asked - a.asked <= 2, `${b.asked} requests, ${a.asked} in a world where they are shown`);
 });
-test("the first -32603 ends each request of a split, and those for markets that were refused alone before: one wait of four seconds in a round, then none", async () => {
+test("the first -32603 ends each request of a split, and those for markets that were refused alone before: one wait of four seconds in a round, then none, and one of them is asked for in a minute, each in turn", async () => {
   const w = await world(25); for (const m of w.l) m.fees = 9n * D; w.far.code = -32603; for (const m of w.l.slice(0, 2)) w.far.refuse.add(usual(m.creator));
   await w.round(); assert.equal(w.waited(), 1); for (const m of w.l) m.fees ||= 9n * D; const { sent, asked } = await w.round();
-  assert.equal(sent.size, 23); assert.equal(asked, 4); assert.equal(w.waited(), 0); // the config, the look at the others, the two by themselves
+  assert.equal(sent.size, 23); assert.equal(asked, 3); assert.equal(w.waited(), 0); // the config, the look at the others, one of the two by itself
+  const asks: number[] = [], who = new Set<number>(); for (let r = 0; r < 6; r++) { for (const m of w.l) m.fees ||= 9n * D; const was = w.l.slice(0, 2).map((m) => w.h.had.get(m.k)), x = await w.round(); assert.equal(x.sent.size, 23); asks.push(x.asked); w.l.slice(0, 2).forEach((m, i) => { if (w.h.had.get(m.k) !== was[i]) who.add(i); }); } assert.deepEqual(asks, [2, 2, 3, 2, 2, 3]); assert.equal(who.size, 2);
 });
 test("-32603 for four seconds, and the last word is another one: it is split all the same", async () => {
   const w = await world(25); for (const m of w.l) m.fees = 9n * D; w.far.code = -32603; w.far.last = "429 Too Many Requests"; w.far.refuse.add(usual(w.l[7].creator)); assert.equal((await w.round()).sent.size, 24);
@@ -129,7 +130,7 @@ for (const code of REFUSALS) for (const n of [25, 200]) test(`${n} markets wait 
 for (const code of REFUSALS) test(`200 markets, every tenth is refused (${code}): no round makes more than 18 requests, and all the others are paid within twenty rounds, the refused ones once they are shown`, async () => {
   const w = await world(200), bad = w.l.filter((_, i) => i % 10 === 3); for (const m of w.l) m.fees = 9n * D; w.far.code = code; for (const m of bad) w.far.refuse.add(usual(m.creator)); let most = 0, n = 0;
   for (; n < 20 && w.l.some((m) => m.fees && !bad.includes(m)); n++) most = Math.max(most, (await w.round()).asked); assert.ok(w.l.every((m) => !m.fees || bad.includes(m)), `${w.l.filter((m) => m.fees).length} not paid after ${n} rounds`); assert.ok(most <= 18, `${most} requests`);
-  w.far.refuse.clear(); for (let r = 0; r < 4; r++) await w.round(); assert.ok(w.l.every((m) => !m.fees)); assert.equal(w.h.odd.size, 0); console.log(`paid after ${n} rounds, ${most} requests at the most`);
+  w.far.refuse.clear(); for (let r = 0; r < 5; r++) await w.round(); /* (the first of them is asked for within a minute, and then all the others) */ assert.ok(w.l.every((m) => !m.fees)); assert.equal(w.h.odd.size, 0); console.log(`paid after ${n} rounds, ${most} requests at the most`);
 });
 for (const code of REFUSALS) test(`ten markets of one creator whose usual account is gone, and one of the further ones is refused (${code}): they wait, and the others are paid as if it were shown, with nothing split`, async () => {
   const w = await world(25, 1, [], 10), same = w.l.slice(15), [one] = await further(w.h.o.payer.publicKey, same[0].creator); for (const m of w.l) m.fees = (same.includes(m) ? 9n : 2n) * D; w.far.code = code; w.far.refuse.add(one.at.toBase58());
@@ -147,9 +148,9 @@ test("a market that is refused alone goes behind the others, and one whose fees 
   const w = await world(60), bad = w.l[0]; w.l.forEach((m, i) => { m.fees = BigInt(100 - i) * D; }); w.far.refuse.add(usual(bad.creator)); await w.round(); assert.ok(w.h.had.has(bad.k)); assert.ok(w.h.unpaid.has(bad.k)); assert.ok(w.h.odd.has(bad.k));
   bad.fees = 0n; await w.round(); assert.ok(!w.h.odd.has(bad.k));
 });
-test("a remembered market that gets no answer is not asked first again: the other one gets its look in the next round", async () => {
+test("a remembered market that gets no answer is not asked first again: the other one gets the next look, a minute later", async () => {
   const w = await world(3), [a, b, c] = w.l; for (const m of [a, b]) { m.fees = 9n * D; w.far.refuse.add(usual(m.creator)); } c.fees = 2n * D; await w.round(); assert.equal(w.h.odd.size, 2); w.far.refuse.clear(); c.fees = 2n * D;
-  w.far.dead = 3; await w.round(); assert.ok(a.fees && b.fees); const [silent, other] = w.far.died.includes(usual(a.creator)) ? [a, b] : [b, a]; c.fees = 2n * D; w.far.dead = 4; await w.round(); assert.equal(other.fees, 0n); assert.ok(silent.fees);
+  w.far.dead = 3; await w.round(); assert.ok(a.fees && b.fees); const [silent, other] = w.far.died.includes(usual(a.creator)) ? [a, b] : [b, a]; w.far.dead = 0; for (let r = 0; r < 2; r++) { c.fees = 2n * D; await w.round(); assert.ok(a.fees && b.fees); } c.fees = 2n * D; w.far.dead = 4; await w.round(); assert.equal(other.fees, 0n); assert.ok(silent.fees);
 });
 
 for (const before of [false, true]) test(`60 markets wait and 25 new ones with more fees come in every round${before ? ", and the 60 were paid once before" : ""}: each of the 60 is paid within three rounds`, async () => {
