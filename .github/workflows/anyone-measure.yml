@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          ref: ${{ matrix.base == 'now' && '798ba1ca9e892866eb4e0c46171d03e46c9f6503' || '50ed696c285961010678cff82b69cb44661f2fcc' }}
+          ref: ${{ matrix.base == 'now' && 'db3e1bed6caad5fda05f8e11839f25bc2b4f7a4d' || 'fd298b718a8f4663074ba2a1ec1466a393651502' }}
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:
           version: 10.33.0
