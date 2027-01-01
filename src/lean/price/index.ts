@@ -53,7 +53,7 @@ const NEAR = 0.01, WIDE = 0.04;
 export function firstOf(looks: Look[], now: number, n: number): Mean | undefined {
   const apart = (x: Look[]) => { const px = x.map((y) => y.px); return Math.max(...px) / Math.min(...px) - 1; }, run: Look[] = []; let next = now;
   for (let i = looks.length - 1; i >= 0 && next - looks[i]!.to <= NEXT_MS; i--) { run.unshift(looks[i]!); next = looks[i]!.to; }
-  const last = run.at(-1); if (!last) return undefined; const need = Math.max(2, apart(looks) > NEAR ? 4 : n), from = run.findLastIndex((x) => last.at - x.to >= (need - 1) * READ_MS - 1_000); if (from < 0) return undefined;
+  const last = run.at(-1); if (!last) return undefined; const need = Math.max(2, apart(looks) > NEAR ? 4 : n), from = run.filter((x) => last.at - x.to >= (need - 1) * READ_MS - 1_000).length - 1; if (from < 0) return undefined;
   const of = run.slice(from), px = of.map((x) => x.px).sort((a, b) => a - b), d = apart(of), r = { at: last.at, low: px[0]!, high: px.at(-1)! };
   return d <= NEAR ? { ...r, px: last.px } : need === 4 && d <= WIDE ? { ...r, px: px[(px.length - 1) >> 1]! } : undefined;
 }
