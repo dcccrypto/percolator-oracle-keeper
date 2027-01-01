@@ -3,7 +3,7 @@
  * that behaves like a node: reads carry their slot, sendTransaction simulates first and refuses with the node's words, a transaction lands one slot after it was sent, a blockhash dies,
  * a signature has a status. Time stands still between two calls and moves with `pass`; 0.4 s are one slot.
  *
- *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those of the stack on devnet, 24 Dec 2026) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
+ *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those on devnet since the first program update, 31 Dec 2026; launcher.so and the _v7 files are older ones that some cases ask for) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
  *   LEAN_ELF_CORE, LEAN_ELF_OURS, LITESVM_DIR   other program files (percolator, insurance_module, oracle_adapter / feed_relay, launcher, risk_controller), another litesvm
  *   CASE=NAME,...          only the cases whose name starts with one of these      SHARD=i/n   every n-th case of each file, from the i-th (0 is the first)
  * With none of the first four the end-to-end tests are skipped and say so.
@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import bs58 from "bs58";
 import { Keypair, PublicKey, SystemProgram, Transaction, type Connection, type TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
 import * as core from "../vendor/core2/index.js";
@@ -25,12 +26,22 @@ import { readMarket, readPortfolio, mkt } from "../core.js";
 
 const REAL = process.env.LEAN_REAL_PROGRAMS === "1", here = path.join(import.meta.dirname, "programs"), CORE = process.env.LEAN_ELF_CORE || (REAL ? here : ""), OURS = process.env.LEAN_ELF_OURS || (REAL ? here : ""), LITE = process.env.LITESVM_DIR || (REAL ? import.meta.dirname : "");
 const files: Record<string, string> = { percolator: path.join(CORE, "percolator.so"), insurance_module: path.join(CORE, "insurance_module.so"), oracle_adapter: path.join(CORE, "oracle_adapter.so"), feed_relay: path.join(OURS, "feed_relay.so"), launcher: path.join(OURS, "launcher.so"), risk_controller: path.join(OURS, "risk_controller.so") };
+/** the program before pools that trade by signed orders: tests that open positions against a pool directly */
+export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so"), /** (the relays from c42 on do not take that controller) */ feed_relay: path.join(here, "feed_relay_v7.so") };
+/** the next Launcher, with a config that gives a fourth part of the fees to the pool */
+export const FOUR: Record<string, string> = { launcher: path.join(here, "launcher_next.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
-const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0;
+const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
 if (!(turns >= 1 && turn >= 0 && turn < turns)) throw new Error(`SHARD=${process.env.SHARD}: i/n with i from 0 to n - 1`);
 /** a case on the real programs */
-export const test = (name: string, o: { skip?: boolean | string; timeout?: number }, f: (c: any) => Promise<void> | void) => { const mine = cases++ % turns === turn; return base(name, { ...o, skip: missing || o.skip || (only && !only.some((x) => name.startsWith(x)) ? "not asked" : mine ? false : "in another shard") }, f); };
+export const test = (name: string, o: { skip?: boolean | string; timeout?: number }, f: (c: any) => Promise<void> | void) => { const mine = cases++ % turns === turn; return base(name, { ...o, skip: missing || o.skip || (only && !only.some((x) => name.startsWith(x)) ? "not asked" : mine ? false : "in another shard") }, (c) => { if (!said) { said = true; c.diagnostic(facts()); } return f(c); }); };
+/** what a log has to say about itself: commit, time of a slot, program files. (Requests a minute: 60, the keeper's default, unless a case says otherwise) */
+export const facts = (): string => {
+  let commit = "unknown"; const git = (...a: string[]) => execFileSync("git", ["-C", import.meta.dirname, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try { commit = git("rev-parse", "HEAD") + (git("status", "--porcelain", "--untracked-files=no") ? " with changes" : ""); } catch { /* a copy without git */ }
+  return JSON.stringify({ commit, slotMs: SLOT, requestsAMinute: 60, programs: Object.fromEntries(Object.entries(hashes()).map(([k, v]) => [k, v.slice(0, 16)])) });
+};
 export const hashes = (): Record<string, string> => Object.fromEntries(Object.entries(files).map(([k, f]) => [k, createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
 
 const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -43,13 +54,16 @@ interface Queued { raw: Buffer; tx: Transaction; sig: string; at: number; until:
 /** the terms of a launched market (24 Dec): FeedRelay, 6 bps a step, 5 bps of funding in 8 hours */
 export const TERMS: LC.LaunchParams = { imBps: 1_000n, mmBps: 500n, liqFeeBps: 100n, tradeFeeBps: 5n, maxMoveBps: 6n, maxOi: 1_000_000n * U, maxStaleness: 600n, minMm: 1_000n, fundingCfg: core.fundingCfg(5n) };
 
+/** waits of the buffer pools as on devnet, in slots */ const WAITS: [bigint, bigint] = [150n, 4_500n];
+
 export class World {
   readonly svm: any; private readonly lite: any;
   readonly ids = { percolator: Keypair.generate().publicKey, insurance_module: Keypair.generate().publicKey, oracle_adapter: Keypair.generate().publicKey, feed_relay: Keypair.generate().publicKey, launcher: Keypair.generate().publicKey, risk_controller: Keypair.generate().publicKey };
-  readonly admin = Keypair.generate(); /** protocol owner: guardian of every relay */ readonly owner = Keypair.generate(); readonly keeperKey = Keypair.generate(); readonly mint = Keypair.generate().publicKey; readonly dex = Keypair.generate(); readonly launcherCfg = Keypair.generate(); readonly registry = Keypair.generate();
+  readonly admin = Keypair.generate(); /** protocol owner: guardian of every relay */ readonly owner = Keypair.generate(); readonly keeperKey = Keypair.generate(); readonly mint = Keypair.generate().publicKey; readonly dex: { readonly publicKey: PublicKey }; readonly launcherCfg = Keypair.generate(); readonly registry = Keypair.generate();
   readonly vault: PublicKey; readonly pushProg = Keypair.generate().publicKey; readonly pythOwner = Keypair.generate().publicKey;
   readonly feeds: Feed[] = []; readonly launched: Launched[] = []; readonly traders: Trader[] = [];
-  /** ms of the test clock */ ms = 1_800_000_000_000; private frac = 0;
+  /** what the node makes of a list of accounts */ list: (rows: any[]) => any[] = (rows) => rows;
+  /** ms of the test clock */ ms = 1_800_000_000_000; private frac = 0; /** of this world; the default is SLOT_MS */ slotMs = SLOT;
   private queue: Queued[] = []; private readonly statuses = new Map<string, { slot: number; err: unknown }>(); private hash = 0;
   /** what went to the chain: for the assertions */
   readonly landed: { sig: string; slot: number; ok: boolean; err: string | null; ops: string[]; keys: string[]; bytes: number; cu: number; logs: string[] }[] = []; readonly calls: { method: string; ms: number }[] = [];
@@ -59,17 +73,20 @@ export class World {
   /** something that happens while the keeper sleeps */
   readonly later: { ms: number; f: () => void }[] = [];
 
-  constructor() {
+  /** `closed`: the dex of the public launch, where only the RiskController opens portfolios (its op 26 makes it) */
+  constructor(private readonly other: Record<string, string> = {}, readonly closed = false) {
     this.lite = createRequire(path.join(path.resolve(LITE), "x.js"))("litesvm"); this.svm = new this.lite.LiteSVM().withSigverify(false).withBlockhashCheck(false).withTransactionHistory(0n); this.clock(1_000n);
     for (const k of [this.admin, this.owner, this.keeperKey]) this.set(k.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000_000);
-    for (const [name, id] of Object.entries(this.ids)) this.program(id, fs.readFileSync(files[name]));
+    for (const [name, id] of Object.entries(this.ids)) this.program(id, fs.readFileSync(other[name] ?? files[name]));
     const m = Buffer.alloc(82); m.writeUInt32LE(1, 0); this.admin.publicKey.toBuffer().copy(m, 4); m.writeBigUInt64LE(1n << 62n, 36); m[44] = 6; m[45] = 1; this.set(this.mint, m, TOKEN);
-    const P = this.ids.percolator; this.must(core.createDexIxs(P, { dex: this.dex.publicKey, payer: this.admin.publicKey, mint: this.mint }), [this.dex]); this.vault = core.deriveDexVault(P, this.dex.publicKey)[0];
+    const P = this.ids.percolator, own = Keypair.generate(), pay = this.admin.publicKey; this.dex = closed ? { publicKey: RC.deriveClosedDex(this.ids.risk_controller, P, this.mint) } : own;
+    if (closed) this.must(RC.makeDexIxs(this.ids.risk_controller, { percolator: P, mint: this.mint, payer: pay, tokenProgram: TOKEN, lamports: core.rentExempt(core.DEX_SIZE) })); else this.must(core.createDexIxs(P, { dex: this.dex.publicKey, payer: pay, mint: this.mint }), [own]); this.vault = core.deriveDexVault(P, this.dex.publicKey)[0];
     this.must([FR.initRoot(this.ids.feed_relay, { authority: this.admin.publicKey, registrar: this.admin.publicKey, pythPushProg: this.pushProg, ownerPyth: this.pythOwner })]);
+    this.send([FR.setControl(this.ids.feed_relay, { registrar: this.admin.publicKey, control: this.ids.risk_controller })]); // (a relay before c40 does not know it)
     this.must([core.createProgramAccount({ payer: this.admin.publicKey, account: this.launcherCfg.publicKey, programId: this.ids.launcher, space: LC.LAUNCHER_CFG_SIZE }), core.createProgramAccount({ payer: this.admin.publicKey, account: this.registry.publicKey, programId: this.ids.launcher, space: LC.FEED_REGISTRY_SIZE })], [this.launcherCfg, this.registry]);
     this.must([this.launcherIx(this.launcherCfg.publicKey, this.registry.publicKey)], [this.launcherCfg, this.registry]);
   }
-  launcherIx(cfg: PublicKey, registry: PublicKey) { return LC.initLauncher(this.ids.launcher, { cfg, registry, percolator: this.ids.percolator, dex: this.dex.publicKey, protocolOwner: this.owner.publicKey, insuranceModule: this.ids.insurance_module, oracleAdapter: this.ids.oracle_adapter, protocolBps: 2_000n, bufferBps: 1_200n, minTradeFeeBps: 5n, bufCooldown: 0n, bufDelay: 0n, feedOwners: [this.pythOwner], authority: this.admin.publicKey, feedRelay: this.ids.feed_relay, pythPushProg: this.pushProg }); }
+  launcherIx(cfg: PublicKey, registry: PublicKey) { return LC.initLauncher(this.ids.launcher, { cfg, registry, percolator: this.ids.percolator, dex: this.dex.publicKey, protocolOwner: this.owner.publicKey, insuranceModule: this.ids.insurance_module, oracleAdapter: this.ids.oracle_adapter, protocolBps: 2_000n, bufferBps: 1_200n, minTradeFeeBps: 5n, bufCooldown: WAITS[0], bufDelay: WAITS[1], feedOwners: [this.pythOwner], authority: this.admin.publicKey, feedRelay: this.ids.feed_relay, pythPushProg: this.pushProg, ...(this.other === FOUR ? { liquidity: { bps: 4_800n, riskController: this.ids.risk_controller } } : {}) }); }
 
   // ---- accounts and time
   set(k: PublicKey, data: Buffer, owner: PublicKey, lamports = 100_000_000, executable = false): void { this.svm.setAccount({ address: k.toBase58(), data: new Uint8Array(data), executable, lamports: BigInt(lamports), programAddress: owner.toBase58(), space: BigInt(data.length) }); }
@@ -83,7 +100,7 @@ export class World {
   private clock(slot: bigint): void { const c = this.svm.getClock(); this.svm.setClock(new this.lite.Clock(slot, c.epochStartTimestamp, c.epoch, c.leaderScheduleEpoch, this.unix)); }
   /** time passes, slot by slot; what was sent lands; the price pusher posts every 20 s and whenever a price moved */
   pass(ms: number): void {
-    this.frac += ms; while (this.frac >= SLOT) { this.frac -= SLOT; this.ms += SLOT; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 50 === 0) this.post(f, f.price); this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
+    this.frac += ms; while (this.frac >= this.slotMs) { this.frac -= this.slotMs; this.ms += this.slotMs; this.clock(BigInt(this.slot) + 1n); for (const f of this.feeds) if (f.live && this.slot % 15 === 0) this.post(f, f.price); /* (our robots agree every 15 slots; the relay of c43 pays for at most 25 slots of each agreement) */ this.land(); for (const x of this.later.splice(0)) if (x.ms <= this.ms) x.f(); else this.later.push(x); }
   }
   private land(): void { const q = this.queue; this.queue = []; for (const x of q) if (this.slot < x.at) this.queue.push(x); else if (this.slot <= x.until) this.statuses.set(x.sig, this.exec(x.tx, x.raw.length, x.sig)); }
 
@@ -109,7 +126,12 @@ export class World {
   /** a transaction of somebody else, at once */
   send(ixs: TransactionInstruction[], signers: Keypair[] = []): { ok: boolean; code: number | null; logs: string[]; cu: number; bytes: number } {
     const tx = new Transaction({ feePayer: this.admin.publicKey, recentBlockhash: this.nextHash() }).add(...ixs), all = [this.admin, ...signers.filter((k) => ixs.some((i) => i.keys.some((x) => x.isSigner && x.pubkey.equals(k.publicKey))) && !k.publicKey.equals(this.admin.publicKey))]; tx.sign(...all);
-    const bytes = tx.serialize().length, v = this.verdict(this.svm.sendTransaction(this.shape(tx))); return { ok: !v.err, code: v.err?.code ?? null, logs: v.logs, cu: v.cu, bytes };
+    const bytes = tx.serialize({ requireAllSignatures: false }).length, v = this.verdict(this.svm.sendTransaction(this.shape(tx))); return { ok: !v.err, code: v.err?.code ?? null, logs: v.logs, cu: v.cu, bytes };
+  }
+  /** what would come of it now, without doing it: the accounts as they would be, or null when it is refused */
+  would(ixs: TransactionInstruction[]): Map<string, Buffer> | null {
+    const tx = new Transaction({ feePayer: this.admin.publicKey, recentBlockhash: this.nextHash() }).add(...ixs); tx.sign(this.admin); const r = this.svm.simulateTransaction(this.shape(tx)); if (this.verdict(r).err) return null;
+    return new Map(r.postAccounts().map((x: any) => [String(x.address ?? x[0]), Buffer.from((x.data ?? x[1].data) as Uint8Array)]));
   }
   must(ixs: TransactionInstruction[], signers: Keypair[] = []) { const r = this.send(ixs, signers); if (!r.ok) throw new Error(`refused with ${r.code}\n${r.logs.join("\n")}`); return r; }
   private nextHash(): string { return bs58.encode(createHash("sha256").update(`h${this.hash++}`).digest()); }
@@ -121,7 +143,7 @@ export class World {
     return {
       rpcEndpoint: "http://127.0.0.1:0",
       getMultipleAccountsInfoAndContext: call("getMultipleAccounts", (keys: PublicKey[], o: any) => { if (keys.length > 100) throw new Error("too many accounts"); for (const k of keys) w.known.add(k.toBase58()); const cut = o?.dataSlice; return { context: { slot: w.slot }, value: keys.map((k) => { const a = w.get(k); return a && cut ? { ...a, data: a.data.subarray(cut.offset, cut.offset + cut.length) } : a; }) }; }),
-      getProgramAccounts: call("getProgramAccounts", (program: PublicKey, o: any) => ({ context: { slot: w.slot }, value: w.svm.getProgramAccounts(program.toBase58()).filter((a: any) => o.filters.every((f: any) => ("dataSize" in f ? a.data.length === f.dataSize : (() => { const b = bs58.decode(f.memcmp.bytes); return Buffer.from(a.data.slice(f.memcmp.offset, f.memcmp.offset + b.length)).equals(Buffer.from(b)); })()))).map((a: any) => ({ pubkey: new PublicKey(a.address), account: { data: Buffer.from(a.data), owner: program, lamports: Number(a.lamports), executable: false } })) })),
+      getProgramAccounts: call("getProgramAccounts", (program: PublicKey, o: any) => ({ context: { slot: w.slot }, value: w.list(w.svm.getProgramAccounts(program.toBase58()).sort((x: any, y: any) => (x.address < y.address ? -1 : 1)).filter((a: any) => o.filters.every((f: any) => ("dataSize" in f ? a.data.length === f.dataSize : (() => { const b = bs58.decode(f.memcmp.bytes); return Buffer.from(a.data.slice(f.memcmp.offset, f.memcmp.offset + b.length)).equals(Buffer.from(b)); })()))).map((a: any) => ({ pubkey: new PublicKey(a.address), account: { data: Buffer.from(a.data), owner: program, lamports: Number(a.lamports), executable: false } }))) })),
       getLatestBlockhash: call("getLatestBlockhash", () => ({ blockhash: w.nextHash(), lastValidBlockHeight: w.slot + 150 })),
       getEpochInfo: call("getEpochInfo", () => ({ blockHeight: w.slot, absoluteSlot: w.slot })),
       getSignatureStatuses: call("getSignatureStatuses", (sigs: string[]) => ({ context: { slot: w.slot }, value: sigs.map((s) => { const x = w.statuses.get(s); return x ? { slot: x.slot, err: x.err, confirmations: null, confirmationStatus: w.slot - x.slot >= 32 ? "finalized" : "confirmed" } : null; }) })),
@@ -145,22 +167,22 @@ export class World {
   }
 
   // ---- launches, exactly the instructions that the app sends
-  launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey } = {}) {
-    const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
-    const [split, bump] = LC.deriveSplitPda(P.launcher, record.publicKey), [pool, bufBump] = LC.deriveBufferPool(P.insurance_module, market.publicKey, 0n, 0n), [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey), pay = this.admin.publicKey, cfg = o.cfg ?? this.launcherCfg.publicKey;
+  launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey; /** else a new one each time */ creator?: Keypair } = {}) {
+    const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = o.creator ?? Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
+    const [split, bump] = LC.deriveSplitPda(P.launcher, record.publicKey), [pool, bufBump] = LC.deriveBufferPool(P.insurance_module, market.publicKey, ...WAITS), [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey), pay = this.admin.publicKey, cfg = o.cfg ?? this.launcherCfg.publicKey;
     const [adapterPda, adapterBump] = core.deriveOracleAuth(P.oracle_adapter, relay.publicKey), adapter = o.cls === 0;
     const first = [core.createProgramAccount({ payer: pay, account: market.publicKey, programId: P.percolator, space: core.MARKET_SIZE }), core.createProgramAccount({ payer: pay, account: record.publicKey, programId: P.launcher, space: LC.MARKET_RECORD_SIZE }),
       LC.launchMarket(P.launcher, { cfg, record: record.publicKey, creator: creator.publicKey, percolator: P.percolator, dex: this.dex.publicKey, market: market.publicKey, mint: this.mint, oracleAuth: adapter ? adapterPda : pda, splitPda: split, bump, bufBump, params: { ...TERMS, bufferAuth: pool, ...o.terms }, oracleCfg: relay.publicKey, oracleBump: adapter ? adapterBump : pdaBump, oracleClass: o.cls ?? 1 })];
     const second = [core.createProgramAccount({ payer: pay, account: relay.publicKey, programId: P.feed_relay, space: FR.RELAY_CFG_SIZE }), FR.initRelay(P.feed_relay, { cfg: relay.publicKey, percolator: P.percolator, source: feed.key, guardian: o.guardian ?? this.owner.publicKey, feedOrMarket: market.publicKey, params: { sourceType: FR.SOURCE_PYTH_V2, mode: 1, maxSourceAge: 60n, maxConfBps: 200n, feedId: feed.feedId, multBps: 10_000n, minFundDt: 1n, pdaBump, rootIdx: feed.idx, ...o.relay } }),
-      core.insInitPool(P.insurance_module, { payer: pay, market: market.publicKey, dex: this.dex.publicKey, quoteMint: this.mint, percolatorProgram: P.percolator, cooldownSlots: 0n, withdrawDelaySlots: 0n, poolKind: 1 })];
+      core.insInitPool(P.insurance_module, { payer: pay, market: market.publicKey, dex: this.dex.publicKey, quoteMint: this.mint, percolatorProgram: P.percolator, cooldownSlots: WAITS[0], withdrawDelaySlots: WAITS[1], poolKind: 1 })];
     return { first, second, signers: [market, record, creator], second_: [relay], l: { market: market.publicKey, record: record.publicKey, relay: relay.publicKey, creator, feed } as Launched };
   }
   launch(feed: Feed, o: Parameters<World["launchIxs"]>[1] = {}): Launched { const x = this.launchIxs(feed, o); this.must(x.first, x.signers); if (o?.cls !== 0) this.must(x.second, x.second_); this.launched.push(x.l); return x.l; }
   /** the creator's RiskController with its pool */
-  controller(l: Launched, money: bigint): { cfg: PublicKey; lp: Trader } {
+  controller(l: Launched, money: bigint, dials: Partial<RC.Dials> = {}): { cfg: PublicKey; lp: Trader } {
     const P = this.ids, cfg = RC.deriveRiskCfg(P.risk_controller, l.market, l.creator.publicKey)[0], [rcPda, bump] = RC.deriveRcPda(P.risk_controller, cfg), lp = Keypair.generate(), c = l.creator.publicKey;
     this.must([...RC.prepareCfgIxs(P.risk_controller, { market: l.market, creator: c, payer: this.admin.publicKey, lamports: core.rentExempt(RC.RC_CFG_SIZE) }), core.createProgramAccount({ payer: this.admin.publicKey, account: lp.publicKey, programId: P.percolator, space: core.PORTFOLIO_SIZE }),
-      RC.initRisk(P.risk_controller, { cfg, payer: c, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.publicKey, rcPda, bump, launcherRecord: l.record, dials: { lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 100n, spreadBps: 20n, lLaunch: 1_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [1_000n, 1_000n, 1_000n], epochSlots: 100n, minAgeSlots: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, venueMode: 0, attMaxTier: 1, riskAuth: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey, riskKey: Keypair.generate().publicKey } })], [l.creator, lp]);
+      RC.initRisk(P.risk_controller, { cfg, payer: c, percolator: P.percolator, dex: this.dex.publicKey, market: l.market, lpPortfolio: lp.publicKey, rcPda, bump, launcherRecord: l.record, dials: { lambdaBps: 10_000n, kinkBps: 5_000n, utilMaxBps: 100n, spreadBps: 20n, lLaunch: 1_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [1_000n, 1_000n, 1_000n], epochSlots: 100n, minAgeSlots: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, venueMode: 0, attMaxTier: 1, riskAuth: Keypair.generate().publicKey, lpAuth: Keypair.generate().publicKey, riskKey: Keypair.generate().publicKey, ...dials } })], [l.creator, lp]);
     this.deposit(lp.publicKey, money); return { cfg, lp: { kp: l.creator, pfl: lp.publicKey } };
   }
 
@@ -173,7 +195,8 @@ export class World {
     const src = Keypair.generate().publicKey, b = Buffer.alloc(165); this.mint.toBuffer().copy(b, 0); this.admin.publicKey.toBuffer().copy(b, 32); b.writeBigUInt64LE(amount, 64); b[108] = 1; this.set(src, b, TOKEN);
     this.must([(insurance ? core.depositInsurance : core.depositBuffer)(this.ids.percolator, { dex: this.dex.publicKey, mint: this.mint, vault: this.vault, market, depositor: this.admin.publicKey, sourceToken: src, amount })]);
   }
-  trader(money: bigint, kp = Keypair.generate()): Trader { const p = Keypair.generate(); if (!this.get(kp.publicKey)) this.set(kp.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000); this.must(core.createPortfolioIxs(this.ids.percolator, { dex: this.dex.publicKey, portfolio: p.publicKey, owner: kp.publicKey, payer: this.admin.publicKey }), [p, kp]); if (money > 0n) this.deposit(p.publicKey, money); const t = { kp, pfl: p.publicKey }; this.traders.push(t); return t; }
+  /** An account without a seat. In the closed dex no such account can exist: there it stands for a seat, and saves the test a pool. (The dex would have to sign; the test chain does not check that) */
+  trader(money: bigint, kp = Keypair.generate()): Trader { const p = Keypair.generate(); if (!this.get(kp.publicKey)) this.set(kp.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000); const ixs = core.createPortfolioIxs(this.ids.percolator, { dex: this.dex.publicKey, portfolio: p.publicKey, owner: kp.publicKey, payer: this.admin.publicKey }); if (this.closed) for (const x of ixs[1].keys) if (x.pubkey.equals(this.dex.publicKey)) x.isSigner = true; this.must(ixs, [p, kp]); if (money > 0n) this.deposit(p.publicKey, money); const t = { kp, pfl: p.publicKey }; this.traders.push(t); return t; }
   M(k: PublicKey) { return readMarket(k, this.get(k)!.data); }
   P(k: PublicKey | Trader) { const p = "pfl" in k ? k.pfl : k; return readPortfolio(p, this.get(p)!.data); }
   /** both are refreshed, then `buyer` buys `qty` contracts from `seller` at the mark */
@@ -194,15 +217,19 @@ export class World {
     return { schema: "percolator-lean-stack/1", network: "local", coreRules: "rewrite-v1", dex: this.dex.publicKey.toBase58(), mint: this.mint.toBase58(), singletons: { launcherCfg: this.launcherCfg.publicKey.toBase58() }, programs: Object.fromEntries(Object.entries(this.ids).map(([k, id]) => [k, { id: id.toBase58() }])),
       markets: Object.fromEntries(Object.entries(o.official ?? {}).map(([s, l]) => [s, { market: l.market.toBase58(), oracle: "feed_relay", relayCfg: l.relay.toBase58() }])) };
   }
-  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; env?: Record<string, string> } = {}): Keeper {
+  keeper(o: { official?: Record<string, Launched>; /** takeover portfolios for the markets of the manifest */ takers?: PublicKey[]; /** and for those that users launched */ userTakers?: PublicKey[]; journal?: string | null; live?: boolean; /** price changes are told at once */ told?: boolean; env?: Record<string, string> } = {}): Keeper {
     const cfg = loadRewriteConfig(this.manifest(o), { LIQ_PORTFOLIOS: (o.takers ?? []).map((k) => k.toBase58()).join(","), LIQ_USER_PORTFOLIOS: (o.userTakers ?? []).map((k) => k.toBase58()).join(","), ...o.env });
-    return new Keeper({ cfg, conn: this.conn, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
+    return new Keeper({ cfg, conn: this.conn, watch: o.told ? this.ws : null, payer: this.keeperKey, live: o.live ?? true, journal: o.journal ?? null, now: () => this.ms, log: (l) => { this.lines.push(`${this.slot} ${l}`); if (process.env.VERBOSE) console.log(`${this.slot} ${l}`); } });
   }
+  /** the websocket: who listens to what; `tell` passes on what an account says now, and waits until the keeper has done what it does about it */
+  readonly listens = new Map<number, { key: string; program: boolean; size: number; /** the first byte of a second filter, and where */ byte?: [number, number]; f: (...a: any[]) => void }>(); private subs = 0;
+  readonly ws: any = { onAccountChange: (k: PublicKey, f: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: false, size: 0, f }); return this.subs; }, onProgramAccountChange: (k: PublicKey, f: any, o: any) => { this.listens.set(++this.subs, { key: k.toBase58(), program: true, size: o.filters[0].dataSize, ...(o.filters[1] ? { byte: [o.filters[1].memcmp.offset, bs58.decode(o.filters[1].memcmp.bytes)[0]] as [number, number] } : {}), f }); return this.subs; }, removeAccountChangeListener: async (id: number) => { this.listens.delete(id); } };
+  async tell(k: PublicKey): Promise<void> { const a = this.get(k)!, c = { slot: this.slot }; for (const x of [...this.listens.values()]) if (x.program ? x.key === a.owner.toBase58() && x.size === a.data.length && (!x.byte || a.data[x.byte[0]] === x.byte[1]) : x.key === k.toBase58()) if (x.program) x.f({ accountId: k, accountInfo: a }, c); else x.f(a, c); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); }
   /** a takeover portfolio of the keeper */
   taker(money: bigint): Trader { return this.trader(money, this.keeperKey); }
   /** runs the keeper for `ms` of test time, or until `done` */
-  async run(k: Keeper, ms: number, done?: () => boolean): Promise<number> {
-    const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(SLOT, pause)); } return this.ms - t0;
+  async run(k: Pick<Keeper, "round" | "quiet">, ms: number, done?: () => boolean): Promise<number> {
+    const t0 = this.ms, end = t0 + ms; while (this.ms < end) { const pause = await k.round(); await k.quiet(); if (done?.()) break; this.pass(Math.max(this.slotMs, pause)); } return this.ms - t0;
   }
   /** requests in the last `ms`, by method */
   requests(ms: number): Record<string, number> { const out: Record<string, number> = {}; for (const c of this.calls) if (c.ms > this.ms - ms) out[c.method] = (out[c.method] ?? 0) + 1; return out; }

@@ -49,7 +49,7 @@ async function main() {
     getProgramAccounts: async (p, o) => (await at().getProgramAccounts(p, o)) as never,
   };
   const userFeeds = cfg.userFeeds ? new UserFeeds({
-    conn: feedConn, programId, set, adapterProgram: new PublicKey(cfg.userFeeds.adapterProgram), coreProgram: new PublicKey(cfg.userFeeds.coreProgram),
+    conn: feedConn, programId, set, adapterProgram: new PublicKey(cfg.userFeeds.adapterProgram), coreProgram: new PublicKey(cfg.userFeeds.coreProgram), ...(cfg.userFeeds.relayProgram ? { relayProgram: new PublicKey(cfg.userFeeds.relayProgram) } : {}),
     stateFile: cfg.userFeeds.stateFile ?? `pfp-user-feeds-${payer.publicKey.toBase58().slice(0, 8)}.json`, log,
   }) : undefined;
   await userFeeds?.poll();

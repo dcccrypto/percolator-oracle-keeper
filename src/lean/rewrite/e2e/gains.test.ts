@@ -1,0 +1,48 @@
+/** A gain that is not paid yet saves somebody, after the keeper was away for the fall (Risk and Attacker seats, council round 4): many owe it, one owes it to two, it saves one of our own takeover portfolios. */
+import assert from "node:assert/strict";
+import { Transaction } from "@solana/web3.js";
+import { FR, U, World, core, test, type Launched, type Trader } from "./world.js";
+import { check } from "../plan.js";
+const T = (n: string, f: (c: any) => Promise<void>) => test(n, { timeout: 1_500_000 }, f), ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op));
+const crankIx = (w: World, x: Launched) => FR.crank(w.ids.feed_relay, { cfg: x.relay, market: x.market, source: x.feed.key, relayPda: FR.deriveRelayPda(w.ids.feed_relay, x.relay)[0], percolator: w.ids.percolator });
+/** somebody else moves the marks while no keeper runs */
+const alone = (w: World, xs: Launched[], to: bigint) => { for (const x of xs) w.post(x.feed, to * U); for (let i = 0; i < 4_000 && xs.some((x) => w.M(x.market).markPrice !== to * U); i++) { w.pass(400); for (const x of xs) w.send([crankIx(w, x)]); } };
+const state = (w: World, t: Trader, l: Launched[]) => { const c = check(w.P(t), new Map(l.map((x) => [x.market.toBase58(), w.M(x.market)])), BigInt(w.slot) + 1n); return { state: c.state, money: Number(c.money) / 1e6, mm: Number(c.mm) / 1e6, unpaid: Number(c.unpaid) / 1e6, loss: Number(c.loss) / 1e6 }; };
+/** T: long BTC, short ETH; his gain on ETH waits for five ETH longs. `listed`: is T one of the keeper's takeover portfolios (the only difference)? V: a plain trader, half of T, whose gain waits for the same five */
+async function own(c: any, listed: boolean, withV: boolean) {
+  const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), t = w.taker(1_520n * U), free = w.taker(100_000n * U), official = Object.fromEntries(l.map((x) => [x.feed.name, x]));
+  const k0 = w.keeper({ official, takers: [free.pfl] }); await w.run(k0, 20_000); for (const x of l) w.buffer(x.market, 1_000n * U); const [btc, eth] = l, maker = w.trader(1_000_000n * U);
+  const longs = Array.from({ length: 5 }, () => w.trader(400n * U)), v = w.trader(760n * U); w.trade(btc.market, t, maker, 90n * U); for (const q of longs) w.trade(eth.market, q, t, 12n * U); if (withV) { w.trade(btc.market, v, maker, 45n * U); for (const q of longs) w.trade(eth.market, q, v, 6n * U); }
+  await w.run(k0, 5_000); alone(w, [btc, eth], 88n); const before = { t: state(w, t, l), v: state(w, v, l) }; const from = w.lines.length, buf = w.M(btc.market).buffer;
+  const k = w.keeper({ official, takers: listed ? [t.pfl, free.pfl] : [free.pfl] }), ns: number[] = []; await w.run(k, 120_000, () => { ns.push(k.liquidator.risk.has(t.pfl.toBase58()) ? 1 : 0); return false; }); const after = { t: state(w, t, l), v: state(w, v, l) }, l1 = w.lines.slice(from), name = (q: Trader) => l1.filter((x) => x.includes(" TAKEN OVER ") && x.includes(`of ${q.pfl.toBase58()}`)).length;
+  const r1 = { savesSent: l1.filter((x) => /SEND .*REFRESH/.test(x)).length, takeoversOfT: name(t), takeoversOfV: withV ? name(v) : null, roundsTInTrouble: ns.reduce((a, b) => a + b, 0), rounds: ns.length, why: k.liquidator.risk.get(t.pfl.toBase58())?.why ?? null };
+  w.post(btc.feed, 80n * U); w.post(eth.feed, 88n * U); await w.run(k, 1_500_000, () => w.M(btc.market).markPrice <= 80n * U || w.M(btc.market).status !== core.STATUS.ACTIVE); await w.run(k, 30_000);
+  c.diagnostic(JSON.stringify({ listed, withV, before, after120s: after, ...r1, later: { t: state(w, t, l), v: state(w, v, l), liquidations: ops(w, "percolator:12").length, btcBufferPaid: Number(buf - w.M(btc.market).buffer) / 1e6, btc: w.M(btc.market).statusName }, conserved: String(w.conserved()) }));
+  assert.equal(after.t.state, "ok", "T is saved by its gain"); assert.equal(name(t), 0); if (withV) { assert.equal(after.v.state, "ok"); assert.equal(name(v), 0, "V is saved by the same refreshes"); } assert.equal(w.conserved(), 0n);
+}
+for (const v of [false, true]) { T(`OWNT_${v ? "V" : "N"} T is one of our takeover portfolios`, (c) => own(c, true, v)); T(`PLAINT_${v ? "V" : "N"} T is a plain portfolio`, (c) => own(c, false, v)); }
+/** V owes more than he has on BTC; his gain on ETH covers it and waits for `n` ETH longs, $9,000 in all. `slow`: refreshes land so many slots after they were sent, a closing after one */
+async function broke(c: any, n: number, slow: number, runs = false) {
+  const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), free = w.taker(100_000n * U), official = Object.fromEntries(l.map((x) => [x.feed.name, x]));
+  const k0 = w.keeper({ official, takers: [free.pfl] }); await w.run(k0, 20_000); const [btc, eth] = l, maker = w.trader(1_000_000n * U); for (const x of l) w.buffer(x.market, 100n * U);
+  const v = w.trader(1_830n * U), longs = Array.from({ length: n }, () => w.trader((3_600n * U) / BigInt(n))); w.trade(btc.market, v, maker, 90n * U); for (const q of longs) w.trade(eth.market, q, v, (90n * U) / BigInt(n)); await w.run(k0, 5_000); let served = ''; if (runs) { const b0 = w.M(btc.market).buffer; for (const x of [btc, eth]) w.post(x.feed, 78n * U); await w.run(k0, 1_800_000, () => [btc, eth].every((x) => w.M(x.market).markPrice === 78n * U)); served = JSON.stringify({ keeperRunsAllTheTime: true, liquidations: ops(w, 'percolator:12').length, takeovers: ops(w, 'percolator:15').length, btcBufferPaid: Number(b0 - w.M(btc.market).buffer) / 1e6, btc: w.M(btc.market).statusName, v: state(w, v, l) }); c.diagnostic(served); assert.equal(ops(w, "percolator:12").length, 0); assert.equal(w.M(btc.market).buffer, b0); return; } alone(w, [btc, eth], 78n);
+  const before = state(w, v, l), from = w.lines.length, buf = w.M(btc.market).buffer; w.fault = (m, a) => { if (m === "sendTransaction") w.lag = Transaction.from(a[0]).instructions.some((i) => i.programId.equals(w.ids.percolator) && i.data[0] === 12) ? 1 : slow; return undefined; };
+  const k = w.keeper({ official, takers: [free.pfl] }); await w.run(k, 60_000); const p = w.P(v);
+  c.diagnostic(JSON.stringify({ ethLongs: n, refreshLandsAfterSlots: slow, before, liquidations: ops(w, "percolator:12").length, failedClosings: w.landed.filter((x) => !x.ok && x.ops.includes("percolator:12")).length, btcBufferPaid: Number(buf - w.M(btc.market).buffer) / 1e6, btc: w.M(btc.market).statusName, hisPositions: p.legs.filter((x) => x.rawBasis > 0n).length, his: Number(p.capital + p.totalLockedMm) / 1e6, conserved: String(w.conserved()) }));
+  assert.equal(ops(w, "percolator:12").length, 0, "closed although his gain covers it"); assert.equal(w.M(btc.market).buffer, buf); assert.equal(w.M(btc.market).statusName, "Active"); assert.equal(w.conserved(), 0n);
+}
+T(`BRUNS_N40 the same with a keeper that runs through the fall`, (c) => broke(c, 40, 1, true));
+for (const n of [10, 22, 24, 40]) for (const s of [1, 2]) T(`BROKE_N${n}_S${s} broke, but his gain covers it`, (c) => broke(c, n, s));
+async function stage() {
+  const w = new World(), f = ["BTC", "ETH", "SOL"].map((x) => w.feed(x, 100n * U)), l = f.map((x) => w.launch(x)), own = [0, 1].map(() => w.taker(100_000n * U)), k = w.keeper({ official: Object.fromEntries(l.map((x) => [x.feed.name, x])), takers: own.map((t) => t.pfl) });
+  await w.run(k, 20_000); for (const x of l) w.buffer(x.market, 1_000n * U); return { w, f, l, k, btc: l[0].market, maker: w.trader(1_000_000n * U) };
+}
+/** two broke traders whose gains one loser owes; his refresh lands `slowSave` slots after the rest. `live`: the keeper runs all the time, a stranger cranks both prices every second slot too */
+async function twins4(c: any, two: boolean, slowSave: number, live: boolean, n = 1n) {
+  const s = await stage(), { w, f, l, k, btc, maker } = s, v = w.trader(1_500n * U * n), a = w.trader(3_000n * U * n), owes = w.trader(80_000n * U); w.trade(btc, v, maker, 90n * U * n); w.trade(l[1].market, v, owes, 45n * U * n); if (two) { w.trade(btc, a, maker, 180n * U * n); w.trade(l[1].market, a, owes, 90n * U * n); } await w.run(k, 60_000);
+  const acc = w.accept.bind(w); (w as any).accept = (raw: Buffer) => { w.lag = raw.includes(owes.pfl.toBuffer()) ? 1 + slowSave : 1; return acc(raw); }; const from = w.lines.length, buf = w.M(btc).buffer, end = () => w.M(btc).markPrice <= 82n * U && w.M(l[1].market).markPrice >= 120n * U; w.post(f[0], 82n * U); w.post(f[1], 120n * U);
+  if (live) { const pass = w.pass.bind(w); (w as any).pass = (ms: number) => { for (let q = 0; q < ms; q += 800) { pass(Math.min(800, ms - q)); w.send(l.slice(0, 2).map((x) => crankIx(w, x))); } }; await w.run(k, 600_000, end); } else for (let i = 0; i < 900 && !end(); i++) { w.pass(800); if (i % 20 === 0) for (const x of f) w.post(x, x.price); w.must(l.slice(0, 2).map((x) => crankIx(w, x))); }
+  await w.run(k, 40_000); const closed = w.landed.filter((x) => x.ok && x.ops.includes("percolator:12")).length; c.diagnostic(JSON.stringify({ two, slowSave, live, closed, bufferPaid: Number(buf - w.M(btc).buffer) / 1e6, btc: w.M(btc).statusName })); assert.equal(closed, 0, "closed although his gain covers it"); assert.equal(w.M(btc).buffer, buf); assert.equal(w.conserved(), 0n); void from;
+}
+for (const n of [1n, 4n]) { T(`TWINS_X${n} two whose gains the same loser owes, ${n === 1n ? "" : "their debt is more than the buffer has, "}his refresh lands late`, (c) => twins4(c, true, 2, false, n)); }
+T("TWINS_ONE one alone, the same", (c) => twins4(c, false, 2, false)); T("TWINS_LIVE the two with a keeper that runs all the time", (c) => twins4(c, true, 2, true, 4n));

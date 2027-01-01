@@ -6,14 +6,15 @@
 import { AddressLookupTableAccount, Keypair, PublicKey } from "@solana/web3.js";
 import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
-import { BATCH_MAX, FEED_SIZE, KIND, SET_SIZE, parseFeed, parseSet, type PostEntry } from "./client.ts";
+import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
+import { parseAnyFeed } from "./feed.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { pfp, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy } from "./policy.ts";
 import type { MarketObs, SourceRecord } from "./pusher-types.ts";
 import type { HubResult } from "./sources/index.ts";
-import { computeValue, isDue, limitMove, readFeed, SLOTS_PER_MIN, type LastPost, type Seen, type SkipReason } from "./value.ts";
+import { computeValue, isDue, limitMove, readFeed, SLOTS_PER_MIN, type LastPost, type Seen, type SkipReason, QUIET_ALARM_SEC, QUIET_MAX_SEC } from "./value.ts";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 /** balance check cadence: a Post costs 5,000 lamports, so 1.5 SOL lasts months; one getBalance per 5 min keeps the shared devnet RPC budget for Posts */
@@ -57,7 +58,7 @@ export class PushFeedPusher {
   private h: HealthDoc;
   private lastLog = new Map<string, { text: string; atMs: number }>();
   private lastBalanceMs = -Infinity;
-  private kindState = new Map<string, boolean>();
+  private kindState = new Map<string, boolean>(); /** since when a market has no price at all, and Jupiter has none for it */ private noJup = new Map<string, number>();
   private stopped = false;
   private ticking = false;
   private nextPolicies: LoadedPolicy[] | null = null;
@@ -173,19 +174,21 @@ export class PushFeedPusher {
 
     // 1. which markets may be served
     const seenBefore = new Map(this.seen);
-    const lost: { feed: string; slot: bigint; count: bigint }[] = [], servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
+    const lost: { feed: string; slot: bigint; count: bigint }[] = [], servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>(), limitedHere = new Set<string>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
-      if (!info || !info.owner.equals(this.o.programId) || info.data.length !== FEED_SIZE) return this.skip(lp.policy.market, "feed_mismatch", "feed account missing or not owned by the program", res);
-      const f = parseFeed(Buffer.from(info.data));
+      const f = info?.owner.equals(this.o.programId) ? parseAnyFeed(info.data) : null;
+      if (!f) return this.skip(lp.policy.market, "feed_mismatch", "feed account missing or not owned by the program", res);
       if (!f.set.equals(this.o.set)) return this.skip(lp.policy.market, "feed_mismatch", "feed belongs to another set", res);
       if (f.unitExp !== lp.policy.unitExp) return this.skip(lp.policy.market, "feed_mismatch", `on-chain unitExp ${f.unitExp} != policy ${lp.policy.unitExp}`, res);
       if (f.pending.kind === KIND.setPolicy) this.logOnce(`alert:setpolicy:${lp.policy.market}`, pfp("ALERT", { kind: "setpolicy_pending", market: lp.policy.market, proposed: f.pending.policy.toString("hex"), effectiveSlot: f.pending.effectiveSlot }));
       const bad = allowlistCheck(lp, f.policyHash);
       if (bad) return this.skip(lp.policy.market, "allowlist", bad, res);
       // also while the feed is paused: the posts that tell its last price are still there then
-      const read = lp.policy.maxMovePerMinBps !== undefined ? readFeed(this.seen.get(lp.policy.feed) ?? [], f, BigInt(Math.floor(nowMs / 400)), set, this.publishedOf(lp.policy.feed, f.aggCount)) : undefined;
+      const ours = lp.policy.maxMovePerMinBps !== undefined && !f.limited; // a v2 feed is limited by the program: the pusher posts what it sees
+      if (ours) limitedHere.add(lp.policy.market);
+      const read = ours ? readFeed(this.seen.get(lp.policy.feed) ?? [], f, BigInt(Math.floor(nowMs / 400)), set, this.publishedOf(lp.policy.feed, f.aggCount)) : undefined;
       if (read) this.seen.set(lp.policy.feed, read.seen);
       if (read && f.price === 0n && f.aggCount > 0n && read.skip !== "old_read" && !read.seen.some((x) => x.agg === f.lastAggSlot && x.cleared === "exact")) lost.push({ feed: lp.policy.feed, slot: f.lastAggSlot, count: f.aggCount });
       if (f.paused) return this.skip(lp.policy.market, "paused", "feed is paused", res);
@@ -217,9 +220,12 @@ export class PushFeedPusher {
         if (this.pending.has(p.market)) { res.notDue.push(p.market); m.lastReason = "pending"; continue; }
         const v = computeValue(p, hub.obs.get(p.market) ?? [], nowSec, { confCapBps: set.params.confCapBps, maxAgeSecs: set.params.maxAgeSecs, ...(stored.has(p.market) ? { storedPubTime: stored.get(p.market)! } : {}) });
         m.sourcesTotal = p.sources.length; m.sourcesFresh = v.all.filter((x) => x.state === "fresh").length;
+        const jup = v.all.find((x) => x.kind === "jupiter-v3"), quiet = jup && jup.state !== "fresh" ? (jup.time ? nowSec - jup.time : -1) : 0; m.quietSec = quiet; // -1: it never answered, or says it has no price
+        if (quiet > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor(quiet / 60), stopsAfter: `${QUIET_MAX_SEC / 60} min` }));
+        if (!v.ok && quiet === -1) { /* (after a restart, or it does not know the token: there is no last price to go on with) */ const since = this.noJup.get(p.market) ?? nowSec; this.noJup.set(p.market, since); if (nowSec - since > QUIET_ALARM_SEC) this.logOnce(`alert:quiet:${p.market}`, pfp("ALERT", { kind: "jupiter_silent", market: p.market, minutes: Math.floor((nowSec - since) / 60), stopsAfter: "nothing is published" })); } else this.noJup.delete(p.market);
         if (!v.ok) { this.skip(p.market, v.reason, v.detail, res); continue; }
         let { price, conf } = v;
-        if (p.maxMovePerMinBps !== undefined) {
+        if (p.maxMovePerMinBps !== undefined && limitedHere.has(p.market)) {
           limited.add(p.market);
           price = limitMove(v.price, this.seen.get(p.feed) ?? [], BigInt(context.slot), p.maxMovePerMinBps);
           if (price !== v.price) {
@@ -231,7 +237,7 @@ export class PushFeedPusher {
         const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
         if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
         dueInfo.set(p.market, due.why);
-        const srcRecs: SourceRecord[] = v.all.map((x) => ({ kind: x.kind, id: x.id, price: x.price ?? null, time: x.time ?? null, state: x.state, used: x.state === "fresh", ...(x.err ? { err: x.err.slice(0, 120) } : {}) }));
+        const srcRecs: SourceRecord[] = v.all.map((x) => ({ kind: x.kind, id: x.id, price: x.price ?? null, time: x.time ?? null, state: x.state, used: x.state === "fresh" || x.state === "quiet", ...(x.err ? { err: x.err.slice(0, 120) } : {}) }));
         obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: srcRecs, value: { price: price.toString(), conf: conf.toString(), pubTime: v.pubTime.toString(), policyTag: lp.tag } });
         entries.push({ market: p.market, feed: new PublicKey(p.feed), price, conf, pubTime: v.pubTime, policyTag: lp.tag });
       }
@@ -363,8 +369,9 @@ export class PushFeedPusher {
       const slotAtOrAfter = (t: number) => Math.ceil((t - phase) / every) * every + phase;
       let last = -Infinity;
       while (!this.stopped) {
+        if (this.now() < last - every) last = -Infinity; // the clock was set back: do not wait until it is there again
         const slot = slotAtOrAfter(Math.max(this.now(), last + 1));
-        for (let w = slot - this.now(); w > 0 && !this.stopped; w = slot - this.now()) await this.sleep(Math.min(w, 1_000)); // in 1 s steps so a stop signal is honoured at once
+        for (let w = slot - this.now(); w > 0 && w <= every && !this.stopped; w = slot - this.now()) await this.sleep(Math.min(w, 1_000)); // in 1 s steps so a stop signal is honoured at once
         if (this.stopped) break;
         last = slot;
         await this.tick();
