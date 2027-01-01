@@ -91,7 +91,7 @@ export class UserFeeds {
   private accepted = new Map<string, Accepted>(); // by feed
   private pending = new Map<string, Pending>(); // by policy hash: a forged memo naming a real feed must not displace the real one
   private wakes = new Map<string, Wake>(); // by signature
-  private unanswered = new Set<string>(); // signatures of wakes whose transaction was asked for and not read, the one tried longest ago first. Not stored
+  private unanswered = new Set<string>(); // signatures of wakes whose answer could not be read, the one tried longest ago first. Not stored
   private cursor: string | undefined;
   private walk: Walk | undefined;
   private used = new Map<string, Used>(); // feeds an Active market reads
@@ -283,7 +283,7 @@ export class UserFeeds {
     const soon = (a: Accepted) => this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC / 2;
     // anybody can write one: those of a feed that is awake anyway are not asked for, and of the others the newest and the oldest in turn, so that a crowd of new ones does not hide the real one
     const known = [...this.wakes.values()].filter((w) => this.accepted.has(w.feed) && !soon(this.accepted.get(w.feed)!)).sort((a, b) => b.at - a.at), todo: Wake[] = [];
-    // one that was asked for and not read comes after the others, so that it cannot stand in front of them round after round. Two of the reads are left for such
+    // one whose answer could not be read comes after the others, so that it cannot stand in front of them round after round. Two of the reads are left for such
     for (const sig of this.unanswered) if (!this.wakes.has(sig)) this.unanswered.delete(sig);
     const again = [...this.unanswered].flatMap((sig) => known.find((w) => w.sig === sig) ?? []), fresh = known.filter((w) => !this.unanswered.has(w.sig));
     while (fresh.length && todo.length < WAKE_CHECKS_PER_POLL - (again.length && 2)) { todo.push(fresh.shift()!); if (fresh.length) todo.push(fresh.pop()!); }
@@ -300,7 +300,7 @@ export class UserFeeds {
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
       // the node's error for a version that is not read is about this one transaction, and asking again changes nothing: it is let go and the next is looked at. An answer that web3.js cannot read (StructError)
       // is about this one too, but the next one may be better: the wake is kept and the next is looked at. Any other failure ends the round, and the wake is kept
-      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: TX_VERSION }); } catch (e) { if ((e as { code?: unknown } | null)?.code !== VERSION_UNSUPPORTED) { this.unanswered.delete(w.sig); this.unanswered.add(w.sig); if ((e as Error | null)?.name !== "StructError") throw e; unread++; why = e; continue; } this.wakes.delete(w.sig); this.dirty = true; unread++; why = e; continue; }
+      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: TX_VERSION }); } catch (e) { if ((e as { code?: unknown } | null)?.code !== VERSION_UNSUPPORTED) { if ((e as Error | null)?.name !== "StructError") throw e; this.unanswered.delete(w.sig); this.unanswered.add(w.sig); unread++; why = e; continue; } this.wakes.delete(w.sig); this.dirty = true; unread++; why = e; continue; }
       if (!tx) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;

@@ -641,13 +641,10 @@ test("with web3.js itself: however many answers cannot be read, the root admin's
   assert.deepEqual(feeds(s.uf), [s.e.f], `${node.seen.length} reads`); assert.ok(polls <= 8, `${polls}`);
 });
 
-test("an answer that could not be read is asked for again, and one that failed in another way does not come first the next time", async () => {
+test("an answer that could not be read is asked for again: nothing is let go", async () => {
   const s = await asleep(), odd = new Set<string>(), node = real(s, odd), mine = node.admins(); odd.add(mine);
   await s.uf.poll(); await s.uf.poll(); assert.deepEqual(node.seen, [mine, mine]); assert.deepEqual(feeds(s.uf), []);
   odd.clear(); await s.uf.poll(); assert.deepEqual(feeds(s.uf), [s.e.f], "nothing was let go");
-  const t = await asleep(), good = t.wake(), broken = t.stranger(), seen: string[] = [], tx = t.chain.getTransaction.bind(t.chain);
-  t.chain.getTransaction = (async (sig: string, o: never) => { seen.push(sig); if (sig === broken) throw new Error("Non-base58 character"); return tx(sig, o); }) as never;
-  await t.uf.poll(); assert.deepEqual(seen, [broken]); await t.uf.poll(); assert.deepEqual(seen.slice(1, 2), [good]); assert.deepEqual(feeds(t.uf), [t.e.f]);
 });
 
 test("a wake whose read failed once in another way keeps its turn, however many new ones come meanwhile", async () => {
