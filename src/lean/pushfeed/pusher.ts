@@ -71,8 +71,6 @@ export class PushFeedPusher {
   private behindSec = 0;
   /** feeds that never had a price */
   private first = new Set<string>();
-  /** added since the last beat: no beat has read the feed, so nobody can say yet whether it ever had a price */
-  private fresh = new Set<string>();
   private stopped = false;
   private running: Promise<TickResult> | null = null;
   private nextPolicies: LoadedPolicy[] | null = null;
@@ -120,8 +118,8 @@ export class PushFeedPusher {
   private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = this.stamp(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
-  /** worth a beat of its own when a reading comes: a feed that can be served and never had a price, or one that no beat has read yet */
-  waits(market: string): boolean { return (this.first.has(market) || this.fresh.has(market)) && !this.pending.has(market); }
+  /** a feed that can be served and never had a price */
+  waits(market: string): boolean { return this.first.has(market) && !this.pending.has(market); }
 
   /** Replaces the markets served. During a tick the change waits for its end; a market that stays (same name and feed) keeps its state. */
   setPolicies(next: LoadedPolicy[], tokens: unknown = this.h.tokens) { this.nextPolicies = next; this.h.tokens = tokens; if (!this.running) this.applyPolicies(); }
@@ -131,11 +129,11 @@ export class PushFeedPusher {
     const feedOf = new Map(next.map((p) => [p.policy.market, p.policy.feed])), had = new Map(this.o.policies.map((p) => [p.policy.market, p.policy.feed]));
     for (const [market, feed] of had) {
       if (feedOf.get(market) === feed) continue;
-      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market); this.fresh.delete(market);
+      delete this.h.markets[market]; this.lastPost.delete(market); this.pending.delete(market);
       for (const k of [...this.lastLog.keys()]) if (k.split(":")[1] === market) this.lastLog.delete(k);
     }
     const added: string[] = [];
-    for (const [market, feed] of feedOf) if (had.get(market) !== feed) { this.h.markets[market] = newMarketHealth(market, feed); added.push(market); this.fresh.add(market); }
+    for (const [market, feed] of feedOf) if (had.get(market) !== feed) { this.h.markets[market] = newMarketHealth(market, feed); added.push(market); }
     const removed = [...had].filter(([m, f]) => feedOf.get(m) !== f).map(([m]) => m);
     this.o.policies = next;
     if (added.length || removed.length) this.o.log(pfp("POLICIES", { markets: next.length, added: added.join(","), removed: removed.join(",") }));
@@ -164,7 +162,7 @@ export class PushFeedPusher {
   tick(): Promise<TickResult> { return this.running ? this.running.then(() => this.tick()) : (this.running = this.tickNow().finally(() => { this.running = null; })); }
   private async tickNow(): Promise<TickResult> {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 }, nowMs = this.now();
-    this.applyPolicies(); this.fresh.clear(); /* this beat reads them all */ this.h.ticks++;
+    this.applyPolicies(); this.h.ticks++;
     try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000)); }
     catch (e) { res.error = errText(e); this.failed(res.error); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
     this.h.at = this.stamp(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
