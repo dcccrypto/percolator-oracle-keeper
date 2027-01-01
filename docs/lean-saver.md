@@ -96,6 +96,8 @@ The creator of a locked pool gives a public notice, and 7 days later the pool en
 
 **How fast:** 300 seats in 295 or 296 slots (71 s) at 120 requests a minute, whether the price stands or jumps by 20 %; 334 and 359 slots when the chain takes nothing under a fee of 20,000 and 300,000 millionths of a lamport for each unit. At 60 requests a minute 766 to 1,125 slots (three to four and a half minutes). Who is closed before the mark has followed a jump gets that much less of it, or loses that much less; nobody can open any more, so nobody can use it. **What it takes from the saver:** nothing that we could measure, with one key and one node (`ENDED_BESIDE`).
 
+**What it takes from owners who ask for a close** on another market (op 16) while 300 such seats are closed: at 120 requests a minute the middle one waits 32 to 34 slots instead of 28 to 32, the longest 40 to 46 instead of 38 to 39; at 60 the middle one 46 to 53 instead of 36 to 43, the longest 77 to 132 instead of 65 to 130 (three seeds with 20 owners each). While somebody always waits each round ends with one such close, and that request moves the next round by half a second, at 60 by a second. And of the quarter of a SOL that the helper's purse keeps for seats with money on them at least half, 0.125 SOL, stays for these owners (`ENDED_PURSE`). The outsider does not see that purse, only the key: 1 under 0.5 SOL, 2 under 0.1.
+
 **The outsider** says 1 when a seat is still open five minutes after that day is over, 2 after an hour, while the market is active and the program is the one that closes them (`ENDED_TOLD`). When its node does not show which program is live: 1 (`ENDED_TOLD_TODAY`).
 
 ## How many seats
