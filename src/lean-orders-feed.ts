@@ -16,7 +16,7 @@ import { GENESIS_HASH } from "./rpc-failover.ts";
 import { createPrices, type Reading, DEVNET_ROOM } from "./lean/price/index.ts";
 import { marketOf, toUnits, Volumes } from "./lean/price/market.ts";
 import type { MarketCfg } from "./lean/price/pools.ts";
-import { fileStore, readProviders, sleep } from "./lean/price/settings.ts";
+import { fileStore, moment, onward, readProviders, sleep } from "./lean/price/settings.ts";
 import { parseAnyFeed } from "./lean/pushfeed/feed.ts";
 import { errText, Said } from "./lean/pushfeed/log.ts";
 import { Ours, readStack, type Mine, type Named } from "./lean/pushfeed/ours.ts";
@@ -50,7 +50,7 @@ const YOUNG_SLOTS = 150, SLOT_MS = 250;
 interface Market { cfg: MarketCfg; unitExp: number; /** the account that the market's robots post to */ feed: string; row: unknown }
 /** what a robots' feed showed: the most a side that its policy allows (1e-6 USD), the newest slot of a price of theirs, and until when (`performance.now`) that one is young */
 const posted = new Map<string, { capUsd: bigint; post: bigint; youngUntil: number }>();
-const markets = new Map<string, Market>(), last = new Map<string, string>(), outs = new Set<http.ServerResponse>();
+const markets = new Map<string, Market>(), /** the newest line of each market, made anew for each who connects: its `at` is by the clock as it is then */ last = new Map<string, () => string>(), outs = new Set<http.ServerResponse>();
 
 interface Row { pool: { cfg: string; percolator: string; dex: string; market: string; lpPortfolio: string }; relayCfg: string }
 /** the list as this start finds it: what was served is ours. One goes from here when its relay is shown, which says its number; until then its row stays as it is */
@@ -104,7 +104,8 @@ async function readFeeds(keys: string[]) {
   }
 }
 const feedsOf = (l: Market[]) => [...new Set(l.map((m) => m.feed))];
-const volumes = new Volumes({ now: Date.now, fetch, log }), poolsOf = (m: Market) => m.cfg.pools.map((p) => p.pool), cfgs = () => [...markets.values()].map((m) => ({ ...m.cfg, dexVol24hUsd: volumes.usd(poolsOf(m)) }));
+/** the price package and the volumes wait by `now`, which is not stopped when the machine's clock is set back. A time that is given out is the machine's (`stamp`) */ const now = onward(), stamp = moment();
+const volumes = new Volumes({ now, fetch, log }), poolsOf = (m: Market) => m.cfg.pools.map((p) => p.pool), cfgs = () => [...markets.values()].map((m) => ({ ...m.cfg, dexVol24hUsd: volumes.usd(poolsOf(m)) }));
 let was = "";
 async function look() {
   const now = await find(), text = JSON.stringify([...now.map((m) => m.row), ...[...before.values()].filter((r) => !now.some((m) => m.cfg.id === r.pool.cfg))]), added = now.filter((m) => !markets.has(m.cfg.id));
@@ -117,8 +118,8 @@ async function look() {
 function tick(id: string, r: Reading) {
   const m = markets.get(id), px = m && toUnits(r.px, m.unitExp), long = m && toUnits(r.long, m.unitExp), short = m && toUnits(r.short, m.unitExp); if (!m || !px || !long || !short) return;
   const f = posted.get(m.feed), cap = f && performance.now() < f.youngUntil ? f.capUsd : 0n;
-  const room = BigInt(Math.floor(prices!.room(id) * 1e6)), line = JSON.stringify({ m: id, at: r.at, px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${room < cap ? room : cap}` }) + "\n";
-  last.set(id, line); for (const o of outs) o.write(line);
+  const room = BigInt(Math.floor(prices!.room(id) * 1e6)), line = (at: number) => JSON.stringify({ m: id, at, px: `${px}`, long: `${long}`, short: `${short}`, capUsd: `${room < cap ? room : cap}` }) + "\n";
+  const mark = stamp(), old = mark() - r.at; last.set(id, () => line(mark() - old)); for (const o of outs) o.write(line(r.at));
 }
 const every = async (ms: number, f: () => Promise<void>, what: string, pause: (ms: number) => Promise<void> = sleep) => { for (;;) { try { await f(); } catch (e) { log(`${what}: ${errText(e)}`); } await pause(ms); } };
 
@@ -126,12 +127,12 @@ let prices: ReturnType<typeof createPrices> | undefined;
 let genesis = ""; for (let i = 0; !genesis; i++) try { genesis = await inTime(S.conn.getGenesisHash()); } catch (e) { log(`the stack's chain does not answer: ${errText(e)}`); if (i === 9) process.exit(1); await sleep(1_000); }
 if (!fs.existsSync(S.markets)) fs.writeFileSync(S.markets, "[]");
 try { await look(); /* nothing is known, so nobody waits */ if (!markets.size) { await Promise.race([question, sleep(5_000)]); await look(); } } catch (e) { log(`markets: ${errText(e)}`); }
-prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
+prices = createPrices({ now, moment: stamp, sleep, fetch, log, store: fileStore(`${S.markets}.room`) }, { providers: S.providers, markets: cfgs(), devnet: genesis !== GENESIS_HASH.mainnet, chain: genesis, ...(genesis !== GENESIS_HASH.mainnet ? { limits: devnetLimits() } : {}) });
 prices.onReading = tick;
 void every(3_000, look, "markets", (ms) => new Promise((ok) => { wake = ok; setTimeout(ok, ms); })); void every(3_000, () => readFeeds(feedsOf([...markets.values()])), "price feeds"); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
 http.createServer((q, r) => {
   const u = new URL(q.url ?? "/", "http://x");
-  if (u.pathname === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); last.forEach((t) => r.write(t)); outs.add(r); r.on("close", () => outs.delete(r)); return; }
+  if (u.pathname === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); last.forEach((t) => r.write(t())); outs.add(r); r.on("close", () => outs.delete(r)); return; }
   if (u.pathname === "/order") prices!.want(String(u.searchParams.get("m"))); else if (u.pathname === "/") { r.setHeader("content-type", "application/json"); r.write(prices!.health()); }
   r.end();
 }).listen(S.port, "127.0.0.1", () => log("up"));
