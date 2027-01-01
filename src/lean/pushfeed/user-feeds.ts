@@ -48,13 +48,8 @@ const MAX_KEYS_PER_READ = 100;
 export const PENDING_MAX = 1_000, PENDING_TTL_SEC = 900, RETRY_PER_POLL = 200;
 /** wake memos waiting for their signer check, and checks (one getTransaction each) per poll */
 export const WAKES_MAX = 500, WAKE_CHECKS_PER_POLL = 20;
-/** a wake whose answer could not be read twice or more in a row is not asked for again before this */
-const UNREAD_REST_SEC = 30;
 /** the newest version of a transaction that web3.js reads, and the node's error for one of a newer version than was asked for */
 const TX_VERSION = 1, VERSION_UNSUPPORTED = -32015;
-/** what web3.js (1.99.0, getTransaction) throws while it builds the transaction from an answer that has come: this one's answer cannot be read, as with a StructError. Every other failure may be the node's */
-const REFUSED_ANSWER = /^(Non-base58 character|Invalid public key input|Expected a version 1)/;
-const cannotRead = (e: unknown) => (e as Error | null)?.name === "StructError" || REFUSED_ANSWER.test((e as Error | null)?.message ?? "");
 const PAGES_PER_POLL = 20;
 
 export const feedLogAddress = (program: PublicKey, set: PublicKey): PublicKey => PublicKey.findProgramAddressSync([Buffer.from(FEED_LOG_SEED), set.toBuffer()], program)[0];
@@ -96,7 +91,6 @@ export class UserFeeds {
   private accepted = new Map<string, Accepted>(); // by feed
   private pending = new Map<string, Pending>(); // by policy hash: a forged memo naming a real feed must not displace the real one
   private wakes = new Map<string, Wake>(); // by signature
-  private unreadable = new Map<string, number>(); // wakes whose last answer could not be read: signature -> from when it is asked for again (unix s; 0 = at once), the one asked longest ago first. Not stored
   private cursor: string | undefined;
   private walk: Walk | undefined;
   private used = new Map<string, Used>(); // feeds an Active market reads
@@ -288,16 +282,7 @@ export class UserFeeds {
     const soon = (a: Accepted) => this.used.has(a.event.f) || now - Math.max(a.createdAt, a.wokenAt ?? 0) < AWAKE_SEC / 2;
     // anybody can write one: those of a feed that is awake anyway are not asked for, and of the others the newest and the oldest in turn, so that a crowd of new ones does not hide the real one
     const known = [...this.wakes.values()].filter((w) => this.accepted.has(w.feed) && !soon(this.accepted.get(w.feed)!)).sort((a, b) => b.at - a.at), todo: Wake[] = [];
-    // which of them: one whose last answer could not be read is not among the others; two of the reads are left for such, and what the others leave free is theirs too.
-    // One that has just become such is taken at once; one of the two reads is for one that has rested, if there is one, so that new ones do not keep it waiting
-    for (const sig of this.unreadable.keys()) if (!this.wakes.has(sig)) this.unreadable.delete(sig);
-    const again = [...this.unreadable].filter(([, from]) => from <= now).sort((a, b) => a[1] - b[1]).flatMap(([sig]) => known.find((w) => w.sig === sig) ?? []), fresh = known.filter((w) => !this.unreadable.has(w.sig));
-    const rested = again.findIndex((w) => this.unreadable.get(w.sig)! > 0); if (rested > 1) again.splice(1, 0, ...again.splice(rested, 1));
-    const ends = (l: Wake[], max: number) => { const out: Wake[] = []; while (l.length && out.length < max) { out.push(l.shift()!); if (l.length) out.push(l.pop()!); } return out; };
-    const taken = new Set(ends(fresh, WAKE_CHECKS_PER_POLL - (again.length && 2)));
-    for (const w of again) if (taken.size < WAKE_CHECKS_PER_POLL) taken.add(w);
-    // in which order: by age, all of them, so that none comes later than its age puts it
-    todo.push(...ends(known.filter((w) => taken.has(w)), WAKE_CHECKS_PER_POLL));
+    while (known.length && todo.length < WAKE_CHECKS_PER_POLL) { todo.push(known.shift()!); if (known.length) todo.push(known.pop()!); }
     if (!todo.length) return;
     const root = deriveRoot(this.o.programId)[0];
     const [info] = await this.o.conn.getMultipleAccountsInfo([root], "confirmed");
@@ -308,15 +293,8 @@ export class UserFeeds {
       if (!this.wakes.has(w.sig)) continue;
       const a = this.accepted.get(w.feed)!;
       if (w.at <= (a.wokenAt ?? 0)) { this.wakes.delete(w.sig); this.dirty = true; continue; }
-      // the node's error for a version that is not read is about this one transaction, and asking again changes nothing: it is let go and the next is looked at. An answer that web3.js cannot read (`cannotRead`)
-      // is about this one too, but the next one may be better: the wake is kept and the next is looked at. Any other failure ends the round, and the wake is kept at the place that its age gives it
-      const before = this.unreadable.delete(w.sig);
-      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: TX_VERSION }); } catch (e) {
-        if ((e as { code?: unknown } | null)?.code === VERSION_UNSUPPORTED) { this.wakes.delete(w.sig); this.dirty = true; }
-        else if (!cannotRead(e)) throw e;
-        else this.unreadable.set(w.sig, before ? now + UNREAD_REST_SEC : 0);
-        unread++; why = e; continue;
-      }
+      // that error is about this one transaction, and asking again changes nothing: it is let go and the next is looked at. Any other failure ends the round, and the wake is kept
+      let tx; try { tx = await this.o.conn.getTransaction(w.sig, { commitment: "confirmed", maxSupportedTransactionVersion: TX_VERSION }); } catch (e) { if ((e as { code?: unknown } | null)?.code !== VERSION_UNSUPPORTED) throw e; this.wakes.delete(w.sig); this.dirty = true; unread++; why = e; continue; }
       if (!tx) continue; // not served yet: ask again next poll
       this.wakes.delete(w.sig); this.dirty = true;
       const m = tx.transaction.message;
