@@ -6,19 +6,18 @@ on:
 permissions:
   contents: read
 jobs:
-  rows:
+  stress:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        base: [now, with716]
-        what: [rows, seeds]
+        move: [5, 2]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          ref: ${{ matrix.base == 'now' && 'd17849445a4e06f96ec7d4b99786ece50b7c7ad6' || '771c60774892a2574e0ec5b22ed10996d3586fae' }}
+          ref: 'ef7832fa7ef04e6c267f44cd84f278757f48aebf'
       - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
         with:
           version: 10.33.0
@@ -27,18 +26,9 @@ jobs:
           node-version: 25.6.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: every row of the kit
-        if: matrix.what == 'rows'
-        env:
-          LEAN_REAL_PROGRAMS: "1"
-        run: |
-          node --import tsx/esm --test --test-reporter=spec src/lean/kit/kit.test.ts src/lean/saver/e2e/kit.test.ts $(ls src/lean/saver/e2e/zz-kit-ended.test.ts 2>/dev/null)
-      - name: tsc
-        if: matrix.what == 'rows' && !cancelled()
-        run: pnpm exec tsc --noEmit
-      - name: the filled closes over 24 seeds
-        if: matrix.what == 'seeds'
+      - name: thirteen markets, faster prices
         env:
           LEAN_REAL_PROGRAMS: "1"
           SEEDS: "24"
-        run: node --import tsx/esm --test --test-reporter=spec --test-name-pattern='KIT_120|KIT_13' src/lean/saver/e2e/kit.test.ts
+          MOVE: ${{ matrix.move }}
+        run: node --import tsx/esm --test --test-reporter=spec --test-name-pattern='KIT_13' src/lean/saver/e2e/kit.test.ts
