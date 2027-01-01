@@ -30,6 +30,8 @@ const files: Record<string, string> = { percolator: path.join(CORE, "percolator.
 export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so"), /** (the relays from c42 on do not take that controller) */ feed_relay: path.join(here, "feed_relay_v7.so") };
 /** the next Launcher, with a config that gives a fourth part of the fees to the pool */
 export const FOUR: Record<string, string> = { launcher: path.join(here, "launcher_next.so") };
+/** the controller of the second program update: from a day after a locked pool's end op 22 closes every seat, however far the price is */
+export const LAST: Record<string, string> = { risk_controller: path.join(here, "risk_controller_next.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
@@ -92,7 +94,7 @@ export class World {
   set(k: PublicKey, data: Buffer, owner: PublicKey, lamports = 100_000_000, executable = false): void { this.svm.setAccount({ address: k.toBase58(), data: new Uint8Array(data), executable, lamports: BigInt(lamports), programAddress: owner.toBase58(), space: BigInt(data.length) }); }
   get(k: PublicKey): { data: Buffer; owner: PublicKey; lamports: number; executable: boolean } | null { const a = this.svm.getAccount(k.toBase58()); return !a || a.exists === false || a.lamports === 0n ? null : { data: Buffer.from(a.data), owner: new PublicKey(a.programAddress), lamports: Number(a.lamports), executable: a.executable }; }
   private program(id: PublicKey, code: Buffer): void {
-    const pd = PublicKey.findProgramAddressSync([id.toBuffer()], LOADER)[0], d = Buffer.alloc(45 + code.length); d.writeUInt32LE(3, 0); d[12] = 1; this.admin.publicKey.toBuffer().copy(d, 13); code.copy(d, 45); this.set(pd, d, LOADER, 10_000_000_000);
+    const pd = PublicKey.findProgramAddressSync([id.toBuffer()], LOADER)[0], d = Buffer.alloc(45 + code.length); d.writeUInt32LE(3, 0); /* (an update is made live in a later slot than what was there) */ d.writeBigUInt64LE((this.get(pd)?.data.readBigUInt64LE(4) ?? -1n) + 1n, 4); d[12] = 1; this.admin.publicKey.toBuffer().copy(d, 13); code.copy(d, 45); this.set(pd, d, LOADER, 10_000_000_000);
     const p = Buffer.alloc(36); p.writeUInt32LE(2, 0); pd.toBuffer().copy(p, 4); this.set(id, p, LOADER, 10_000_000, true);
   }
   get slot(): number { return Number(this.svm.getClock().slot); }

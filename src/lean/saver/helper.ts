@@ -6,9 +6,10 @@
  *   mark      the first price of a new market, and prices of markets in which nobody holds a position (the others are the saver's)
  *   wish      op 16: a close that an owner asked for on the chain himself, once the pushers have a price that is young enough for it
  *   refresh   losers of a market that owes somebody a gain
- *   clear     positions that are worth no contract keep a market from taking orders; and those of a market that winds down
+ *   clear     positions that are worth no contract keep a market from taking orders; and those of a market that winds down, or whose pool has ended
  *   resolve, claim    the end of a market, and what its seats get then
  *   crank, record     RiskController ops 2 (it sees how large the loss buffer is now, as every trade does) and 6 (a record that says more than its seat has is cut)
+ *   end       op 22: every seat of a pool a day past the end of its creator's lock (ended.ts). Not in the round but after it, with the requests that it leaves over
  *   pay       the fees of a market, to those they belong to
  * What was done is not remembered: it does not show any more. (Of payouts, since when a market's fees wait and when its last one was is kept: for the order of the next.) So whoever could make us pay for nothing has to pay for it himself each time (docs/lean-saver.md, "What strangers can cost us").
  */
@@ -18,17 +19,19 @@ import { isOpen, keyOf, mkt, portfolioDexFilters, type Mkt, type Pfl } from "../
 import { check, deadLegs, shortOf } from "../rewrite/plan.js";
 import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refreshPortfolio, resolveMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
-import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
+import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, closeUnder, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
 import { STUCK_MS } from "./lanes.js";
 import { BEHIND, KEYS, inner, newerRec, refused, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver } from "./saver.js";
+import { LAST_FEES, Rule, lastFor, together } from "./ended.js";
 import { creatorTo, further, nothingThere, takes, type Further } from "./payto.js";
-import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
+import { RENEW, UNDER_MOST, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 /** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
+/** a seat of an ended pool that was asked for so often in vain is asked for less and less often, at the least every so many slots */ const VAIN = 5, VAIN_SLOTS = 750;
 const DOLLAR = 1_000_000n, /** the looks at the token accounts of the markets of a round of payouts end after so many (a seventh of the requests of a minute, four at the least), and none begins after so long: a round that takes a minute has this worker replaced (STUCK_MS) */ LOOKS = 16, LOOKS_MS = 20_000, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
@@ -43,24 +46,50 @@ export class Helper extends Saver {
   /** what the looks between two rounds have shown: the next round goes by it, and forgets it */ private answers: Shown[] = []; /** when this round of payouts began and the one before, and when a look was last answered */ private beganMs = 0; private lastMs = 0; private sawMs = -Infinity; /** the node does not show the protocol's account: no further search in this round */ private shut = false;
   /** has `search` done something since the last round of payouts, and did it have the turn of the looks in that one? */ private searched = true; private turned = false; /** the launcher's configs, as the last round of payouts read them */ private launch = new Map<string, ReturnType<typeof parseLauncherCfg> | null>();
 
+  /** is the program live that closes every seat of an ended pool? */ private readonly rule = new Rule(this.o.nodes, this.o.pins.riskController, this.o.log); /** the chain's clock, as the newest answer showed it, s */ private unix = 0n;
+  /** seats of ended pools: when a close was last sent, and how many were in vain */ private readonly ends = new Map<string, { slot: number; n: number }>(); /** what each of those pools will hold when the closes sent since the last look have landed */ private held = new Map<string, bigint>(); private ended = false;
+
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
 
   /** (it lives off lists: a node that gives none is of no use to it; nor is one that for a minute has left markets out, if another shows them) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.onward ? this.now - this.shortMs! : 0); }
   override async round(): Promise<number> {
-    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2);
+    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2); await this.last();
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
     const asked = nodes.asked - from, all = Math.max(EVERY_MS, (asked * 2 * 60_000) / perMin); this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) - asked));
     // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close, or what had no place in this one. Never faster than our requests allow
-    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; let polled = false; while (this.now < t + all && !(this.now >= pace() && ((polled = true), [...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) {
+    const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; let polled = false; this.ended = false; while (this.now < t + all && !(this.now >= pace() && ((polled = true), [...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) {
       // (nobody waits: after each such question one step of the search for refused token accounts, if it still fits into this round. So who comes now is seen by one step later, and the next round comes no later. None begins so late that, with two answers that take four seconds, this worker would be replaced)
-      if (polled && pace() + 60_000 / perMin <= t + all && this.now - t < STUCK_MS - 15_000) await this.search().catch(() => false); polled = false;
-      const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } return Math.max(50, pace() - this.now);
+      if (polled && pace() + 60_000 / perMin <= t + all && this.now - t < STUCK_MS - 15_000 && !this.closeNext()) await this.search().catch(() => false); polled = false;
+      const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } if (!this.ended) this.closeNext(); /* (one in each round, also when somebody always waits) */ return Math.max(50, pace() - this.now);
   }
 
   /** replaced for a short list: what it has not handed to a node yet is its successor's to send. Once it is left this stays so, whatever a list that comes in late says */ protected override get leaving(): boolean { return !!this.left?.aborted || (!!this.onward && this.stuckMs > STUCK_MS); }
   /** ends when this worker is left, or the process ends */ private left?: AbortSignal;
   override run(stop: AbortSignal): Promise<void> { this.left = stop; return super.run(stop); }
+
+  // ---- pools a day past the end of their creator's lock
+  protected override async get(...a: Parameters<Saver["get"]>): ReturnType<Saver["get"]> { const x = await super.get(...a); if (x.unix > this.unix) this.unix = x.unix; return x; }
+  /** is it a pool of which every seat is to be closed now? */ private over(x: Pool): boolean { return this.rule.on && lastFor(x.cfg, this.unix) !== undefined; }
+  private async last(): Promise<void> {
+    this.held = new Map(); if (![...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) { this.ends.clear(); return; } await this.rule.learn();
+    for (const [k, x] of this.ends) { const r = this.rows.get(k); if (!r || !r.p.legs.some(isOpen) || this.slot - x.slot > 4 * VAIN_SLOTS) this.ends.delete(k); }
+  }
+  /** One op 22 for up to seven seats of an ended pool; false: there is nobody. Each seat is asked for once after each look that shows it. In vain: the fee is four times the one before, up to the most, and then from the lowest again, and the company is drawn by lot, smaller each time: one seat can be why the program refuses all */
+  private closeNext(): boolean {
+    let best: { k: string; x: Pool; l: { key: string; size: bigint; seat: PublicKey; n: number }[]; at: number } | null = null;
+    for (const [k, { pool: x, slot }] of this.pools) {
+      const { m, feed, lp } = x; if (!lp || !feed || m.status !== STATUS.ACTIVE || !isUserMarket(m) || feed.age > PUSH_LIFE || !this.over(x)) continue;
+      const l = x.seats.flatMap(({ p }) => { const size = sizeOf(p, m), had = this.ends.get(p.key), n = had?.n ?? 0, row = this.rows.get(p.key); return size === 0n || !row || (had && Math.min(slot, row.slot) < had.slot + Math.max(SEEN_SLOTS, n < VAIN ? 0 : Math.min(VAIN_SLOTS, 80 * 2 ** (n - VAIN)))) ? [] : [{ key: p.key, size, seat: p.owner, n }]; });
+      const at = l.length ? Math.min(...l.map((y) => this.ends.get(y.key)?.slot ?? -1)) : 0; if (l.length && (!best || at < best.at)) best = { k, x, l, at };
+    }
+    if (!best) return false; const { k, x, l } = best, { m, keys, feed } = x, least = Math.min(...l.map((y) => y.n)), now = l.filter((y) => y.n === least), mixed = least ? now.map((y) => ({ y, d: (this.o.dice ?? Math.random)() })).sort((a, b) => a.d - b.d).slice(0, [7, 7, 3, 1][least % 4]).map(({ y }) => y) : now;
+    const { group, held } = together(mixed, this.held.get(k) ?? sizeOf(x.lp!, m), feed!.price > m.markPrice, UNDER_MOST); this.held.set(k, held); this.ended = true; const of = new Map(l.map((y) => [y.key, y.seat]));
+    for (const g of group) this.ends.set(g.key, { slot: this.slot, n: least + 1 });
+    // (sent like all else. Its fee follows from how often it was tried: `first` stands so many steps back. Only a seat's first tries name the money at stake: what later ones in vain cost never comes out of the half of the purse that is kept for such, the closes that owners ask for among them)
+    const worth = group.reduce((n, g) => n + ((g.size < 0n ? -g.size : g.size) * m.markPrice) / DOLLAR, 0n), id = `end:${group[0]!.key}`; this.due.set(id, { since: this.slot, first: this.slot - (least % VAIN), sent: -Infinity, tries: least });
+    this.send([{ id, kind: "claim", market: k, who: [], worth: worth + 1n, stake: least < VAIN ? worth : 0n, sure: true, text: `end ${x.name} ${group.length} of ${x.seats.length}`, ixs: () => [closeUnder(keys, { relayCfg: x.relay, source: x.source, seats: group.map((g) => ({ seat: of.get(g.key)!, portfolio: keyOf(g.key) })) })] }], 1); return true;
+  }
 
   // ---- what only this one reads
   private async launched(): Promise<void> {
@@ -99,7 +128,7 @@ export class Helper extends Saver {
   }
   /** `Distribute` pays all fees of a market at once, a part to its pool if the config that it was launched under says so. A token account of the protocol or the buffer that can not take them (frozen, of somebody else) holds up this market alone; for the creator another one of theirs is taken (payto.ts) */
   private async fees(): Promise<void> {
-    this.pays = []; const { pins, payer } = this.o, waits = new Map([...this.pools].filter(([k, { pool: { m } }]) => this.records.has(k) && m.rewardAccrued >= DOLLAR && m.bufferAuth));
+    this.pays = []; const { pins, payer } = this.o, waits = new Map([...this.pools].filter(([k, { pool }]) => this.records.has(k) && pool.m.rewardAccrued >= (!pool.m.oiLong && !pool.m.oiShort && this.over(pool) ? LAST_FEES : DOLLAR) && pool.m.bufferAuth));
     for (const k of this.unpaid.keys()) if (!waits.has(k)) this.unpaid.delete(k); for (const k of this.odd) if (!waits.has(k)) this.odd.delete(k); for (const k of this.since.keys()) if (!waits.has(k)) this.since.delete(k);
     this.parts = this.parts.map((g) => g.filter((k) => waits.has(k))).filter((g) => g.length); if (this.doubt && !(this.doubt.keys = this.doubt.keys.filter((k) => waits.has(k))).length) this.doubt = null; if (!waits.size) { this.answers = []; return; }
     for (const k of waits.keys()) if (!this.since.has(k)) this.since.set(k, this.now);
@@ -200,7 +229,7 @@ export class Helper extends Saver {
       add("wish", p.key, (size < 0n ? -size : size) * m.markPrice / DOLLAR, () => [...(sizeOf(lp, m) !== 0n ? [refresh(lp)] : []), refresh(p), settleClose(keys, { seat: p.owner, portfolio: keyOf(p.key), relayCfg: x.relay, price: x.source })]);
     }
     // positions worth no contract: nobody can open on that side until they are gone
-    const frozen = active && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)), ends = m.status === STATUS.WINDDOWN; if (frozen || ends) for (const p of all) { const c = check(p, one, slot + 1n), dead = c.state === "broke" ? [] : deadLegs(c, one); if (dead.length) add("clear", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDeadLeg(percolator, { market: l.market, portfolio: keyOf(p.key) }))]); }
+    const frozen = active && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)), ends = m.status === STATUS.WINDDOWN; if (frozen || ends || (active && this.over(x))) for (const p of all) { const c = check(p, one, slot + 1n), dead = c.state === "broke" ? [] : deadLegs(c, one); if (dead.length) add("clear", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDeadLeg(percolator, { market: l.market, portfolio: keyOf(p.key) }))]); }
     if (m.status === STATUS.RESOLVED) for (const p of all) { const l = p.legs.find((y) => mkt(y) === k && !isOpen(y) && y.rawBasis === 0n); if (l) add("claim", p.key, 1n, () => [claimResolved(percolator, { market, portfolio: keyOf(p.key), place: l.index })]); }
     if (ends && !m.activeLegs && !held && !m.rawBasisLong && !m.rawBasisShort) if (m.realizedPool < m.totalPosPnl) this.say(`end:${k}`, `MARKET ${x.name} can be resolved, but its pool does not pay all gains: a person decides`); else add("resolve", k, 1n, () => [resolveMarket(percolator, { market })], "");
     // the largest losses, until they pay what others wait for
