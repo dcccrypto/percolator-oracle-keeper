@@ -127,6 +127,13 @@ for (const code of REFUSALS) for (const n of [25, 200]) test(`${n} markets wait 
   for (let r = 0; r < 3; r++) { const { sent, asked } = await w.round(); assert.equal(sent.size, 0); assert.equal(asked, 3); assert.ok(w.waited() <= 1); } assert.equal(w.h.had.size, 0); assert.equal(w.h.odd.size, 0); assert.ok(w.logs.some((x) => x.includes("protocol's token account")));
   w.far.refuse.clear(); assert.equal((await w.round()).sent.size, 25);
 });
+for (const code of REFUSALS) for (const first of [0, 1]) test(`60 markets under two launcher configs, and the protocol's token account of ${first ? "the second" : "the first"} is refused (${code}): those under the other one are paid within three rounds, the rest when it is shown again`, async () => {
+  const w = await world(60), cfg2 = key(), owner2 = key(), data2 = Buffer.from(cfgData), get = w.h.get; owner2.toBuffer().copy(data2, 104); w.h.cfgs.set(cfg2.toBase58(), cfg2); w.l.forEach((m, i) => { m.fees = BigInt(9 + i) * D; if (i % 2) w.h.records.get(m.k).cfg = cfg2; });
+  w.h.get = async (keys: PublicKey[], ...more: unknown[]) => { const r = await get(keys, ...more); if (r.of.has(cfg2.toBase58())) r.of.set(cfg2.toBase58(), { data: data2, owner: r.of.get(cfg.toBase58()).owner }); return r; };
+  const dark = (i: number) => (i % 2 === 1) === (first === 1), got = new Set<string>(); w.far.code = code; w.far.refuse.add(usual(first ? owner2 : owner));
+  for (let r = 0; r < 3; r++) { const { sent, asked } = await w.round(); for (const k of sent) got.add(k); assert.ok(asked <= 12, `${asked} requests`); } assert.deepEqual(w.l.filter((m, i) => got.has(m.k) === dark(i)).length, 0); assert.equal(w.h.odd.size, 0); assert.ok(w.l.every((m, i) => !dark(i) || !w.h.had.has(m.k)), "who can not be paid lost his turn");
+  w.far.refuse.clear(); for (let r = 0; r < 2; r++) for (const k of (await w.round()).sent) got.add(k); assert.equal(got.size, 60);
+});
 for (const code of REFUSALS) test(`200 markets, every tenth is refused (${code}): no round makes more than 18 requests, and all the others are paid within twenty rounds, the refused ones once they are shown`, async () => {
   const w = await world(200), bad = w.l.filter((_, i) => i % 10 === 3); for (const m of w.l) m.fees = 9n * D; w.far.code = code; for (const m of bad) w.far.refuse.add(usual(m.creator)); let most = 0, n = 0;
   for (; n < 20 && w.l.some((m) => m.fees && !bad.includes(m)); n++) most = Math.max(most, (await w.round()).asked); assert.ok(w.l.every((m) => !m.fees || bad.includes(m)), `${w.l.filter((m) => m.fees).length} not paid after ${n} rounds`); assert.ok(most <= 18, `${most} requests`);
