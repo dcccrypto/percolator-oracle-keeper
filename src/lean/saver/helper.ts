@@ -100,7 +100,7 @@ export class Helper extends Saver {
     const shown = (k: string) => !!cfgs.get(this.records.get(k)!.cfg.toBase58()); for (const [k, { pool }] of waits) if (!shown(k)) this.say(`pay:${k}`, `FEES of ${pool.name} wait: the node does not show the launcher's config`);
     const ready = [...waits].filter(([k, { slot }]) => slot >= (this.due.get(`pay:${k}`)?.sent ?? -Infinity) + SEEN_SLOTS && shown(k));
     // 25 places in a round, and who can not be paid by what we see here takes none of them. In the line by how long each waits: since its fees began to wait, or since its last place if that was later, paid or not (of two of the same moment first who had no place since, then the larger one). So who comes later stands behind, also one that was paid long ago.
-    // The first 25 of it are looked at in every round, so each has its turn after (markets / 25) rounds at the latest. More are looked at while there are places and somebody is left who was not tried in vain, those first
+    // The first 25 of it are looked at in every round, and one leaves the front when it is sent: so each has its turn after (markets / payouts sent a round) rounds at the latest. More are looked at while there are places and somebody is left who was not tried in vain, those first
     const placed = (k: string) => this.had.get(k) ?? -1, turn = (k: string) => Math.max(placed(k), this.since.get(k)!), was = (k: string) => Number(placed(k) >= this.since.get(k)!), line = ready.sort(([k, a], [l, b]) => turn(k) - turn(l) || was(k) - was(l) || Number(b.pool.m.rewardAccrued - a.pool.m.rewardAccrued)), vain = (k: string) => Number(this.unpaid.has(k)); line.push(...line.splice(25).sort(([k], [l]) => vain(k) - vain(l))); if (!line.length) return;
     // (in pieces that one request holds beside the clock: with 25 creators whose usual account is gone there are a hundred further ones)
     const read = async (keys: PublicKey[], no?: (e: unknown) => boolean) => { const l = [...new Map(keys.map((x) => [x.toBase58(), x])).values()], of = new Map<string, { data: Buffer; owner: PublicKey } | null>(); for (let i = 0; i < l.length; i += KEYS - 1) for (const [k, a] of (await this.get(l.slice(i, i + KEYS - 1), undefined, no)).of) of.set(k, a); return of; };
@@ -158,11 +158,13 @@ export class Helper extends Saver {
   }
   /** rounds of payouts so far: for the tests */ private payRounds = 0;
   protected override tried(jobs: readonly Job[]): void { for (const j of jobs) if (j.kind === "pay") this.place(j.market); }
-  /** Fewer places than there is to send (`drawn` is in the order of the draw): while anything else is due, payouts take half of them and no more, and what is not a payout goes first. Of the payouts those go that are first in the line: by the draw a small one would not go while larger ones wait */
+  /** Fewer places than there is to send (`drawn` is in the order of the draw). Owners' closes go first, before any payout: theirs is the work whose time runs out. Other work that is not a payout keeps the place that the draw gave it. The payouts share what is left with the rest of that work: while some of it waits, it gets half of that (rounded down). Of the payouts those go that are first in the line: by the draw a small one would not go while larger ones wait */
   protected override pick(drawn: Job[][][], places: number): Job[][][] {
     if (drawn.length <= places) return drawn;
-    const rest = drawn.filter((l) => l[0]![0]!.kind !== "pay"), due = new Set(drawn.map((l) => l[0]![0]!)), n = Math.min(drawn.length - rest.length, Math.max(places - rest.length, Math.floor(places / 2)));
-    return [...rest.slice(0, places - n), ...this.pays.filter((j) => due.has(j)).slice(0, n).map((j) => [[j]])];
+    const kind = (l: Job[][]) => l[0]![0]!.kind, other = (l: Job[][]) => kind(l) !== "pay" && kind(l) !== "wish", due = new Set(drawn.map((l) => l[0]![0]!)), pays = this.pays.filter((j) => due.has(j));
+    const kept = drawn.slice(0, places).filter(other), closes = drawn.filter((l) => kind(l) === "wish").slice(0, places - kept.length), spare = places - kept.length - closes.length;
+    const given = drawn.slice(places).filter(other).slice(0, Math.max(Math.floor(spare / 2), spare - pays.length));
+    return [...closes, ...kept, ...given, ...pays.slice(0, spare - given.length).map((j) => [[j]])];
   }
   private place(k: string): void { this.unpaid.set(k, this.now); this.had.set(k, this.now); }
   // (a payout without a place in a round still waits: how often it was sent decides through which node it goes next, so that is not forgotten)

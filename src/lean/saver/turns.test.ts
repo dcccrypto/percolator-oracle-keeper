@@ -171,17 +171,17 @@ test("fewer places than there is to send: what else is due takes half of them, a
   assert.equal(quiet.filter((m) => sent.has(m.k)).length, 3, "what is not a payout");
   assert.deepEqual(pays.filter((m) => sent.has(m.k)).map((m) => m.k), pays.slice(0, 3).map((m) => m.k));
 });
-test("fewer places: what the draw gave a place keeps it, unless it is a payout; of the payout places half, rounded down, go to what waits beside them, owners' closes first", async () => {
+test("fewer places: owners' closes go before any payout, other work keeps the place that the draw gave it, and the payouts share what is left with the rest of that work", async () => {
   const w = await world(40), job = (kind: string, i: number) => ({ id: `${kind}:${i}`, kind, market: w.l[i]!.k, who: [], worth: 1n, ixs: () => [], text: kind, sure: false }), line = w.l.slice(0, 20).map((_, i) => job("pay", i)); w.h.pays = line;
   let r = 7; const next = (n: number) => (r = (r * 48_271) % 2_147_483_647) % n;
   for (let round = 0; round < 500; round++) {
-    const paying = line.slice(0, next(21)), closes = Array.from({ length: next(12) }, (_, i) => job("wish", 20 + i)), other = Array.from({ length: next(6) }, (_, i) => job("claim", 32 + i)), all = [...paying, ...closes, ...other];
+    const paying = line.slice(0, next(21)), closes = Array.from({ length: next(12) }, (_, i) => job("wish", 20 + i)), others = Array.from({ length: next(6) }, (_, i) => job("claim", 32 + i)), all = [...paying, ...closes, ...others];
     for (let i = all.length - 1; i > 0; i--) { const j = next(i + 1); [all[i], all[j]] = [all[j]!, all[i]!]; }
     const places = next(12), got = (w.h.pick(all.map((j) => [[j]]), places) as ReturnType<typeof job>[][][]).map((l) => l[0]![0]!), first = all.slice(0, places), at = `round ${round}, ${places} places`;
     if (all.length <= places) { assert.equal(got.length, all.length, at); continue; }
-    const pays = (l: typeof all) => l.filter((j) => j.kind === "pay"), wishes = (l: typeof all) => l.filter((j) => j.kind === "wish").length, drawn = pays(first).length, waiting = all.slice(places).filter((j) => j.kind !== "pay"), given = Math.min(Math.floor(drawn / 2), waiting.length);
-    assert.equal(got.length, places, at); for (const j of first) if (j.kind !== "pay") assert.ok(got.includes(j), `${at}: ${j.id} had a place by the draw`);
-    assert.deepEqual(pays(got), line.slice(0, drawn - given), at); assert.equal(wishes(got) - wishes(first), Math.min(given, wishes(waiting)), `${at}: closes that wait come first`);
+    const of = (l: typeof all, kind: string) => l.filter((j) => j.kind === kind), drawn = of(first, "claim").length, closing = Math.min(closes.length, places - drawn), spare = places - drawn - closing, given = Math.min(others.length - drawn, Math.max(Math.floor(spare / 2), spare - paying.length));
+    assert.equal(of(got, "wish").length, closing, `${at}: closes first`); assert.equal(of(got, "claim").length, drawn + given, `${at}: other work`); for (const j of of(first, "claim")) assert.ok(got.includes(j), `${at}: ${j.id} had a place by the draw`);
+    assert.deepEqual(of(got, "pay"), line.slice(0, spare - given), at); assert.equal(got.length, places, at);
   }
 });
 test("a node that leaves the launcher's config out: each market that waits for it is said to, and takes no place", async () => {

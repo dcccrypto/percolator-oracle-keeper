@@ -27,7 +27,8 @@ test("HELP_FIRST a new market has its first price seconds after its creator is d
 });
 test("HELP_PAY_CLOSES payouts are due while owners ask to close through the helper alone: no more of them run out than where the draw alone chooses what is sent", T, async (c) => {
   /** as the saver sends: whatever the draw puts first */ class Plain extends Helper { protected override pick(drawn: Parameters<Helper["pick"]>[0], places: number) { return drawn.slice(0, places); } }
-  for (const [perMin, owners] of [[60, 20], [120, 40]] as const) {
+  const more: string[] = [], beside: number[] = [];
+  for (const [perMin, owners] of [[60, 20], [60, 40], [120, 20], [120, 40]] as const) {
     const left: number[] = [], paid: number[] = [];
     for (const as of [Plain, Helper]) {
       const s = new Sim(6), { w } = s, p = await s.market("T0", 50_000), all = Array.from({ length: owners }, (_, i) => s.sit(p, 200, i % 2 === 0, 9_000)), l: Pool[] = [];
@@ -35,8 +36,10 @@ test("HELP_PAY_CLOSES payouts are due while owners ask to close through the help
       s.saver([s.node()], { perMin, as }); await s.run(100); for (const q of l) earn(s, q, 1.5); for (const x of all) wish(s, x); await s.run(150, () => !all.some((x) => s.open(x)));
       left.push(all.filter((x) => s.open(x)).length); paid.push(l.filter((q) => M(s, q).rewardAccrued === 0n).length);
     }
-    c.diagnostic(`${perMin} a minute, ${owners} owners: still open ${left[0]} by the draw alone, ${left[1]} by the helper; markets paid ${paid}`); assert.ok(left[1]! <= left[0]!, `${perMin}: ${left}`); assert.ok(paid[1]! > 0, "some are paid beside them");
+    c.diagnostic(`${perMin} a minute, ${owners} owners: still open ${left[0]} by the draw alone, ${left[1]} by the helper; markets paid ${paid}`); if (left[1]! > left[0]!) more.push(`${perMin}/${owners}: ${left}`);
+    beside.push(paid[1]!);
   }
+  assert.deepEqual(more, []); assert.ok(beside.some((n) => n > 0), "payouts go beside them");
 });
 // (found by live-test-1225 beside c51: since then the relay asks for the pool in each market that ever had a position, and the helper cranked without it. 984 for ever, and nobody could open there again)
 test("HELP_EMPTY nine markets whose last position was closed: their marks follow the feeds and never get too old, and people can open there again; without a helper the outsider says it", T, async (c) => {
