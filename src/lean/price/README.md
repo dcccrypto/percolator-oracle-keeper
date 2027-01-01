@@ -12,7 +12,7 @@ The price robots, the orders feed and "how much may be open" all stand on this f
 
 **3. Time only asks.** Every clock here says when to ask again, none makes a number. After 9 s an order has no price.
 
-**4. The robots' price** is the mean of the looks of the last 20 s: at least three over at least 8 s, so there is none when the newest is 15 s old. Two pools must agree within the feed's spread; of three the middle one counts. No rule judges a move. The program moves a market's mark towards it in steps, and compares what is open with the room below when somebody opens.
+**4. The robots' price** is the mean of the looks of the last 20 s: at least three over at least 8 s, so there is none when the newest is 15 s old. Two pools must agree within the feed's spread; of three the middle one counts. No rule judges a move. The program moves a market's mark towards it in steps, and compares what is open with the room below when somebody opens. The first price of a feed is not the mean but the newest of two to four looks that agree, one after the other (`firstOf`; `../pushfeed/README.md`).
 
 **5. One picture.** All pools of a token come in one call, of one slot. Anything missing: that picture says nothing. A pool that a whole picture shows dead is another thing: "A dead pool" below. For the depth the tick arrays (bins) around the price come with them; where a provider gives few accounts a call, in parts: they do not move with the price. An answer is unpacked to 16 KB for each account asked and no further.
 

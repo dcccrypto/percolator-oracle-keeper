@@ -5,7 +5,7 @@
 import { Keypair, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import { loadPolicy } from "./policy.ts";
 import { firstOf, MEAN_MS, type Look } from "../price/index.ts";
-import type { PushFeedPusher, PusherOpts } from "./pusher.ts";
+import { PushFeedPusher } from "./pusher.ts";
 import { clockAccount, feedAccount, PROG, SET, setAccount } from "./testkit.ts";
 
 const T0 = 1_800_000_000_000, SLOT_MS = 236, STEP = 100, BEAT = 10_000, LOOK = 3_000;
@@ -15,12 +15,11 @@ const key = (n: number) => Keypair.fromSeed(Buffer.alloc(32, n));
 const mk = (m: string, n: number) => loadPolicy({ market: m, feed: key(n).publicKey.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 200, minSources: 2, moveBps: 40, heartbeatSec: 8, sources: [{ kind: "fixed", price: 100, maxAgeSec: 10 }, { kind: "fixed", price: 100.2, maxAgeSec: 10 }] });
 /** E is an old market beside it, N the new one */
 const E = mk("E", 1), N = mk("N", 2), KEYS = [3, 4, 5].map(key);
-export type Make = (o: PusherOpts) => PushFeedPusher;
 export interface World { seed: number; robots: 2 | 3; /** readings of N from `from` after the feed is there, for `ms`, are `by` times the rest; again after each `every`, with no price in between when `gone` */ other?: Other & { from: number } }
 export interface Other { ms: number; by: number; every?: number; gone?: boolean }
 
 /** ms from the feed to its first agreed price, and that price (the pool's own is 100); undefined: none in a minute */
-export async function firstPrice(make: Make, w: World): Promise<{ ms: number; px: number } | undefined> {
+export async function firstPrice(w: World): Promise<{ ms: number; px: number } | undefined> {
   const r = rng(w.seed), draw = rng(w.seed * 7919 + 13), born = 12_000 + Math.floor(r() * BEAT), away = w.robots === 2 ? Math.floor(r() * 3) : -1; let t = 0;
   const px = (m: string, at: number) => { const o = w.other, d = at - born - (o?.from ?? 0); if (m !== "N" || !o || d < 0) return 100; return (o.every ? d % o.every : d) < o.ms ? 100 * o.by : o.gone ? undefined : 100; };
   const set = setAccount({ keys: KEYS.map((k) => ({ key: k.publicKey })) }), feeds = new Map([[E.policy.feed, feedAccount({ policyHash: E.hash, aggCount: 5n })], [N.policy.feed, feedAccount({ policyHash: N.hash })]]);
@@ -44,7 +43,7 @@ export async function firstPrice(make: Make, w: World): Promise<{ ms: number; px
       },
     };
     const now = () => T0 + t, mean = (m: string) => { const of = looks[m]!.filter((x) => now() - x.at <= 23_000), l = of.at(-1); return !l || of.length < 3 || l.at - of[0]!.at < 8_000 ? undefined : { px: of.reduce((a, x) => a + x.px, 0) / of.length, at: l.at, low: Math.min(...of.map((x) => x.px)), high: Math.max(...of.map((x) => x.px)) }; };
-    const pusher = make({ conn: conn as never, programId: PROG, set: SET, payer: kp, policies: [E], live: true, log: () => {}, now, landWaitMs: 5_000, random: draw, salt: Buffer.from([i, ...w.seed.toString()].join()), prices: { mean, last: (m: string) => looks[m]!.at(-1), first: (m: string, n: number) => firstOf(looks[m]!.filter((x) => now() - x.at <= MEAN_MS), now(), n), health: () => "{}" } as never });
+    const pusher = new PushFeedPusher({ conn: conn as never, programId: PROG, set: SET, payer: kp, policies: [E], live: true, log: () => {}, now, landWaitMs: 5_000, random: draw, salt: Buffer.from([i, ...w.seed.toString()].join()), prices: { mean, first: (m: string, n: number) => firstOf(looks[m]!.filter((x) => now() - x.at <= MEAN_MS), now(), n), health: () => "{}" } as never });
     return [{ pusher, looks, phase: Math.floor((i * BEAT) / 3 / STEP) * STEP, poll: Math.floor(r() * (LOOK / STEP)) * STEP, next: { E: Math.floor(r() * 3) * 1_000, N: Infinity } as Record<string, number>, due: [] as { m: string; look: Look }[] }];
   });
   for (const b of bots) await b.pusher.init();
@@ -66,12 +65,12 @@ const SEEDS = 200, seeds = Array.from({ length: SEEDS }, (_, i) => i + 1);
 /** when those readings start, after the feed is there: the worst of these counts */
 const FROM = [-1_000, 0, 1_000, 2_000, 3_000, 4_000];
 /** seconds to the first agreed price of a pool that stands still: the middle and the longest of all seeds */
-export async function wait(make: Make, robots: 2 | 3): Promise<{ p50: number; max: number }> {
-  const ms: number[] = []; for (const seed of seeds) ms.push((await firstPrice(make, { seed, robots }))?.ms ?? Infinity); ms.sort((a, b) => a - b); return { p50: ms[SEEDS >> 1]! / 1000, max: ms.at(-1)! / 1000 };
+export async function wait(robots: 2 | 3): Promise<{ p50: number; max: number }> {
+  const ms: number[] = []; for (const seed of seeds) ms.push((await firstPrice({ seed, robots }))?.ms ?? Infinity); ms.sort((a, b) => a - b); return { p50: ms[SEEDS >> 1]! / 1000, max: ms.at(-1)! / 1000 };
 }
 /** the share (%) of feeds whose first price is more than 1 % off the rest */
-export async function share(make: Make, robots: 2 | 3, other: Other): Promise<number> {
-  let worst = 0; for (const from of other.ms ? FROM : [0]) { let off = 0; for (const seed of seeds) { const x = await firstPrice(make, { seed, robots, other: { ...other, from } }); if (x && Math.abs(x.px - 100) > 1) off++; } worst = Math.max(worst, off); } return Math.round((100 * worst) / SEEDS);
+export async function share(robots: 2 | 3, other: Other): Promise<number> {
+  let worst = 0; for (const from of other.ms ? FROM : [0]) { let off = 0; for (const seed of seeds) { const x = await firstPrice({ seed, robots, other: { ...other, from } }); if (x && Math.abs(x.px - 100) > 1) off++; } worst = Math.max(worst, off); } return Math.round((100 * worst) / SEEDS);
 }
 /** readings 10 % above the rest: once for so many seconds; and for so many seconds of every so many */
 export const ONCE = Object.fromEntries([0, 2, 4, 6, 8, 10].map((s) => [`${s} s`, { ms: s * 1000, by: 1.1 }])) as Record<string, Other>;
