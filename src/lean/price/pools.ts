@@ -65,8 +65,16 @@ const VIEWS: Record<string, (d: Buffer) => View> = {
 export class Plan {
   /** `now`: our own clock, only to leave out the chain's for a start that is long past */
   constructor(private now: () => number = Date.now) {}
+  /** Orca pools whose oracle this node showed a start long past, and when: the program writes it once, so it is asked for again only now and then */
+  private seen = new Map<string, number>();
+  longPast(s: Start): boolean { return "time" in s && s.time < BigInt(Math.floor(this.now() / 1000) - LONG_PAST_S); }
+  /** `from`: what this node's picture says of the oracle's start */
+  oracleSaid(pool: string, from: Start): void { if (this.longPast(from)) this.seen.set(pool, this.now()); else this.seen.delete(pool); }
   /** what has to be read to know whether the pool takes swaps yet; nothing for a pool without such a start, and for one that began more than a day ago */
-  gate(pool: string, v: View): string[] { return v.oracle ? [oracleOf(pool), CLOCK] : v.from && !("time" in v.from && v.from.time < BigInt(Math.floor(this.now() / 1000) - LONG_PAST_S)) ? [CLOCK] : []; }
+  gate(pool: string, v: View): string[] {
+    if (v.oracle) { const t = this.seen.get(pool); return t !== undefined && this.now() - t < ASK_AGAIN_MS ? [] : [oracleOf(pool), CLOCK]; }
+    return v.from && !this.longPast(v.from) ? [CLOCK] : [];
+  }
   private of = new Map<string, { vaults: [string, string]; fee?: string; steps: string[]; gate: string[]; fine: boolean }>();
   /** the pools that had no price in what this node said last, and why (in our own words): for the alarm, no price depends on it */
   readonly mute = new Map<string, string>();
@@ -98,7 +106,7 @@ export type At = ReadonlyMap<string, Account | null>;
 export const SWEPT = "nothing at its price";
 interface Pool { px: number; base: number; quote: number; fee: number; dead?: string }
 /** (the chain's clock and ours are seconds apart; a start in slots cannot be compared with ours) */
-const LONG_PAST_S = 86_400;
+const LONG_PAST_S = 86_400, ASK_AGAIN_MS = 600_000;
 const oracles = new Map<string, string>();
 function oracleOf(pool: string): string { let a = oracles.get(pool); if (!a) { if (oracles.size > 20_000) oracles.clear(); oracles.set(pool, (a = PublicKey.findProgramAddressSync([Buffer.from("oracle"), key(pool).toBuffer()], key(PROGRAMS["orca-whirlpool"]!))[0].toBase58())); } return a; }
 /** one pool: quote per base, and with `deep` how many whole quote and base tokens lie within a quarter of it, and its fee */
@@ -112,7 +120,7 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
   // by the chain's own clock, in the same picture: that is what the pool's program asks
   if (plan.gate(l.pool, v).length) {
     let from = v.from;
-    if (v.oracle) { const o = get(oracleOf(l.pool), program); if (o.length < 48 || !o.subarray(0, 8).equals(ORACLE) || pk(o, 8) !== l.pool) no("not its oracle"); from = { time: u64(o, 40) }; }
+    if (v.oracle) { const o = get(oracleOf(l.pool), program); if (o.length < 48 || !o.subarray(0, 8).equals(ORACLE) || pk(o, 8) !== l.pool) no("not its oracle"); from = { time: u64(o, 40) }; plan.oracleSaid(l.pool, from); }
     const c = get(CLOCK, SYSVAR); if (c.length < 40) no("no clock");
     if (from && ("slot" in from ? u64(c, 0) < from.slot : c.readBigInt64LE(32) < from.time)) return dead("not open yet");
   }
