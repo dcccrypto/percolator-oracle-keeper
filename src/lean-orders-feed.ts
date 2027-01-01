@@ -5,7 +5,7 @@
  *   OF_MARKETS (the file it writes for the price servers; `.room` beside it is what it remembers of the depth, `.ours` the markets that are proven ours, `pushfeed/ours.ts`: a start begins with them), OF_PORT, OF_MIN_USD (5, the least order)
  *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth; 0 to 1), OF_ROOM_MOST_USD (none but the feed's own; up to 1e9, not under the floor), OF_ROOM_LEAST_USD (200; up to 1e6), OF_ROOM_RISE (of the limit an hour; none; up to 1000).
  *   One that is not such a number stops the start. On mainnet they are not read.
- * A side has no room once the chain shows that the last price that the market's robots agreed on is more than 150 slots old (`YOUNG_SLOTS`): `capUsd` is 0 until a newer one is shown. A node that does not show it changes nothing.
+ * A side has no room once the chain shows that the last price that the market's robots agreed on is more than 150 slots old (`YOUNG_SLOTS`): `capUsd` is 0 until a newer one is shown, by the chain or by the relay. Without an answer a room that was open stays open, and a start goes by what the relay remembers.
  * The price goes on all the same, and with it every close that the pool's record covers. One that it does not cover keeps to the limit like an opening (percolator-lean, `PoolOrders.lean` `capGate`), so it waits for the robots.
  * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
  * GET /order?m=<pool>: an order waits for its price; GET /: health.
@@ -47,7 +47,7 @@ function devnetLimits() {
 /** Pools of version 8 (RiskController InitRisk since the priced orders) of OUR markets whose relay follows one of our robots' feeds. Every other pool on these feeds costs the price servers a start, and its fills their fees */
 const V_ORDERS = 8;
 /** slots: nothing is opened on a market whose robots agreed on a price longer ago than this (the relay's `maxSourceAge` of a user market). Robots that run post every few seconds, also a price that rests */
-const YOUNG_SLOTS = 150, /** for when to ask, never for the answer: a slot is taken as so many ms (devnet: about 240), and one that seems to have less than `ASK_MS` left is asked about */ SLOT_MS = 250, ASK_MS = 12_500;
+const YOUNG_SLOTS = 150, /** for when to ask, never for the answer: a slot is taken as so many ms (devnet: about 240) */ SLOT_MS = 250, /** the relay keeps a hash for 5 s: a post may be so many slots ahead of the slot beside it */ AHEAD = 20;
 interface Market { cfg: MarketCfg; unitExp: number; /** the account that the market's robots post to */ feed: string; row: unknown }
 /** what a robots' feed showed: the most a side that its policy allows (1e-6 USD), the newest slot of a price of theirs and until when (`performance.now`) that one seems young; and by the chain's own word (`askChain`): the slot of their price, and whether it is young */
 interface Posted { capUsd: bigint; seen: bigint; youngUntil: number; post: bigint; young: boolean }
@@ -95,33 +95,44 @@ function show(now: Posted, shown: NonNullable<ReturnType<typeof parseAnyFeed>>, 
   const age = slot === undefined ? undefined : slot - Number(shown.publishSlot); if (age === undefined || age < -YOUNG_SLOTS || shown.publishSlot < now.seen) return;
   const till = asked + (YOUNG_SLOTS - Math.max(age, 0)) * SLOT_MS; now.youngUntil = shown.publishSlot > now.seen ? till : Math.min(now.youngUntil, till); now.seen = shown.publishSlot;
 }
-/** reads the robots' feeds, on a loop of their own: the lists may take long, and a price grows old meanwhile. What comes here may come out of somebody's memory: the orders relay keeps what its websocket told it. So it closes nothing and opens nothing, it says whom to ask about */
+/** what somebody on the way says, mostly out of his memory: the orders relay keeps what its websocket told it. A young price there is one that the robots did post, so it gives room when it is newer than all that the chain showed. An old one proves nothing (the websocket may be told no more): it says whom to ask about. A start, and a market that is back on the list, begin with it */
+async function hear(keys: string[]) {
+  if (!keys.length) return; const asked = performance.now();
+  // the chain's slot, asked beside the prices. The one that comes with the accounts is not it behind the orders relay (there: that of the oldest write among them). With a "processed" blockhash comes the chain's, from the relay out of its memory
+  const [told, slot] = await Promise.all([
+    inTime(S.conn.getMultipleAccountsInfoAndContext(keys.map((k) => new PublicKey(k)))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return undefined; }),
+    inTime(S.conn.getLatestBlockhashAndContext("processed")).then((x) => x.context.slot, (e) => { log(`markets: ${errText(e)}, asked for the slot`); return undefined; }),
+  ]);
+  if (!told) return; const all = told.value.map((a) => a && parseAnyFeed(a.data as Buffer)), /* without the chain's slot: the newest that this answer knows of */ least = Math.max(told.context.slot, ...all.map((x) => Number(x?.publishSlot ?? 0n)));
+  const again: string[] = []; keys.forEach((k, j) => {
+    const shown = all[j], now = { ...fresh(k) }; if (!told.value[j] || (shown && shown.publishSlot < now.seen)) return;
+    now.capUsd = shown?.limited?.capUsd ?? 0n;
+    if (shown) { show(now, shown, slot, asked); const age = (slot ?? least) - Number(shown.publishSlot); if (!now.young && shown.publishSlot > now.post && age >= -AHEAD && age <= YOUNG_SLOTS) { now.young = true; now.seen = shown.publishSlot; again.push(k); } }
+    if (posted.has(k) || now.young) posted.set(k, now); // of one that nobody has shown to be young nothing is known yet
+  });
+  tell([], again);
+}
+/** reads the robots' feeds, on a loop of their own: the lists may take long, and a price grows old meanwhile. Of a feed that is new here the chain is asked at once */
 async function readFeeds(keys: string[]) {
   for (let i = 0; i < keys.length; i += 100) {
-    const all = keys.slice(i, i + 100), part = all.filter((k) => posted.has(k)), asked = performance.now();
-    // the chain's slot, asked beside the prices. The one that comes with the accounts is not it behind the orders relay (there: that of the oldest write among them). With a "processed" blockhash comes the chain's, from the relay out of its memory
-    const [infos, slot] = !part.length ? [[], undefined] as const : await Promise.all([
-      inTime(S.conn.getMultipleAccountsInfo(part.map((k) => new PublicKey(k)))).catch((e) => { log(`markets: ${errText(e)}, asked for the price feeds`); return []; }),
-      inTime(S.conn.getLatestBlockhashAndContext("processed")).then((x) => x.context.slot, (e) => { log(`markets: ${errText(e)}, asked for the slot`); return undefined; }),
-    ]);
-    part.forEach((k, j) => {
-      const a = infos[j]; if (!a) return; const shown = parseAnyFeed(a.data as Buffer), now = fresh(k); if (shown && shown.publishSlot < now.seen) return;
-      now.capUsd = shown?.limited?.capUsd ?? 0n; if (shown) show(now, shown, slot, asked); posted.set(k, now);
-    });
-    await askChain(all.filter((k) => { const p = posted.get(k); return !p?.young || p.youngUntil - performance.now() < ASK_MS; }));
+    const all = keys.slice(i, i + 100), first = new Set(all.filter((k) => !posted.has(k))); await hear(all);
+    await askChain(all.filter((k) => { const p = posted.get(k); return first.has(k) || !p?.young || p.youngUntil <= performance.now(); }));
   }
 }
-/** whether their last price is young, by the chain's own word: of a confirmed state that is no older than the last one, and by the slot of that same state. `minContextSlot` goes past every memory on the way (the relay and our gateway answer such a question with the node's answer), and a node that is behind refuses. Who gets no answer stays as he was, and is asked about again in 3 s: a node that is quiet says nothing of the robots; at a start nothing may be opened until it is shown */
+const names = (l: string[]) => `${l.slice(0, 5).join(", ")}${l.length > 5 ? ` and ${l.length - 5} more` : ""}`;
+function tell(old: string[], again: string[]) {
+  if (old.length) log(`no room: the last price of their robots is more than ${YOUNG_SLOTS} slots old: ${names(old)}`); if (again.length) log(`room: their robots post: ${names(again)}`);
+}
+/** whether their last price is young, by the chain's own word: of a confirmed state, and by the slot of that same state. With a `minContextSlot` the question goes past every memory on the way: the relay and our gateway hand it on to the node. A state from before the last one says nothing, nor does a post ahead of its own state; and while the newest post that anybody showed may be young, an older one shuts nothing (a node that stands still). Who gets no answer stays as he was, and is asked about again in 3 s: a node that is quiet says nothing of the robots. At a start nothing may be opened until somebody shows a young price */
 async function askChain(keys: string[]) {
-  if (!keys.length) return; const asked = performance.now(), since = keys.reduce((x, k) => { const { post } = fresh(k); return post > x ? post : x; }, 0n);
-  const r = await inTime(S.conn.getMultipleAccountsInfoAndContext(keys.map((k) => new PublicKey(k)), { commitment: "confirmed", minContextSlot: Number(since) })).catch((e) => { log(`markets: ${errText(e)}, asked for the age of ${keys.length} prices`); return undefined; });
+  if (!keys.length) return; const asked = performance.now();
+  const r = await inTime(S.conn.getMultipleAccountsInfoAndContext(keys.map((k) => new PublicKey(k)), { commitment: "confirmed", minContextSlot: 0 })).catch((e) => { log(`markets: ${errText(e)}, asked for the age of ${keys.length} prices`); return undefined; });
   const old: string[] = [], again: string[] = []; if (r) keys.forEach((k, j) => {
     const a = r.value[j]; if (!a) return; const shown = parseAnyFeed(a.data as Buffer), was = posted.get(k), now = { ...fresh(k), capUsd: shown?.limited?.capUsd ?? 0n };
-    if (shown) { const age = r.context.slot - Number(shown.publishSlot); if (age < 0 || shown.publishSlot < now.post) return; show(now, shown, r.context.slot, asked); if (age > YOUNG_SLOTS) now.young = false; else if (shown.publishSlot > now.post) now.young = true; now.post = shown.publishSlot; if (now.young !== (was?.young ?? true)) (now.young ? again : old).push(k); }
+    if (shown) { const age = r.context.slot - Number(shown.publishSlot); if (age < 0 || shown.publishSlot < now.post) return; show(now, shown, r.context.slot, asked); if (r.context.slot - Number(shown.publishSlot > now.seen ? shown.publishSlot : now.seen) > YOUNG_SLOTS) now.young = false; else if (shown.publishSlot > now.post) now.young = true; now.post = shown.publishSlot; if (now.young !== (was?.young ?? true) && shown.publishSlot > 0n /* (else it has had no price yet) */) (now.young ? again : old).push(k); }
     posted.set(k, now);
   });
-  const names = (l: string[]) => `${l.slice(0, 5).join(", ")}${l.length > 5 ? ` and ${l.length - 5} more` : ""}`;
-  if (old.length) log(`no room: the last price of their robots is more than ${YOUNG_SLOTS} slots old: ${names(old)}`); if (again.length) log(`room again: their robots post: ${names(again)}`);
+  tell(old, again);
 }
 const feedsOf = (l: Market[]) => [...new Set(l.map((m) => m.feed))];
 const volumes = new Volumes({ now: Date.now, fetch, log }), poolsOf = (m: Market) => m.cfg.pools.map((p) => p.pool), cfgs = () => [...markets.values()].map((m) => ({ ...m.cfg, dexVol24hUsd: volumes.usd(poolsOf(m)) }));
