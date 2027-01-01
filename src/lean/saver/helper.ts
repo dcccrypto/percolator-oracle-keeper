@@ -55,7 +55,7 @@ export class Helper extends Saver {
 
   /** (it lives off lists: a node that gives none is of no use to it; nor is one that for a minute has left markets out, if another shows them) */ override get stuckMs(): number { return Math.max(this.sinceLookMs, this.onward ? this.now - this.shortMs! : 0); }
   override async round(): Promise<number> {
-    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2); await this.last();
+    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked; await this.launched(); await this.see(() => 2); this.last();
     await Promise.all([this.recs(), this.fees()].map((p) => p.catch((e) => this.say("extra", `EXTRA failed: ${String(e?.message ?? e).slice(0, 160)}`))));
     const asked = nodes.asked - from, all = Math.max(EVERY_MS, (asked * 2 * 60_000) / perMin); this.send(this.plan(), Math.max(3, Math.floor((perMin * all) / 60_000) - asked));
     // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close, or what had no place in this one. Never faster than our requests allow
@@ -72,8 +72,8 @@ export class Helper extends Saver {
   // ---- pools a day past the end of their creator's lock
   protected override async get(...a: Parameters<Saver["get"]>): ReturnType<Saver["get"]> { const x = await super.get(...a); if (x.unix > this.unix) this.unix = x.unix; return x; }
   /** is it a pool of which every seat is to be closed now? */ private over(x: Pool): boolean { return this.rule.on && lastFor(x.cfg, this.unix) !== undefined; }
-  private async last(): Promise<void> {
-    this.held = new Map(); if (![...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) { this.ends.clear(); return; } await this.rule.learn();
+  private last(): void {
+    this.held = new Map(); if (![...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) { this.ends.clear(); return; } void this.rule.learn();
     // What came of the closes since the last look: the lowest fee that closed at least half of the seats it was offered for is the one that all begin with from now on, or each group of three hundred seats would find it anew. (One that is closed proves nothing: the saver, its owner or anybody can have done it.) It is forgotten when it is not enough any more, and after a while: the chain may take less again
     const gone = Array<number>(VAIN).fill(0), open = [...gone]; for (const [k, x] of this.ends) { const r = this.rows.get(k), is = !!r && r.p.legs.some(isOpen); if (!x.seen && (r ? r.slot : this.slot) >= x.slot + SEEN_SLOTS) { x.seen = true; (is ? open : gone)[x.step]!++; } if ((x.seen && !is) || this.slot - x.slot > 4 * VAIN_SLOTS) this.ends.delete(k); }
     // (The first one again that closed somebody: what was in vain before it was the chain's doing and not the seat's, and is forgotten)
@@ -91,9 +91,9 @@ export class Helper extends Saver {
     if (!best) return false; const { k, x, l } = best, { m, keys, feed } = x, least = Math.min(...l.map((y) => y.n)), now = l.filter((y) => y.n === least), mixed = least ? now.map((y) => ({ y, d: (this.o.dice ?? Math.random)() })).sort((a, b) => a.d - b.d).slice(0, [7, 7, 3, 1][least % 4]).map(({ y }) => y) : now;
     const { group, held } = together(mixed, this.held.get(k) ?? sizeOf(x.lp!, m), feed!.price > m.markPrice, UNDER_MOST); this.held.set(k, held); this.ended = true; const of = new Map(l.map((y) => [y.key, y.seat]));
     const step = this.rung?.step ?? this.probe++ % VAIN; for (const g of group) this.ends.set(g.key, { slot: this.slot, n: least + 1, step, dark: !this.rung && (this.ends.get(g.key)?.dark ?? true) });
-    // (sent like all else. For its step of the fee `first` stands so many slots back. The money at stake is named as half of REAL at the most: so the lower half of what the purse keeps for such work is never spent on these, however many are in vain, and is there for the closes that owners ask for)
+    // (sent like all else. For its step of the fee `first` stands so many slots back. Later tries name half of REAL at the most as the money at stake: so they never use the lower half of what the purse keeps for such work, and seats that can not be closed do not keep the fee from those that can)
     const worth = group.reduce((n, g) => n + ((g.size < 0n ? -g.size : g.size) * m.markPrice) / DOLLAR, 0n), id = `end:${group[0]!.key}`; this.due.set(id, { since: this.slot, first: this.slot - step, sent: -Infinity, tries: least });
-    this.send([{ id, kind: "claim", market: k, who: [], worth: worth + 1n, stake: worth < REAL / 2n ? worth : REAL / 2n, sure: true, text: `end ${x.name} ${group.length} of ${x.seats.length}`, ixs: () => [closeUnder(keys, { relayCfg: x.relay, source: x.source, seats: group.map((g) => ({ seat: of.get(g.key)!, portfolio: keyOf(g.key) })) })] }], 1); return true;
+    this.send([{ id, kind: "claim", market: k, who: [], worth: worth + 1n, stake: least < VAIN || worth < REAL / 2n ? worth : REAL / 2n, sure: true, text: `end ${x.name} ${group.length} of ${x.seats.length}`, ixs: () => [closeUnder(keys, { relayCfg: x.relay, source: x.source, seats: group.map((g) => ({ seat: of.get(g.key)!, portfolio: keyOf(g.key) })) })] }], 1); return true;
   }
 
   // ---- what only this one reads
@@ -237,9 +237,9 @@ export class Helper extends Saver {
     const frozen = active && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)), ends = m.status === STATUS.WINDDOWN; if (frozen || ends || (active && this.over(x))) for (const p of all) { const c = check(p, one, slot + 1n), dead = c.state === "broke" ? [] : deadLegs(c, one); if (dead.length) add("clear", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDeadLeg(percolator, { market: l.market, portfolio: keyOf(p.key) }))]); }
     if (m.status === STATUS.RESOLVED) for (const p of all) { const l = p.legs.find((y) => mkt(y) === k && !isOpen(y) && y.rawBasis === 0n); if (l) add("claim", p.key, 1n, () => [claimResolved(percolator, { market, portfolio: keyOf(p.key), place: l.index })]); }
     if (ends && !m.activeLegs && !held && !m.rawBasisLong && !m.rawBasisShort) if (m.realizedPool < m.totalPosPnl) this.say(`end:${k}`, `MARKET ${x.name} can be resolved, but its pool does not pay all gains: a person decides`); else add("resolve", k, 1n, () => [resolveMarket(percolator, { market })], "");
-    // the largest losses, until they pay what others wait for. (Not of who is about to be closed in an ended pool: that books his loss, and a hundred of these would take the places of the closes. Who was asked for in vain is booked like any other)
-    if (active) { const soon = this.closes(x), pnl = (p: Pfl) => { const l = p.legs.find((y) => mkt(y) === k); return l ? unsettledPnl(m, l) : 0n; }, gains = seats.reduce((n, p) => n + (pnl(p) > 0n ? pnl(p) : 0n), 0n); let need = shortOf({ ...m, totalPosPnl: m.totalPosPnl + gains });
-      if (m.totalPosPnl + gains >= DOLLAR) for (const p of seats.filter((y) => -pnl(y) >= DOLLAR).sort((a, b) => (pnl(a) < pnl(b) ? -1 : 1))) { if (need <= 0n) break; if (!check(p, one, slot + 1n).after || (soon && (this.ends.get(p.key)?.n ?? 0) < VAIN)) continue; add("refresh", p.key, 1n, () => [refresh(p)]); need += pnl(p); } }
+    // the largest losses, until they pay what others wait for. (In an ended pool what those wait for who have left it, not what stands on the seats that are about to be closed: their closes book it, and a hundred of these would take the places of the closes)
+    if (active) { const soon = this.closes(x), pnl = (p: Pfl) => { const l = p.legs.find((y) => mkt(y) === k); return l ? unsettledPnl(m, l) : 0n; }, gains = seats.reduce((n, p) => n + (pnl(p) > 0n && !(soon && (this.ends.get(p.key)?.n ?? 0) < VAIN) ? pnl(p) : 0n), 0n); let need = shortOf({ ...m, totalPosPnl: m.totalPosPnl + gains });
+      if (m.totalPosPnl + gains >= DOLLAR) for (const p of seats.filter((y) => -pnl(y) >= DOLLAR).sort((a, b) => (pnl(a) < pnl(b) ? -1 : 1))) { if (need <= 0n) break; if (!check(p, one, slot + 1n).after) continue; add("refresh", p.key, 1n, () => [refresh(p)]); need += pnl(p); } }
     return out;
   }
 }

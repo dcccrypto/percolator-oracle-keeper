@@ -10,7 +10,7 @@ import { RC_CFG_SIZE } from "../rewrite/vendor/companions/risk.js";
 import type { Nodes } from "./nodes.js";
 
 /** so long after the end of its creator's lock, s */ const LAST_CALL = 86_400n;
-/** Which program is live is asked so often, and sooner when that got no answer; what a node has shown counts for so long */ export const RULE_MS = 15_000, AGAIN_MS = 5_000; const SHOWN_MS = 60_000;
+/** Which program is live is asked so often at the most, answered or not; what a node has shown counts for so long */ export const RULE_MS = 15_000; const SHOWN_MS = 60_000;
 /** the sha256 of the RiskController of the second update (e6019585), and its size: the only one that is known to have the rule. Another one has to be named here before it goes live */
 const NEXT = "e6019585dfe8bebf503255c0538084e2513e2ce438ebb69eb550b40e09c23d4c", NEXT_SIZE = 193_952, /** before it in the program data: what it is, the slot in which it was made live, who may change it */ HEADER = 45, LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"), WAIT_MS = 4_000;
 
@@ -30,14 +30,14 @@ export class Rule {
   constructor(private readonly nodes: Nodes, private readonly program: PublicKey, private readonly log: (l: string) => void) {}
   get on(): boolean { return this.nodes.clock.now() - this.shownMs < SHOWN_MS; }
   /** has a node shown lately which one is live? */ get known(): boolean { return this.nodes.clock.now() - this.knownMs < SHOWN_MS; }
-  /** asks, when it is time to. Called only while a pool is a day past its end */
+  /** asks, when it is time to: one request, and one more for a file that it has not read. Called only while a pool is a day past its end, and nobody waits for it: a node that does not show the program is not to hold up a round */
   async learn(): Promise<void> {
-    const { clock } = this.nodes; if (clock.now() < this.nextMs) return; this.nextMs = Infinity; const was = this.on, is = await this.isNext().catch(() => null);
-    if (is !== null) { this.knownMs = clock.now(); this.shownMs = is ? clock.now() : -Infinity; if (is !== was) this.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); } this.nextMs = clock.now() + (is === null ? AGAIN_MS : RULE_MS);
+    const { clock } = this.nodes; const at = clock.now(); if (at < this.nextMs) return; this.nextMs = Infinity; const was = this.on, is = await this.isNext().catch(() => null);
+    if (is !== null) { this.knownMs = clock.now(); this.shownMs = is ? clock.now() : -Infinity; if (is !== was) this.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); } this.nextMs = at + RULE_MS;
   }
   /** its header, and the whole file only when it was made live in another slot than the one read last */
   private async isNext(): Promise<boolean> {
-    const key = PublicKey.findProgramAddressSync([this.program.toBuffer()], LOADER)[0], read = (length: number) => this.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } }).then((r) => { const d = r.value[0]?.data; if (!d || d.length < HEADER) throw new Error("no program data"); return Buffer.from(d); }), { ms: WAIT_MS });
+    const key = PublicKey.findProgramAddressSync([this.program.toBuffer()], LOADER)[0], read = (length: number) => this.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } }).then((r) => { const d = r.value[0]?.data; if (!d || d.length < HEADER) throw new Error("no program data"); return Buffer.from(d); }), { ms: WAIT_MS, no: () => true });
     const slot = (await read(HEADER)).readBigUInt64LE(4); if (this.build?.slot !== slot) { const all = await read(HEADER + NEXT_SIZE); if (all.readBigUInt64LE(4) !== slot) throw new Error("another program meanwhile"); this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER)).digest("hex") === NEXT }; } return this.build.is;
   }
 }
