@@ -212,6 +212,10 @@ test("a key that is not here (KMS): its signature goes out; without one nothing 
   await r.pusher.init(); down = true; await r.pusher.tick(); assert.equal(r.conn.sent.length, 0); assert.ok(r.logs.some((l) => /^PFP FAIL stage=post .*signer: KMS Sign: ThrottlingException/.test(l))); down = false; r.now.ms += 10_000; await r.pusher.tick(); assert.equal(r.conn.sent.length, 1);
   const tx = VersionedTransaction.deserialize(r.conn.sent[0]!); assert.deepEqual(Buffer.from(tx.signatures[0]!), Buffer.from(await far.sign(tx.message.serialize())));
 });
+test("a signature that came so late that its price would land too old is not sent; the next beat posts a new one", async () => {
+  const k = Keypair.generate(), far = local(k, "kms"); let takes = 30_000; const r = rig({ opts: { payer: { ...far, sign: async (m) => { r.now.ms += takes; return far.sign(m); } } } }); r.conn.accounts.set(SET.toBase58(), setAccount({ keys: [{ key: k.publicKey }] }));
+  await r.pusher.init(); await r.pusher.tick(); assert.equal(r.conn.sent.length, 0); assert.ok(r.logs.some((l) => l.startsWith("PFP FAIL stage=post") && l.includes("too late for its price"))); takes = 2_000; r.now.ms += 10_000; await r.pusher.tick(); assert.equal(r.conn.sent.length, 1);
+});
 test("health file: per-market value, what the price package says, landed slot, skips, failures, payer balance; low balance alerts", async () => {
   const r = rig({ markets: 2, hashOverride: (i, h) => (i === 1 ? Buffer.alloc(32, 3) : h) }); r.conn.balance = 100_000_000; await r.pusher.init();
   await r.pusher.tick(); r.now.ms += 2000; await r.pusher.tick();

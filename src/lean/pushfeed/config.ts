@@ -16,7 +16,7 @@ const numEnv = (env: Env, n: string, def: number, lo: number, hi: number): numbe
   const v = Number(raw); if (!Number.isFinite(v) || v < lo || v > hi) throw new Error(`${n} must be a number in [${lo}, ${hi}]`); return v;
 };
 
-/** A signature of KMS: two calls of a second, inside the time that a price has to land (LANDING_SEC); later it would land too old, so the next beat makes a new one. At the start a call may take longer */
+/** A signature of KMS: two calls of a second, inside the time that a price has to land (LANDING_SEC). What is signed too late all the same is not sent (pusher.ts), and the next beat makes a new one. At the start a call may take longer */
 export const KMS_WAIT = { ms: 1_000, tries: 2, startMs: 3_000 };
 /** never both: which key signs must not depend on which of them is found first */
 const keyPlace = (env: Env): Pick<PfpConfig, "keypairFile" | "kms"> => {

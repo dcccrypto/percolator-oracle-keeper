@@ -26,6 +26,8 @@ export const BLOCKHASH_REUSE_MS = 25_000;
 export const SEND_CONCURRENCY = 4;
 /** a Post lands a few seconds after it was made: its price must still be young enough then */
 export const LANDING_SEC = 3n;
+/** so much of it must be left when the signature is there: a key that is not on this machine takes its time */
+export const SIGNED_SEC = 1n;
 /** getMultipleAccounts takes at most 100 keys */
 const READ_KEYS = 100;
 export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_000;
@@ -257,6 +259,8 @@ export class PushFeedPusher {
         try {
           if (this.o.archiveDir) appendArchive(this.o.archiveDir, digest, doc);
           built.tx.addSignature(payer.publicKey, await this.signer.sign(built.tx.message.serialize()));
+          // the program would pass over what lands too old, and it would count as posted until the price moves
+          if (b.some((e) => BigInt(Math.floor(this.now() / 1000 - this.behindSec)) - e.pubTime > set.params.maxAgeSecs - SIGNED_SEC)) throw new Said("the signature came too late for its price");
           const sig = await conn.sendRawTransaction(built.tx.serialize(), { skipPreflight: true, maxRetries: 3 });
           br.sig = sig; res.sent++;
           this.o.log(pfp("POST", { markets: br.markets.length, bytes: br.bytes, mode: br.mode, digest: br.digest.slice(0, 16), sig: sig.slice(0, 12), post: list }));

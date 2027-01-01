@@ -5,7 +5,7 @@
  */
 import { Connection, PublicKey, Transaction, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { loadKeypairFile } from "./lean/mainnet-guard.ts";
-import { awsKms, kms, local } from "./lean/signer.ts";
+import { awsKms, kms, local, signedBy } from "./lean/signer.ts";
 import { carries, createPrices, type Prices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
 import { onward, readProviders, sleep } from "./lean/price/settings.ts";
@@ -35,7 +35,7 @@ function settings() {
 }
 
 /** a key that is not the one in the settings, or no answer: the robot does not start */
-const inKms = async (k: NonNullable<ReturnType<typeof parseConfig>["kms"]>) => { try { return await kms(await awsKms(k.region, k.endpoint), k.keyId, k.address, KMS_WAIT); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); } };
+const inKms = async (k: NonNullable<ReturnType<typeof parseConfig>["kms"]>) => { try { return await kms(await awsKms(k.region, k.endpoint), k.keyId, k.address, KMS_WAIT); } catch (e) { throw new Said(`refusing to start: ${errText(e)}`); } };
 
 async function main() {
   const { cfg, stack, most, key: file, providers, programId, set, ...programs } = settings(), payer = file ?? (await inKms(cfg.kms!)), key = payer.publicKey.toBase58().slice(0, 8);
@@ -73,8 +73,7 @@ async function main() {
 
   const send = async (ixs: TransactionInstruction[]) => {
     const c = at(), bh = await c.getLatestBlockhash("confirmed"), tx = new Transaction({ feePayer: payer.publicKey, blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight }).add(...ixs);
-    tx.addSignature(payer.publicKey, Buffer.from(await payer.sign(tx.serializeMessage())));
-    const sig = await c.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 }); // the node that simulates may lag the one that leads
+    const sig = await c.sendRawTransaction(await signedBy(payer, tx), { skipPreflight: true, maxRetries: 3 }); // the node that simulates may lag the one that leads
     // poll over HTTP (confirmTransaction opens a websocket, which the free RPC rate-limits)
     for (let i = 0; ; i++) {
       const st = (await c.getSignatureStatuses([sig])).value[0];

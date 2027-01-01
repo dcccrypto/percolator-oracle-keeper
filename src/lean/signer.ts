@@ -6,7 +6,7 @@
  */
 import fs from "node:fs";
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 
 export interface Signer { readonly publicKey: PublicKey; /** where the key lies, for logs */ readonly label: string; sign(message: Uint8Array): Promise<Uint8Array> }
 export class SignerError extends Error { constructor(why: string, /** trying again may help */ public again = false) { super(`signer: ${why}`); } }
@@ -17,23 +17,26 @@ const good = (sig: Uint8Array, msg: Uint8Array, key: PublicKey) => sig.length ==
 const PKCS8 = Buffer.from("302e020100300506032b657004220420", "hex");
 export const local = (k: Keypair, label = "file"): Signer => { const key = createPrivateKey({ key: Buffer.concat([PKCS8, k.secretKey.subarray(0, 32)]), format: "der", type: "pkcs8" }); return { publicKey: k.publicKey, label, sign: async (m) => new Uint8Array(sign(null, m, key)) }; };
 
-/** the two calls of KMS that we use, as the SDK has them */
+/** `tx` as it goes to a node, signed by its only signer */
+export async function signedBy(by: Signer, tx: Transaction): Promise<Buffer> { tx.addSignature(by.publicKey, Buffer.from(await by.sign(tx.serializeMessage()))); return tx.serialize(); }
+
+/** the two calls of KMS that we use, as the SDK has them. `cut`: nobody waits for the answer any more, so the request ends and its connection is free */
 export interface Kms {
-  getPublicKey(a: { KeyId: string }): Promise<{ PublicKey?: Uint8Array; KeySpec?: string; KeyUsage?: string }>;
-  sign(a: { KeyId: string; Message: Uint8Array; MessageType: "RAW"; SigningAlgorithm: "ED25519_SHA_512" }): Promise<{ Signature?: Uint8Array }>;
+  getPublicKey(a: { KeyId: string }, cut?: AbortSignal): Promise<{ PublicKey?: Uint8Array; KeySpec?: string; KeyUsage?: string }>;
+  sign(a: { KeyId: string; Message: Uint8Array; MessageType: "RAW"; SigningAlgorithm: "ED25519_SHA_512" }, cut?: AbortSignal): Promise<{ Signature?: Uint8Array }>;
 }
-const AGAIN = new Set(["ThrottlingException", "KMSInternalException", "DependencyTimeoutException", "TimeoutError", "ServiceUnavailable", "InternalFailure", "ECONNRESET", "ETIMEDOUT", "ECONNREFUSED"]);
+const AGAIN = new Set(["ThrottlingException", "KMSInternalException", "DependencyTimeoutException", "KeyUnavailableException", "TimeoutError", "ServiceUnavailable", "InternalFailure", "ECONNRESET", "ETIMEDOUT", "ECONNREFUSED"]);
 /** only the name of an error goes on: its text can quote the request */
 const named = (e: any, what: string) => { if (e instanceof SignerError) return e; const x = String(e?.name && e.name !== "Error" && e.name !== "TypeError" ? e.name : e?.code ?? e?.cause?.code ?? "error"), n = /^[A-Za-z_]{1,60}$/.test(x) ? x : "error"; return new SignerError(`KMS ${what}: ${n}`, AGAIN.has(n)); };
 
 /** A key in KMS. `tries`: how often a call that was held up is made; a signature that takes longer than `ms` comes too late for a fill anyway. `startMs`: as long a call may take at the start, when the client has no connection and no credentials yet */
 export async function kms(api: Kms, keyId: string, address: string, o: { ms?: number; tries?: number; startMs?: number } = {}): Promise<Signer> {
   const usual = o.ms ?? 1_000, tries = o.tries ?? 2; let ms = o.startMs ?? usual;
-  const call = async <T>(what: string, f: () => Promise<T>): Promise<T> => { for (let i = 1; ; i++) { let t: any; try { return await Promise.race([f(), new Promise<never>((_, no) => { t = setTimeout(() => no(new SignerError(`KMS ${what}: no answer in ${ms} ms`, true)), ms); })]); } catch (e) { const x = named(e, what); if (!x.again || i >= tries) throw x; } finally { clearTimeout(t); } } };
-  const k = await call("GetPublicKey", () => api.getPublicKey({ KeyId: keyId })), der = Buffer.from(k.PublicKey ?? []);
+  const call = async <T>(what: string, f: (cut: AbortSignal) => Promise<T>): Promise<T> => { for (let i = 1; ; i++) { let t: any; const cut = new AbortController(); try { return await Promise.race([f(cut.signal), new Promise<never>((_, no) => { t = setTimeout(() => { no(new SignerError(`KMS ${what}: no answer in ${ms} ms`, true)); cut.abort(); }, ms); })]); } catch (e) { const x = named(e, what); if (!x.again || i >= tries) throw x; } finally { clearTimeout(t); } } };
+  const k = await call("GetPublicKey", (cut) => api.getPublicKey({ KeyId: keyId }, cut)), der = Buffer.from(k.PublicKey ?? []);
   if (k.KeySpec !== "ECC_NIST_EDWARDS25519" || k.KeyUsage !== "SIGN_VERIFY" || der.length !== 44 || !der.subarray(0, 12).equals(SPKI)) throw new SignerError("KMS: not an Ed25519 key for signing");
-  const publicKey = new PublicKey(der.subarray(12)); if (publicKey.toBase58() !== address) throw new SignerError(`KMS: the key's address is ${publicKey.toBase58()}, not ${address}`);
-  const signs = async (m: Uint8Array) => { if (m.length > 4096) throw new SignerError("KMS: over 4096 bytes"); const { Signature: s } = await call("Sign", () => api.sign({ KeyId: keyId, Message: m, MessageType: "RAW", SigningAlgorithm: "ED25519_SHA_512" })); if (!s || !good(s, m, publicKey)) throw new SignerError("KMS: not a signature of this key"); return Uint8Array.from(s); };
+  const publicKey = new PublicKey(der.subarray(12)); if (publicKey.toBase58() !== address) throw new SignerError(`KMS: the key's address is ${publicKey.toBase58()}, not ${/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address) ? address : "what the settings say, which is no address"}`);
+  const signs = async (m: Uint8Array) => { if (m.length > 4096) throw new SignerError("KMS: over 4096 bytes"); const { Signature: s } = await call("Sign", (cut) => api.sign({ KeyId: keyId, Message: m, MessageType: "RAW", SigningAlgorithm: "ED25519_SHA_512" }, cut)); if (!s || !good(s, m, publicKey)) throw new SignerError("KMS: not a signature of this key"); return Uint8Array.from(s); };
   await signs(Buffer.from("PLSIGNER1/self-test")); ms = usual; return { publicKey, label: "kms", sign: signs };
 }
 
@@ -41,11 +44,11 @@ export async function kms(api: Kms, keyId: string, address: string, o: { ms?: nu
 export async function awsKms(region: string, endpoint?: string): Promise<Kms> {
   if (endpoint) {
     if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) throw new SignerError("a stand-in for KMS must be on this machine"); // no message ever goes to a stranger's address
-    const ask = async (what: string, body: any) => { const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/x-amz-json-1.1", "x-amz-target": `TrentService.${what}` }, body: JSON.stringify(body) }), x: any = await r.json(); if (!r.ok) throw Object.assign(new Error(), { name: String(x.__type ?? "error") }); return x; };
-    return { getPublicKey: async (a) => { const x = await ask("GetPublicKey", a); return { ...x, PublicKey: Buffer.from(x.PublicKey, "base64") }; }, sign: async (a) => { const x = await ask("Sign", { ...a, Message: Buffer.from(a.Message).toString("base64") }); return { Signature: Buffer.from(x.Signature, "base64") }; } };
+    const ask = async (what: string, body: any, signal?: AbortSignal) => { const r = await fetch(endpoint, { method: "POST", ...(signal ? { signal } : {}), headers: { "content-type": "application/x-amz-json-1.1", "x-amz-target": `TrentService.${what}` }, body: JSON.stringify(body) }), x: any = await r.json(); if (!r.ok) throw Object.assign(new Error(), { name: String(x.__type ?? "error") }); return x; };
+    return { getPublicKey: async (a, cut) => { const x = await ask("GetPublicKey", a, cut); return { ...x, PublicKey: Buffer.from(x.PublicKey, "base64") }; }, sign: async (a, cut) => { const x = await ask("Sign", { ...a, Message: Buffer.from(a.Message).toString("base64") }, cut); return { Signature: Buffer.from(x.Signature, "base64") }; } };
   }
   const name = "@aws-sdk/client-kms", sdk: any = await import(name).catch(() => { throw new SignerError(`${name} is not installed`); }), c = new sdk.KMSClient({ region, maxAttempts: 1 });
-  return { getPublicKey: (a) => c.send(new sdk.GetPublicKeyCommand(a)), sign: (a) => c.send(new sdk.SignCommand(a)) };
+  return { getPublicKey: (a, abortSignal) => c.send(new sdk.GetPublicKeyCommand(a), { abortSignal }), sign: (a, abortSignal) => c.send(new sdk.SignCommand(a), { abortSignal }) };
 }
 
 /** for a caller that has the key itself */ export const signerFrom = (k: Keypair | Signer): Signer => ("secretKey" in k ? local(k) : k);
