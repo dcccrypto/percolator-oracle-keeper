@@ -100,7 +100,7 @@ async function main() {
     }
   })();
   // a feed that had no price at its first beat does not wait for the next one
-  reader.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(false); };
+  reader.onReading = (id) => { if (pusher.waits(id)) void pusher.tick(id); };
   await pusher.run(); reader.stop();
 }
 /** a run of one beat waits this long for the mean of the last looks */

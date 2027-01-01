@@ -158,12 +158,12 @@ export class PushFeedPusher {
     this.logOnce(`skip:${market}:${reason}`, pfp("SKIP", { market, reason, detail }));
   }
 
-  /** beats never overlap: one that is asked for while another runs starts after it. `own` = false: one between the beats, that a reading of a market in `first` asks for. A feed without a price that no beat has read yet is left to its beat */
-  tick(own = true): Promise<TickResult> { return this.running ? this.running.then(() => this.tick(own)) : (this.running = this.tickNow(own).finally(() => { this.running = null; })); }
-  private async tickNow(own: boolean): Promise<TickResult> {
+  /** beats never overlap: one that is asked for while another runs starts after it. `asks`: one between the beats, for the market in `first` whose reading asks for it. The other feeds without a price are left as they are, with what they have sent: each has the beats, and its own readings */
+  tick(asks?: string): Promise<TickResult> { return this.running ? this.running.then(() => this.tick(asks)) : (this.running = this.tickNow(asks).finally(() => { this.running = null; })); }
+  private async tickNow(asks?: string): Promise<TickResult> {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 }, nowMs = this.now();
     this.applyPolicies(); this.h.ticks++;
-    try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000), own); }
+    try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000), asks); }
     catch (e) { res.error = errText(e); this.failed(res.error); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
     this.h.at = this.stamp(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
     // of three pools the two others go on; of fewer there is no price, and once the mark is older than the market's maxStaleness anybody can end the market at it (price/README.md, "A dead pool")
@@ -172,7 +172,7 @@ export class PushFeedPusher {
     return res;
   }
 
-  private async tickInner(res: TickResult, nowMs: number, nowSec: number, own: boolean) {
+  private async tickInner(res: TickResult, nowMs: number, nowSec: number, asks?: string) {
     const { conn, policies, payer } = this.o;
     const { slot, came, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
       // what was so at the last read is not said of now
@@ -194,7 +194,7 @@ export class PushFeedPusher {
     if (keyEnt.activeFrom > BigInt(slot)) { dropAll("key_inactive", `key becomes active at slot ${keyEnt.activeFrom}`); await this.balance(nowMs); return; }
 
     // 1. which markets may be served
-    const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>();
+    const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>(), left = new Set<string>();
     policies.forEach((lp, i) => {
       const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
       m.servable = false;
@@ -208,7 +208,7 @@ export class PushFeedPusher {
       // the program of a feed of the first version limits no step
       if (!f.limited) return this.skip(lp.policy.market, "feed_mismatch", "not a feed of version 2", res);
       if (f.paused) { this.first.delete(lp.policy.market); return this.skip(lp.policy.market, "paused", "feed is paused", res); }
-      if (f.aggCount === 0n && !own && !this.first.has(lp.policy.market)) return;
+      if (f.aggCount === 0n && asks !== undefined && (asks !== lp.policy.market || !this.first.has(asks))) { left.add(lp.policy.market); return; }
       if (f.aggCount === 0n) this.first.add(lp.policy.market); else this.first.delete(lp.policy.market);
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
@@ -217,7 +217,7 @@ export class PushFeedPusher {
       m.servable = true; servable.push(lp);
     });
 
-    await this.resolvePending(mineBy, keyEnt.gen, nowMs);
+    await this.resolvePending(mineBy, keyEnt.gen, nowMs, left);
 
     // 2. what they are worth
     const obsByMarket = new Map<string, MarketObs>(), entries: (PostEntry & { market: string })[] = [], dueInfo = new Map<string, string>();
@@ -285,10 +285,11 @@ export class PushFeedPusher {
    * Did the Posts sent on earlier ticks land? Read back from the feed: our key's record has a post slot after the state we sent from and a pubTime >= ours.
    * Not visible after landWaitMs: ask for the signature status once, to tell "failed" / "landed but the program skipped the entry" / "dropped".
    */
-  private async resolvePending(mineBy: Map<string, PostRecLite>, gen: number, nowMs: number) {
+  private async resolvePending(mineBy: Map<string, PostRecLite>, gen: number, nowMs: number, left: Set<string>) {
     if (!this.pending.size) return;
     const landedSigs = new Set<string>(), status = new Map<string, Awaited<ReturnType<PusherConn["getSignatureStatuses"]>>["value"][0] | "error">();
     for (const [market, p] of [...this.pending]) {
+      if (left.has(market)) continue;
       const mine = mineBy.get(market), m = this.h.markets[market]!;
       if (mine && mine.gen === gen && mine.postSlot > BigInt(p.ctxSlot) && mine.pubTime >= p.pubTime) {
         this.pending.delete(market);

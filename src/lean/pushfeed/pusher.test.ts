@@ -319,17 +319,22 @@ const twoNew = async (M0: () => { px: number; at: number } | undefined, feedOver
   const r = rig({ markets: 2, ...(feedOver ? { feedOver } : {}), prices: pricesOf(() => undefined, (m) => (m === "M0" ? M0() : { px: 7, at: r.now.ms - 500 })) }), [a] = r.policies;
   r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.now.ms += 2_000; r.conn.sent.length = 0; r.pusher.setPolicies(r.policies); return r;
 };
-test("a beat that a reading asks for serves the markets that had a beat of their own: one that is new on the list keeps waiting for the beat, and has its price with it", async () => {
+test("a beat that a reading asks for is for that market: one that is new on the list keeps waiting for the beat, and has its price with it", async () => {
   // M0 has no price that fits its feed; and: it has its first one now
   for (const [what, M0, posts] of [["none that fits", () => ({ px: 1e-9, at: T0 }), 0], ["its first one", () => ({ px: 5, at: T0 + 1_500 }), 1]] as const) {
     let on = false; const r = await twoNew(() => (on ? M0() : undefined)); on = true; assert.equal(r.pusher.waits("M0"), true, what);
-    for (let i = 0; i < 2; i++) { await r.pusher.tick(false); assert.equal(r.conn.sent.length, posts, what); if (posts) assert.equal(entry(r.conn.sent[0]!).price, 5_000_000n); assert.equal(r.pusher.waits("M1"), false, `${what}: M1 had no beat yet`); r.now.ms += 1_000; }
+    for (let i = 0; i < 2; i++) { await r.pusher.tick("M0"); assert.equal(r.conn.sent.length, posts, what); if (posts) assert.equal(entry(r.conn.sent[0]!).price, 5_000_000n); assert.equal(r.pusher.waits("M1"), false, `${what}: M1 had no beat yet`); r.now.ms += 1_000; }
     await r.pusher.tick(); assert.equal(entry(r.conn.sent.at(-1)!).price, 7_000_000n, `${what}: the beat`); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent");
   }
 });
 test("one between the beats that is asked for while another beat runs is still one between the beats", async () => {
-  const r = await twoNew(() => undefined), one = r.pusher.tick(false), two = r.pusher.tick(false); await Promise.all([one, two]); assert.equal(r.conn.sent.length, 0); assert.equal(r.pusher.waits("M1"), false);
-  const three = r.pusher.tick(false), beat = r.pusher.tick(); await Promise.all([three, beat]); assert.equal(r.conn.sent.length, 1);
+  const r = await twoNew(() => undefined), one = r.pusher.tick("M0"), two = r.pusher.tick("M0"); await Promise.all([one, two]); assert.equal(r.conn.sent.length, 0); assert.equal(r.pusher.waits("M1"), false);
+  const three = r.pusher.tick("M0"), beat = r.pusher.tick(); await Promise.all([three, beat]); assert.equal(r.conn.sent.length, 1);
+});
+test("a beat that a reading asks for leaves another feed without a price as it is, also what that one has sent", async () => {
+  const r = await twoNew(() => undefined); await r.pusher.tick(); assert.equal(r.conn.sent.length, 1); assert.equal(r.pusher.waits("M1"), false, "sent");
+  for (let i = 0; i < 6; i++) { r.now.ms += 2_000; await r.pusher.tick("M0"); assert.equal(r.pusher.waits("M1"), false, "not looked at"); } assert.equal(r.conn.sent.length, 1); assert.equal(r.conn.statusCalls, 0);
+  assert.equal(r.pusher.health.markets.M1!.lastLandedSlot, null); await r.pusher.tick(); assert.ok(r.pusher.health.markets.M1!.lastLandedSlot! > 0, "the beat sees that it landed");
 });
 test("a market that leaves the list before its first price and comes back waits for the beat again", async () => {
   const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => undefined) }), [a] = r.policies; await r.pusher.init(); await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), true);
@@ -337,7 +342,7 @@ test("a market that leaves the list before its first price and comes back waits 
 });
 test("a feed that is paused before its first price asks for no beat; when it goes on it waits for the next one", async () => {
   const r = rig({ prices: pricesOf(() => undefined, () => undefined) }), pause = (on: number) => { r.conn.accounts.get(r.policies[0]!.policy.feed)!.data[37] = on; }; await r.pusher.init(); await r.pusher.tick(); assert.equal(r.pusher.waits("M0"), true);
-  pause(1); assert.equal((await r.pusher.tick(false)).skipped.M0, "paused"); assert.equal(r.pusher.waits("M0"), false); pause(0); await r.pusher.tick(false); assert.equal(r.pusher.waits("M0"), false); await r.pusher.tick(); assert.equal(r.pusher.waits("M0"), true);
+  pause(1); assert.equal((await r.pusher.tick("M0")).skipped.M0, "paused"); assert.equal(r.pusher.waits("M0"), false); pause(0); await r.pusher.tick("M0"); assert.equal(r.pusher.waits("M0"), false); await r.pusher.tick(); assert.equal(r.pusher.waits("M0"), true);
 });
 test("a price of 28 s ago would be too old when it lands (30 s): it is not posted", async () => { for (const [age, want] of [[26, undefined], [28, "too_old"]] as const) { const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, age)) }); await r.pusher.init(); assert.equal((await r.pusher.tick()).skipped.M0, want, `${age} s`); } });
 test("the chain's clock is behind ours or ahead: a post is as old as its price by the chain's clock, never from its future, and never before our last one", async () => {
