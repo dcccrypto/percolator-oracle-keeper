@@ -48,7 +48,7 @@ for (const [what, { m, now, first, set }] of Object.entries(KINDS)) test(`clock,
     for (const t of [first, first + 3_600n, 2n ** 62n]) { const plan = new Plan(); assert.equal(ask(m, set(w, t), deep, plan), undefined, `deep ${deep}, ${t - now} from the clock`); assert.equal(plan.mute.get(pool), "not open yet"); }
     const plan = new Plan(); ask(m, set(w, first), deep, plan); assert.equal(ask(m, set(w, first - 1n), deep, plan)!.px, open.px, "the same memory, once it is time"); assert.equal(plan.mute.size, 0);
   }
-  const plan = new Plan(); ask(m, w, false, plan); assert.ok(plan.keys(m).length <= accountsOf(m, (p) => plan.fine(p) === true) + SHARED, `${plan.keys(m).length} accounts`); assert.ok(plan.keys(m).includes(CLOCK_KEY), "also long after");
+  const plan = new Plan(); ask(m, set(w, first - 1n), false, plan); assert.ok(plan.keys(m).length <= accountsOf(m, (p) => plan.fine(p) === true) + SHARED, `${plan.keys(m).length} accounts`); assert.ok(plan.keys(m).includes(CLOCK_KEY), "also long after");
 });
 
 test("clock: a pool with such a field says nothing without the chain's clock, nor with an account that is not it", () => {
