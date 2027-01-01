@@ -77,5 +77,7 @@ export async function share(make: Make, robots: 2 | 3, other: Other): Promise<nu
 const once = (sec: number, by: number): Other => ({ ms: sec * 1000, by }), again = (sec: number, every: number, by: number): Other => ({ ms: sec * 1000, every: every * 1000, by });
 export const ONCE: Record<string, Other> = Object.fromEntries([0, 2, 4, 6, 8, 10].map((s) => [`${s} s`, once(s, 1.1)]));
 export const AGAIN: Record<string, Other> = { ...Object.fromEntries([[3, 6], [4, 6], [5, 7], [3, 4], [4, 5], [2, 3]].map(([s, e]) => [`${s} of ${e} s`, again(s!, e!, 1.1)])), "1 of 5 s, else none": { ...again(1, 5, 1.1), gone: true } };
-/** small ones, up and down: where the looks lie near one another */
-export const SMALL: Record<string, Other> = Object.fromEntries([-3.7, -1.5, 1.5, 3.7].flatMap((by) => [[`6 s at ${by} %`, once(6, 1 + by / 100)], [`3 of 6 s at ${by} %`, again(3, 6, 1 + by / 100)], [`4 of 6 s at ${by} %`, again(4, 6, 1 + by / 100)]] as [string, Other][]));
+/** small ones, where the looks lie near one another: down, and up */
+const small = (by: number, holds: number[], turns: number[][]): [string, Other][] => [...holds.map((s): [string, Other] => [`${s} s at ${by} %`, once(s, 1 + by / 100)]), ...turns.map(([s, e]): [string, Other] => [`${s} of ${e} s at ${by} %`, again(s!, e!, 1 + by / 100)])];
+export const DOWN: Record<string, Other> = Object.fromEntries([-3, -1.5].flatMap((by) => small(by, [4, 5, 6, 8], [[3, 6], [3, 9], [4, 6]])));
+export const UP: Record<string, Other> = Object.fromEntries([1.5, 3].flatMap((by) => small(by, [6], [[3, 6], [4, 6]])));
