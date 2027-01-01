@@ -13,16 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         set:
-          - "GAP=1050 PS=1"
-          - "GAP=525 PS=2"
-          - "GAP=525 PS=2 WONLY=3"
-          - "GAP=525 PS=2 KS=48 KH=110"
-          - "GAP=525 PS=2 KS=48 KH=110 WONLY=3"
-          - "GAP=525 PS=2 KS=48 KH=110 WONLY=3 WT=3000"
-          - "GAP=525 PS=2 WONLY=3 ORDER=2 WT=3000"
-          - "GAP=350 PS=3 KS=72 KH=110"
-          - "GAP=350 PS=3 KS=72 KH=110 WONLY=3"
-          - "GAP=260 PS=4 KS=96 KH=160"
+          - "PS=1"
+          - "PS=2"
+          - "PS=10"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -41,5 +34,6 @@ jobs:
           LEAN_REAL_PROGRAMS: "1"
           SEEDS: "24"
         run: |
-          env $SET node --import tsx/esm --test --test-reporter=spec --test-name-pattern=KIT_60 src/lean/saver/e2e/kit.test.ts | tee out.txt || true
+          env $SET node --import tsx/esm --test --test-reporter=spec --test-name-pattern=KIT_120 src/lean/saver/e2e/kit.test.ts | tee out.txt || true
           echo "RESULT $SET | $(grep -o 'past its stop at most.*requests a minute [0-9,]*' out.txt)"
+          grep -E "✖|Assertion|refused" out.txt | head -5
