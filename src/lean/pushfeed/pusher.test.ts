@@ -351,8 +351,12 @@ test("a feed that never had a price: no beat and no post while its looks do not 
   assert.equal(r.pusher.waits("M1"), false); assert.equal((await r.pusher.tick()).skipped.M1, "no_price"); assert.equal(r.conn.sent.length, 0); assert.equal(r.pusher.waits("M1"), false);
   first = { px: 7, at: r.now.ms - 500 }; assert.equal(r.pusher.waits("M1"), true); await r.pusher.tick(); assert.equal(entry(r.conn.sent[0]!).price, 7_000_000n);
 });
+test("a first price that this robot has posted and nobody has agreed to yet: no beat of its own until it is due again", async () => {
+  let px = 7; const r = await running({ prices: pricesOf(() => undefined, () => ({ px, at: r.now.ms - 500 })) }); await r.pusher.tick(); assert.equal(r.conn.sent.length, 1);
+  r.now.ms += 2_000; await r.pusher.tick(); assert.equal(r.conn.sent.length, 1, "it has landed"); assert.equal(r.pusher.waits("M1"), false, "nothing to post"); px = 7.1; assert.equal(r.pusher.waits("M1"), true, "it has moved"); px = 7; r.now.ms += 8_000; assert.equal(r.pusher.waits("M1"), true, "its time has come");
+});
 test("how many looks must agree: two, three or four, by the feed and the process; the same at every reading and when the feed comes again", async () => {
-  const n = Array.from({ length: 2_000 }, (_, i) => looksFor(Buffer.from("a"), `feed ${i}`)), part = (k: number) => n.filter((x) => x === k).length / 2_000; assert.ok(Math.abs(part(2) - 0.7) < 0.04 && Math.abs(part(3) - 0.2) < 0.04 && Math.abs(part(4) - 0.1) < 0.03);
+  const n = Array.from({ length: 2_000 }, (_, i) => looksFor(Buffer.from("a"), `feed ${i}`)), part = (k: number) => n.filter((x) => x === k).length / 2_000; assert.ok(Math.abs(part(2) - 0.65) < 0.04 && Math.abs(part(3) - 0.25) < 0.04 && Math.abs(part(4) - 0.1) < 0.03);
   assert.ok(n.some((x, i) => x !== looksFor(Buffer.from("b"), `feed ${i}`)), "another process, another draw");
   const asked: number[] = [], salt = Buffer.from("c"), r = await running({ prices: pricesOf(() => undefined, (m, k) => { if (m === "M1") asked.push(k); return undefined; }), opts: { salt } });
   r.pusher.waits("M1"); await r.pusher.tick(); r.pusher.waits("M1"); r.pusher.setPolicies([r.policies[0]!]); r.pusher.setPolicies(r.policies); r.pusher.waits("M1"); assert.equal(asked.length, 4); assert.deepEqual([...new Set(asked)], [looksFor(salt, r.policies[1]!.policy.feed)]);

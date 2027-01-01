@@ -46,8 +46,8 @@ export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: b
  */
 export function postTime(atSec: number, behindSec: number, stored = 0n): bigint { const real = BigInt(Math.floor(atSec)), said = BigInt(Math.floor(atSec - behindSec)); return said < stored && stored <= real ? stored : said; }
 
-/** How many looks in a row must agree before this robot posts the first price of a feed: of 70 % of the feeds two, of 20 % three, of 10 % four. It hangs on the feed and on what only this process knows: a feed that comes again has the same */
-export const looksFor = (salt: Buffer, feed: string): number => { const x = createHmac("sha256", salt).update(feed).digest().readUInt32LE(0) / 2 ** 32; return x < 0.7 ? 2 : x < 0.9 ? 3 : 4; };
+/** How many looks in a row must agree before this robot posts the first price of a feed: of 65 % of the feeds two, of 25 % three, of 10 % four. It hangs on the feed and on what only this process knows: a feed that comes again has the same */
+export const looksFor = (salt: Buffer, feed: string): number => { const x = createHmac("sha256", salt).update(feed).digest().readUInt32LE(0) / 2 ** 32; return x < 0.65 ? 2 : x < 0.9 ? 3 : 4; };
 
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "first" | "health">; live: boolean; log: Log;
@@ -127,9 +127,13 @@ export class PushFeedPusher {
   private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = this.stamp(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
-  /** worth a beat of its own when a reading comes: there is a first price now, and the feed can be served and never had one, or no beat has read it yet */
-  waits(market: string): boolean { return (this.first.has(market) || this.fresh.has(market)) && !this.pending.has(market) && this.firstPrice(market) !== undefined; }
-  private firstPrice(market: string, feed = this.o.policies.find((p) => p.policy.market === market)?.policy.feed) { return feed === undefined ? undefined : this.o.prices.first(market, looksFor(this.salt, feed)); }
+  /** worth a beat of its own when a reading comes: there is a first price now that is due, and the feed can be served and never had one, or no beat has read it yet */
+  waits(market: string): boolean { return (this.first.has(market) || this.fresh.has(market)) && !this.pending.has(market) && this.firstDue(market); }
+  private firstPrice(p: Pick<Policy, "market" | "feed">) { return this.o.prices.first(p.market, looksFor(this.salt, p.feed)); }
+  private firstDue(market: string): boolean {
+    const p = this.o.policies.find((x) => x.policy.market === market)?.policy; if (!p) return false;
+    const x = this.firstPrice(p), price = x && toUnits(x.px, p.unitExp); return price !== undefined && isDue(p, price, this.lastPost.get(market), Math.floor(this.now() / 1000)).due;
+  }
 
   /** Replaces the markets served. During a tick the change waits for its end; a market that stays (same name and feed) keeps its state. */
   setPolicies(next: LoadedPolicy[], tokens: unknown = this.h.tokens) { this.nextPolicies = next; this.h.tokens = tokens; if (!this.running) this.applyPolicies(); }
@@ -234,7 +238,7 @@ export class PushFeedPusher {
       const p = lp.policy, m = this.h.markets[p.market]!, was = stored.get(p.market);
       if (this.pending.has(p.market)) { res.notDue.push(p.market); m.lastReason = "pending"; continue; }
       // the first price of a feed does not wait for the mean, and is never made of it: one look that differs from the rest is in the mean, and not in this
-      const x = this.first.has(p.market) ? this.firstPrice(p.market, p.feed) : this.o.prices.mean(p.market), price = x && toUnits(x.px, p.unitExp);
+      const x = this.first.has(p.market) ? this.firstPrice(p) : this.o.prices.mean(p.market), price = x && toUnits(x.px, p.unitExp);
       if (!x || price === undefined) { this.skip(p.market, "no_price", x ? "it cannot be said in the feed's unit" : "two providers do not say the same, or its pools do not agree, or the mean is not there yet", res); continue; }
       const half = (price * BigInt(Math.round(1e9 * ((x.high - x.low) / 2 / x.px)))) / 1_000_000_000n, cap = (price * set.params.confCapBps) / 10_000n, conf = half < cap ? half : cap, pubTime = postTime(x.at / 1000, this.behindSec, was);
       if (BigInt(Math.floor(this.now() / 1000 - this.behindSec)) - pubTime > set.params.maxAgeSecs - LANDING_SEC || (was !== undefined && pubTime < was)) { this.skip(p.market, "too_old", "the last price is too old for the program", res); continue; }

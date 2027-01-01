@@ -32,16 +32,25 @@ test("the volume: of listed pools only, kept for three hours when nobody answers
   let t = 0, answer: () => Response = () => Response.json({ pairs: [{ pairAddress: "a", volume: { h24: 100 } }, { pairAddress: "stranger", volume: { h24: 1e9 } }, { pairAddress: "b", volume: { h24: "7" } }, null] }); const said: string[] = [], v = new Volumes({ now: () => t, fetch: async () => answer(), log: (l) => said.push(l) });
   assert.equal(v.usd(["a"]), 0); await v.read(["a", "b"]); assert.equal(v.usd(["a", "b"]), 100); assert.equal(v.usd(["stranger"]), 0); answer = () => new Response("KEY", { status: 429 }); t = 2 * 3_600_000; await v.read(["a"]); answer = () => { throw new Error("KEY"); }; await v.read(["a"]); assert.equal(v.usd(["a"]), 100); t += 3_600_000; assert.equal(v.usd(["a"]), 0); assert.deepEqual(said, ["volume: no answer", "volume: no answer"]);
 });
-test("the first price of a feed: the newest look when the last n agree; when any differ it takes four; never the mean", () => {
+test("the first price of a feed: the newest look when the last n agree; when any differ it takes four or five; never the mean nor the middle look", () => {
   const T = 3_000, of = (px: number[], at = (i: number) => T * i) => px.map((x, i) => ({ at: at(i), to: at(i) + 400, px: x })), px = (n: number, ...x: number[]) => firstOf(of(x), T * (x.length - 1) + 400, n)?.px;
   assert.equal(firstOf([], 0, 2), undefined); for (const n of [0, 1, 2]) assert.equal(px(n, 100), undefined, "one look says nothing yet"); assert.equal(px(2, 100, 100.9), 100.9); assert.equal(px(2, 100, 101.1), undefined);
   assert.equal(px(3, 100, 100), undefined); assert.equal(px(3, 100, 100, 100), 100); assert.equal(px(4, 100, 100, 100), undefined); assert.equal(px(4, 100, 100, 100, 100), 100);
   assert.equal(px(2, 100, 110, 110, 110), undefined, "one differed: four"); assert.equal(px(2, 100, 110, 110, 110, 110), 110); assert.equal(px(2, 110, 100, 100, 100, 100), 100);
-  assert.equal(px(2, 100, 110, 110, 100, 100, 110, 110), undefined, "no four in a row agree"); assert.equal(px(2, 100, 103, 101, 102), 101, "a market that moves: the lower middle one of four"); assert.equal(px(2, 100, 104.1, 101, 102), undefined);
-  assert.deepEqual(firstOf(of([100, 100.4]), 3_400, 2), { px: 100.4, at: 3_000, low: 100, high: 100.4 });
+  for (const n of [3, 4]) { assert.equal(px(n, 100, 110, 110, 110, 110), undefined, "and five where it asked for three or four"); assert.equal(px(n, 100, 110, 110, 110, 110, 110), 110); }
+  assert.equal(px(2, 100, 110, 110, 100, 100, 110, 110), undefined, "no four in a row agree"); assert.deepEqual(firstOf(of([100, 100.4]), 3_400, 2), { px: 100.4, at: 3_000, low: 100, high: 100.4 });
+  // within 2 %: the middle between the ends, the same up and down
+  for (const x of [[100, 100, 98.5, 98.5], [98.5, 98.5, 100, 100], [98.5, 98.5, 98.5, 100], [100, 98.5, 100, 98.5]]) assert.equal(px(2, ...x), 99.25, `${x}`); assert.equal(px(2, 100, 100, 97.9, 97.9), undefined); assert.equal(px(3, 100, 100, 98.5, 98.5), undefined);
   // a hole between two looks, a newest one that is old, and an answer that came late
   assert.equal(firstOf(of([100, 100], (i) => 4_600 * i), 5_000, 2), undefined); assert.equal(firstOf(of([100, 100]), 7_900, 2)?.px, 100); assert.equal(firstOf(of([100, 100]), 7_901, 2), undefined);
   assert.equal(firstOf([{ at: 0, to: 1_100, px: 100 }, { at: 3_000, to: 3_400, px: 100 }], 3_400, 2), undefined); assert.equal(firstOf([{ at: 0, to: 1_000, px: 100 }, { at: 3_000, to: 3_400, px: 100 }], 3_400, 2)?.px, 100);
+});
+test("the first price is within 1 % of every look that it is made of: every way that two prices can take turns in seven looks, at ten distances, up and down", () => {
+  let made = 0; for (const by of [0.9, 0.963, 0.979, 0.981, 0.985, 0.995, 1.005, 1.015, 1.021, 1.1]) for (let bits = 0; bits < 128; bits++) for (const n of [2, 3, 4]) {
+    const looks = Array.from({ length: 7 }, (_, i) => ({ at: 3_000 * i, to: 3_000 * i + 400, px: (bits >> i) & 1 ? 100 * by : 100 })), x = firstOf(looks, 18_400, n); if (!x) continue; made++;
+    const differ = new Set(looks.map((l) => l.px)).size > 1 && Math.abs(by - 1) > 0.0099, used = looks.slice(-(differ ? (n === 2 ? 4 : 5) : n)); for (const l of used) assert.ok(Math.abs(x.px / l.px - 1) <= 0.01 + 1e-9, `${by} ${bits} ${n}: ${x.px}`);
+  }
+  assert.ok(made > 500, `${made}`);
 });
 test("the reader gives a first price from its second look on, and its looks are 2.8 s apart or more", { timeout: 60_000 }, async () => {
   const mint = K(), pools = pumpPools([{ mint, usd: 1 }]), nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(pools.accounts, k))), m = marketOf("x", expandUserPolicy({ ...event([["ps", pools.at[0]!, "SOL"]]), m: mint }))!;

@@ -44,18 +44,19 @@ export const MEAN_MS = 23_000;
 const LEAST = 3, SPAN_MS = 8_000;
 /** two looks follow one another when the second one's answer came so soon after the first one's: a look that found no price for a while does not */
 const NEXT_MS = 4_500;
-/** the looks that a first price is made of lie so close together; the wider one is for a market that moves, and four looks */
-const NEAR = 0.01, WIDE = 0.04;
+/** the looks that a first price is made of lie so close together */
+const NEAR = 0.01;
 /**
- * The first price of a feed, of the looks of the last MEAN_MS. The last `n` must agree (NEAR): one after the other without a hole, up to now, and from the answer of the first to the question of the last 2 s for two, 5 s for
- * three, 8 s for four. Then it is the newest. When any two of all these looks differ, it takes four; and four that lie within WIDE give the lower middle one. Never the mean: one look alone would move it.
+ * The first price of a feed, of the looks of the last MEAN_MS: always within 1 % of EVERY look that it is made of, so one look that is right is enough to keep it there. These looks follow one another without a hole, up to
+ * now, and from the answer of the first to the question of the last lie 2 s for an `n` of two, 5 s for three, 8 s for four. They agree (NEAR): then it is the newest. When any two of all the looks differ, `n` of two becomes
+ * four, and three or four five (11 s); and there, looks that lie within twice NEAR give the middle between the lowest and the highest. Never the mean, nor the middle look: some of the looks alone would move it.
  */
 export function firstOf(looks: Look[], now: number, n: number): Mean | undefined {
-  const apart = (x: Look[]) => { const px = x.map((y) => y.px); return Math.max(...px) / Math.min(...px) - 1; }, run: Look[] = []; let next = now;
+  const ends = (x: Look[]) => { const px = x.map((y) => y.px), low = Math.min(...px), high = Math.max(...px); return { low, high, apart: high / low - 1 }; }, run: Look[] = []; let next = now;
   for (let i = looks.length - 1; i >= 0 && next - looks[i]!.to <= NEXT_MS; i--) { run.unshift(looks[i]!); next = looks[i]!.to; }
-  const last = run.at(-1); if (!last) return undefined; const need = Math.max(2, apart(looks) > NEAR ? 4 : n), from = run.filter((x) => last.at - x.to >= (need - 1) * READ_MS - 1_000).length - 1; if (from < 0) return undefined;
-  const of = run.slice(from), px = of.map((x) => x.px).sort((a, b) => a - b), d = apart(of), r = { at: last.at, low: px[0]!, high: px.at(-1)! };
-  return d <= NEAR ? { ...r, px: last.px } : need === 4 && d <= WIDE ? { ...r, px: px[(px.length - 1) >> 1]! } : undefined;
+  const last = run.at(-1); if (!last) return undefined; const differ = ends(looks).apart > NEAR, need = differ ? (n <= 2 ? 4 : 5) : Math.max(2, n);
+  const from = run.filter((x) => last.at - x.to >= (need - 1) * READ_MS - 1_000).length - 1; if (from < 0) return undefined; const { low, high, apart } = ends(run.slice(from));
+  return apart <= NEAR ? { px: last.px, at: last.at, low, high } : differ && apart <= 2 * NEAR ? { px: (low + high) / 2, at: last.at, low, high } : undefined;
 }
 /** an order without a price ends after this, and what was said longer ago than this counts for no look */
 const GIVE_UP_MS = 9_000;
