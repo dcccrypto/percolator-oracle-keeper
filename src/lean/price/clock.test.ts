@@ -63,6 +63,18 @@ test("clock: a start more than a day before our own clock asks nothing of the ch
   }
 });
 
+test("clock, orca with an adaptive fee: once a node has shown a start more than a day past, its next looks ask neither the oracle nor the clock; ten minutes later they ask again", () => {
+  const { m, set } = KINDS["orca-whirlpool with an adaptive fee"]!, at = (start: bigint) => set(chain(), start), oracleAsked = (plan: Plan) => plan.keys(m, true).includes(ORACLE) || plan.keys(m, true).includes(CLOCK_KEY);
+  for (const deep of [false, true]) {
+    let t = ours(); const plan = new Plan(() => t), long = at(NOW - 86_401n), px = ask(m, long, deep, plan)!.px!; assert.ok(px > 0);
+    assert.equal(ask(m, long, deep, plan)!.px, px); assert.ok(!oracleAsked(plan), `deep ${deep}`);
+    const without = new Map(long).set(ORACLE, null).set(CLOCK_KEY, null); assert.equal(ask(m, without, deep, plan)!.px, px);
+    // a node that said so wrongly is believed for ten minutes and no longer
+    const later = at(NOW + 3_600n); t += 9 * 60_000; assert.equal(ask(m, later, deep, plan)!.px, px); t += 60_000; assert.equal(ask(m, later, deep, plan), undefined, `deep ${deep}`); assert.equal(plan.mute.get(m.pools[0]!.pool), "not open yet"); assert.ok(oracleAsked(plan));
+  }
+  const plan = plan0(), near = at(NOW - 86_400n); ask(m, near, false, plan); ask(m, near, false, plan); assert.ok(plan.keys(m).includes(ORACLE) && plan.keys(m).includes(CLOCK_KEY), "a start within the day is asked each time");
+});
+
 test("clock: a pool with such a field says nothing without the chain's clock, nor with an account that is not it", () => {
   for (const [what, { m, set, first }] of Object.entries(KINDS)) {
     const w = set(chain(), first - 1n); assert.ok(ask(m, w)?.px, what);
