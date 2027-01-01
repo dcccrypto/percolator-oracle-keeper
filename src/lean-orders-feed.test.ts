@@ -323,4 +323,5 @@ test("a time that is given out later is the one the machine's clock had, and aft
   let wall = 1_000_000, passed = 50; const mark = moment(() => wall, () => passed), at = mark(); assert.equal(at(), 1_000_000); wall += 4_000; passed += 4_000; assert.equal(at(), 1_000_000, "a clock that goes on");
   wall -= 300_000; assert.equal(at(), 1_000_000 - 300_000, "set back: as far back as the clock"); wall += 900_000; assert.equal(at(), 1_000_000, "set forward: not newer than it was");
   const after = mark(); assert.equal(after(), wall); passed += 10; wall += 10; assert.equal(after(), wall - 10);
+  const fresh = mark(), is = wall; passed += 1.9; wall += 1; assert.equal(fresh(), is, "2 ms apart is no step: the two clocks are read in whole and in parts of a ms");
 });
