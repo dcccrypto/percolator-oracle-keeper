@@ -30,6 +30,7 @@ import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 /** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
+/** no price for so many slots, by answers one after the other, before the end of a market is started: when a halt or a pause is over the first price takes a moment */ export const QUIET = 750;
 /** the last fees of a pool that has ended are paid out from this on: no more will come */ const LAST_FEES = 10_000n;
 const DOLLAR = 1_000_000n, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
@@ -37,6 +38,8 @@ const DOLLAR = 1_000_000n, /** a creator without a token account that can take t
 export class Helper extends Saver {
   /** the launcher's records, as last read */ private records = new Map<string, Rec>(); /** what each of our configs counts itself, how many that are, and since when the list has fewer or lacks one that we know */ private counts = ""; private told = 0; private shortMs: number | null = null; /** so many nodes further on is one that shows what ours leaves out; 0: none */ onward = 0; private stale: { rec: PublicKey; cfg: PublicKey; market: string; portfolio: PublicKey; size: bigint }[] = []; private pays: Job[] = [];
   /** for the places of a round of payouts: when a market's payout was last sent, or could not be made up. It is forgotten when its fees no longer wait */ private readonly unpaid = new Map<string, number>(); /** the same, and kept when they were paid */ private readonly had = new Map<string, number>();
+
+  /** markets whose answers show that no price comes: the slots of the first and the last of an unbroken row of them */ private readonly quiet = new Map<string, { first: number; last: number }>();
 
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
@@ -138,6 +141,8 @@ export class Helper extends Saver {
   // ---- what is due
   protected override wants(): Job[] {
     const slot = BigInt(this.slot), out: Job[] = [...this.pays], by = new Map<string, Pfl[]>(); for (const { p } of this.rows.values()) for (const l of p.legs) { const k = mkt(l), x = by.get(k); if (x) x.push(p); else by.set(k, [p]); }
+    for (const k of this.quiet.keys()) if (!this.pools.has(k)) this.quiet.delete(k);
+    for (const [k, { pool, slot: at }] of this.pools) { const q = this.quiet.get(k); if (!pool.silent) this.quiet.delete(k); else if (q && at - q.last <= QUIET) q.last = Math.max(q.last, at); else this.quiet.set(k, { first: at, last: at }); }
     for (const [k, { pool }] of this.pools) try { out.push(...this.ofMarket(pool, slot, by.get(k) ?? [])); } catch (e) { this.say(`due:${k}`, `DUE ${pool.name}: ${String((e as Error).message).slice(0, 160)}`); }
     for (const s of this.stale) if (this.pools.has(s.market)) out.push(job("record", s.rec.toBase58(), s.market, 1n, `record of ${s.portfolio.toBase58().slice(0, 6)}`, () => [syncRec(this.o.pins.riskController, { cfg: s.cfg, takerPortfolio: s.portfolio, market: keyOf(s.market), takerRec: s.rec })]));
     return out;
@@ -146,8 +151,8 @@ export class Helper extends Saver {
     const { percolator, dex, riskController } = this.o.pins, { m, feed, agreed, lp, keys } = x, k = m.key, market = keyOf(k), out: Job[] = [], one = new Map([[k, m]]), add = (kind: Kind, who: string, worth: bigint, ixs: Job["ixs"], text = who.slice(0, 6)) => out.push(job(kind, who, k, worth, `${kind} ${x.name} ${text}`, ixs));
     const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((y) => y.market) }), active = m.status === STATUS.ACTIVE, held = m.oiLong > 0n || m.oiShort > 0n, seats = all.filter((p) => p.key !== lp?.key);
     if (active && feed && !held) { const gap = m.markPrice === 0n ? 10_000n : ((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice; if (gap >= GAP_BPS || (slot - m.lastOracleSlot) * RENEW >= m.maxStaleness) add("mark", k, 1n, () => moveMark(x), ""); }
-    // (only when the answer shows that no price comes: with one, a crank makes the mark young again and op 22 goes on. Not when it leaves the relay or the price out: this can not be taken back. A relay that is halted or a price that is paused is somebody's decision, and so is the end of that market)
-    if (active && x.ended && x.silent && held && slot > m.lastOracleSlot + m.maxStaleness) add("wind", k, 1n, () => [startWindDown(percolator, { market })], "");
+    // (only when the answers of the last QUIET slots all show that no price comes, and by the time of the last one, which may not be old: with one, a crank makes the mark young again and op 22 goes on. Not when it leaves the relay or the price out: this can not be taken back. A relay that is halted or a price that is paused is somebody's decision, and so is the end of that market)
+    const q = this.quiet.get(k); if (active && x.ended && x.silent && held && q && q.last - q.first >= QUIET && slot <= BigInt(q.last) + PUSH_LIFE && BigInt(q.last) > m.lastOracleSlot + m.maxStaleness) add("wind", k, 1n, () => [startWindDown(percolator, { market })], "");
     if (active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer) add("crank", k, 1n, () => [crank(riskController, { cfg: keys.cfg, market, lpPortfolio: lp && keyOf(lp.key) })], "");
     // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it. So does one for which the pool holds nothing while the price is outside Core's band round the mark (what it holds less than he wants goes, and the rest stays as his wish). A halted relay holds nobody back: op 16 does not ask for it
     if (active && lp && agreed && isUserMarket(m) && agreed.age <= PUSH_AGE) for (const p of seats) {
