@@ -1,8 +1,8 @@
-# Percolator keeper and price robots
+# Percolator keeper
 
-The off-chain robots of [Percolator](https://devnet.percolator.trade), an exchange for perpetual futures on Solana, written in [Lean](https://lean-lang.org) around [Toly's Percolator engine](https://github.com/aeyakovenko/percolator-lean). The [programs](https://github.com/dcccrypto/percolator-lean/tree/rw/launch) check everything themselves; these robots send them the transactions that somebody has to send.
+The off-chain robots of [Percolator](https://devnet.percolator.trade), an exchange for perpetual futures on Solana, written in [Lean](https://lean-lang.org) around [Toly's Percolator engine](https://github.com/aeyakovenko/percolator-lean). The [programs](https://github.com/dcccrypto/percolator-lean/tree/rw/launch) enforce their own rules on every transaction; these robots send them the transactions that somebody has to send.
 
-**Not audited. It runs on devnet with test money only. Do not use it with money you cannot lose.**
+**Not audited. It runs on devnet with test money only.**
 
 Program ids: [devnet.percolator.trade/developers](https://devnet.percolator.trade/developers).
 
@@ -10,11 +10,11 @@ Program ids: [devnet.percolator.trade/developers](https://devnet.percolator.trad
 
 | Process | What it does |
 |---|---|
-| saver | Moves the prices of markets with positions, closes positions that fall under their line, and stops a pool when it must |
-| helper | First prices, prices of empty markets, closes that owners ask for on chain, ended markets, records, fees |
+| saver | Moves the prices of markets with positions, closes positions that no longer have enough margin, and steps in when a market's pool reaches its stop level |
+| helper | First prices, prices of empty markets, closes that owners ask for on chain, ended markets, fees |
 | outsider | Signs nothing. Reads the chain through nodes of its own and says whether the savers do their work |
 
-They are in [`src/lean/saver/`](src/lean/saver), and [`docs/lean-saver.md`](docs/lean-saver.md) says what each promises and what it cannot do. The **price robots** are on another branch, [`rw/feed-room-devnet`](https://github.com/dcccrypto/percolator-oracle-keeper/tree/rw/feed-room-devnet).
+They are in [`src/lean/saver/`](src/lean/saver), and [`docs/lean-saver.md`](docs/lean-saver.md) says what each one promises. The **price robots** are on another branch, [`rw/feed-room-devnet`](https://github.com/dcccrypto/percolator-oracle-keeper/tree/rw/feed-room-devnet).
 
 ## Try it: watch devnet, without any key
 
@@ -47,6 +47,8 @@ pnpm build && pnpm test   # type check, then the whole suite; it takes several m
 | **percolator-oracle-keeper** (here) | Keeper and price robots | `rw/longtail-keeper`, `rw/feed-room-devnet` |
 | [percolator-indexer](https://github.com/dcccrypto/percolator-indexer/tree/idx/pool-closes) | Trade history and public data | `idx/pool-closes` |
 | [percolator-infra](https://github.com/dcccrypto/percolator-infra) | Hosting | `main` |
+
+Devnet's servers run pinned commits of these branches (named in percolator-infra's [`images.yml`](https://github.com/dcccrypto/percolator-infra/blob/main/.github/workflows/images.yml)), so a branch can be ahead of what runs.
 
 ## Found a bug?
 
