@@ -3,6 +3,7 @@
  */
 export interface Env {
   now(): number; sleep(ms: number): Promise<void>; fetch: typeof fetch; log(line: string): void;
+  /** where `now` only serves to wait (`onward`): the time to give out for this moment (`settings.ts`, `moment`). Left out, it is `now` */ moment?: () => () => number;
   /** the only disk; a restart may find it empty */ store: { get(): string | undefined; set(v: string): void };
 }
 export interface ProviderCfg { url: string; headers?: Record<string, string>; /** accounts in a call; 100 when left out */ maxAccounts?: number; /** calls that this process may make, whoever waits; no limit when left out */ callsPerSecond?: number }

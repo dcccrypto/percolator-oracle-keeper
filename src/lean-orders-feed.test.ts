@@ -17,6 +17,7 @@ import { policyHashOf } from "./lean/pushfeed/policy.ts";
 import { AWAKE_SEC } from "./lean/pushfeed/user-feeds.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts";
+import { moment } from "./lean/price/settings.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
 const K = () => Keypair.generate().publicKey, put = (d: Buffer, k: PublicKey, o: number) => { k.toBuffer().copy(d, o); };
@@ -55,8 +56,8 @@ async function world(n: number, own = false, made: { cap?: bigint; genesis?: str
   return { dir, exchanges, stackOf, market, cfgs, relays, records, first: new PublicKey(Buffer.from((relays[0] as { account: { data: string[] } }).account.data[0]!, "base64").subarray(232, 264)), /** these accounts under these programs, too */ programs: (l: Record<string, object[]>) => Object.assign(more, l), ids, feeds, accounts, js, pools, seen, nodes, chain, env, file, close: () => { for (const x of nodes) x.close(); stack.close(); stack.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 type Tick = { m: string; at: number; px: string; long: string; short: string; capUsd: string; got: number };
-function run(env: Record<string, string>) {
-  const me = { out: "", ticks: [] as Tick[], p: spawn(process.execPath, ["--import", "tsx/esm", "src/lean-orders-feed.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", ...env } }) }, over = new Promise<number | null>((ok) => me.p.on("close", ok)); for (const s of [me.p.stdout, me.p.stderr]) s.on("data", (d) => { me.out += d; });
+function run(env: Record<string, string>, before: string[] = []) {
+  const me = { out: "", ticks: [] as Tick[], p: spawn(process.execPath, [...before, "--import", "tsx/esm", "src/lean-orders-feed.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", ...env } }) }, over = new Promise<number | null>((ok) => me.p.on("close", ok)); for (const s of [me.p.stdout, me.p.stderr]) s.on("data", (d) => { me.out += d; });
   const listen = async () => { while (!/ up\n/.test(me.out)) { assert.equal(me.p.exitCode, null, me.out); await sleep(50); } await new Promise<void>((ok) => http.get(`http://127.0.0.1:${env.OF_PORT}/ticks`, (r) => { ok(); let rest = ""; r.on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop()!; for (const x of l) me.ticks.push({ ...JSON.parse(x), got: Date.now() }); }); r.on("error", () => {}); }).on("error", () => {})); };
   /** how long an order waits for a price from after it came; Infinity = more than 9 s */
   const order = async (m: string) => { const a = Date.now(); await fetch(`http://127.0.0.1:${env.OF_PORT}/order?m=${m}`); for (;;) { const t = me.ticks.find((x) => x.m === m && x.at > a); if (t) return { wait: t.got - a, t }; if (Date.now() - a > 9_000) return { wait: Infinity, t: undefined }; await sleep(20); } };
@@ -297,4 +298,46 @@ test("it does not start with two providers, two of one operator, a key in an add
       const r = run(at([...list], i)); assert.equal(await r.over, 1, r.me.out); assert.match(r.me.out, why); for (const k of [...KEYS, STACK]) assert.ok(!r.me.out.includes(k), r.me.out);
     }));
   } finally { w.close(); }
+});
+/** the feed's `Date.now` is set back by so much when it is sent SIGUSR2, and by nothing else: what waits by a clock that does not go back is not moved by it */
+const setBack = (ms: number) => ["--import", `data:text/javascript,const real = Date.now; let back = 0; Date.now = () => real() - back; process.on("SIGUSR2", () => { back = ${ms}; process.stderr.write("clock set back\\n"); });`];
+const BACK = 300_000, SET_BACK = setBack(BACK);
+test("the machine's clock is set back by 5 minutes: the feed's prices and orders go on, and no price is given a time from the future, also not one that was on its way", { timeout: 90_000 }, async () => {
+  const w = await world(2), r = run({ ...w.env, OF_ROOM_SHARE: "0" }, SET_BACK); try {
+    await r.listen(); assert.ok((await r.order(w.ids[0]!)).wait < 4_500, "before");
+    // an order that waits while the clock is set back: its price is from when it was asked for, by the clock as it is now
+    for (const n of w.nodes) n.mode = "hangs"; await sleep(1_000); const a = Date.now(), had = r.me.ticks.length; await fetch(`http://127.0.0.1:${w.env.OF_PORT}/order?m=${w.ids[1]}`); await sleep(300); r.me.p.kill("SIGUSR2"); await until("set back", () => /clock set back/.test(r.me.out));
+    // a server that connects now gets the newest line of each market again: by the clock as it is now
+    const again: Tick[] = [], anew = http.get(`http://127.0.0.1:${w.env.OF_PORT}/ticks`, (res) => { let rest = ""; res.on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop()!; for (const x of l) again.push({ ...JSON.parse(x), got: Date.now() }); }); res.on("error", () => {}); }).on("error", () => {});
+    await until("the lines sent again", () => again.length >= 2, 5_000); anew.destroy(); for (const t of again) assert.ok(t.at <= t.got - BACK + 5, `sent again, from the future by ${t.at - (t.got - BACK)} ms`);
+    for (const n of w.nodes) n.mode = "ok";
+    await until("prices", () => r.me.ticks.length >= had + 4, 9_000); await sleep(3_000);
+    const since = r.me.ticks.slice(had); for (const t of since) assert.ok(t.at <= t.got - BACK + 5, `from the future by ${t.at - (t.got - BACK)} ms`);
+    assert.ok(since.some((t) => t.m === w.ids[1] && t.at > a - BACK && t.at < a - BACK + 1_500), `the order that waited: ${since.filter((t) => t.m === w.ids[1]).map((t) => t.at - (a - BACK))}`);
+    // and one that comes after: by the clock as it is now, a price from after it
+    const from = Date.now() - BACK; await fetch(`http://127.0.0.1:${w.env.OF_PORT}/order?m=${w.ids[0]}`); await until("a price from after it", () => r.me.ticks.some((t) => t.m === w.ids[0] && t.at > from), 5_000);
+    const more = r.me.ticks.length; await sleep(7_000); assert.ok(r.me.ticks.length >= more + 2 * w.ids.length, `${r.me.ticks.length - more} prices in 7 s`);
+    const health = JSON.parse(await (await fetch(`http://127.0.0.1:${w.env.OF_PORT}/`)).text()) as { markets: Record<string, { ageMs: number }> }; for (const m of Object.values(health.markets)) assert.ok(m.ageMs >= 0 && m.ageMs < 10_000, `${m.ageMs}`);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+// a small step: the order servers take a time up to 5 s ahead of their own clock and count it as now (percolator-lean, orders-server/rules.ts `tickOf`), and fill an order with a price from after it arrived
+for (const back of [500, 1_000, 2_000]) test(`the machine's clock is set back by ${back} ms while an order waits: the price that is found for it is one that the order servers take for it`, { timeout: 90_000 }, async () => {
+  const w = await world(2), r = run({ ...w.env, OF_ROOM_SHARE: "0" }, setBack(back)); try {
+    await r.listen(); assert.ok((await r.order(w.ids[0]!)).wait < 4_500, "before");
+    for (const n of w.nodes) n.mode = "refuses"; await sleep(1_000); const a = Date.now(), had = r.me.ticks.length; await fetch(`http://127.0.0.1:${w.env.OF_PORT}/order?m=${w.ids[1]}`); await sleep(300); r.me.p.kill("SIGUSR2"); await until("set back", () => /clock set back/.test(r.me.out));
+    // the providers answer late enough that the order's price comes when the server's clock has passed the moment at which the order arrived
+    await sleep(Math.max(0, back - 1_500)); for (const n of w.nodes) n.mode = "ok";
+    // a look of the robots' kind says a time 3.6 s before it was asked for, by the clock after the step: none that says a time after `a` can be here before `a + back + 3600`. So this is the price that was asked for the order
+    const now = (t: Tick) => t.got - back, takes = (t: Tick) => t.m === w.ids[1] && t.got < a + back + 3_600 && t.at <= now(t) + 5_000 && Math.min(t.at, now(t)) > a;
+    await until("a price that the servers take for the order that waited", () => r.me.ticks.slice(had).some(takes), 6_000);
+    // a server that connects now is sent no time from the future
+    const again: Tick[] = [], anew = http.get(`http://127.0.0.1:${w.env.OF_PORT}/ticks`, (res) => { let rest = ""; res.on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop()!; for (const x of l) again.push({ ...JSON.parse(x), got: Date.now() }); }); res.on("error", () => {}); }).on("error", () => {});
+    await until("the lines sent again", () => again.length >= 2, 5_000); anew.destroy(); for (const t of again) assert.ok(t.at <= now(t) + 5, `sent again, from the future by ${t.at - now(t)} ms`);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+test("a time that is given out later is the one the machine's clock had, and after the clock is set back or forward it is never later than that moment was", () => {
+  let wall = 1_000_000, passed = 50; const mark = moment(() => wall, () => passed), at = mark(); assert.equal(at(), 1_000_000); wall += 4_000; passed += 4_000; assert.equal(at(), 1_000_000, "a clock that goes on");
+  wall -= 300_000; assert.equal(at(), 1_000_000 - 300_000, "set back: as far back as the clock"); wall += 900_000; assert.equal(at(), 1_000_000, "set forward: not newer than it was");
+  const after = mark(); assert.equal(after(), wall); passed += 10; wall += 10; assert.equal(after(), wall - 10);
+  const fresh = mark(), is = wall; passed += 1.9; wall += 1; assert.equal(fresh(), is, "2 ms apart is no step: the two clocks are read in whole and in parts of a ms");
 });

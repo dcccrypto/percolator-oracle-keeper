@@ -44,6 +44,8 @@ const GIVE_UP_MS = 9_000;
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+/** so far ahead of their own clock the order servers still take the time of a price, and count it as now (percolator-lean, orders-server/rules.ts `tickOf`) */
+const AHEAD_MS = 5_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
 
@@ -57,15 +59,17 @@ export function carries(providers: Pick<ProviderCfg, "maxAccounts" | "callsPerSe
   const n = tokens ?? (most === Infinity ? 200 : 60); return { tokens: n, accounts: Math.min(3 * n, Math.max(0, most - SHARED)) };
 }
 
-interface Word { /** when it was asked for */ t: number; px: number }
+interface Word { /** when it was asked for */ t: number; px: number; /** the same, as it is given out */ when?: () => number }
+/** a reading as it is kept: `at` is by `now`, and what is given out says `when` */ type Kept = Reading & { when?: () => number };
+const out = ({ when, ...r }: Kept): Reading => (when ? { ...r, at: when() } : r);
 /** What is asked for one market: for orders, or for the robots (a look). Whoever sends orders must not choose the moments that the mean is made of, so the two are kept apart */
-interface Question { m: MarketCfg; look: boolean; at: number; /** of each provider: from which slot on its state counts; undefined = it has not named one yet */ from: (number | undefined)[]; said: Word[][]; next: number[]; done: ((r: Reading | null) => void)[] }
+interface Question { m: MarketCfg; look: boolean; at: number; when?: () => number; /** of each provider: from which slot on its state counts; undefined = it has not named one yet */ from: (number | undefined)[]; said: Word[][]; next: number[]; done: ((r: Reading | null) => void)[] }
 
 export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets: MarketCfg[]; devnet: boolean; /** false: nobody asks for `room` here, so the depth is not read */ rooms?: boolean; /** other limits of `room`; only where the money is not real */ limits?: Partial<Limits>; /** the chain's genesis hash: what `room` remembers belongs to it */ chain?: string }): Prices {
   if (cfg.providers.length !== 3) throw new Error("three providers are needed");
   const nodes = cfg.providers.map((p, i) => new Node(`node ${i + 1}`, env, p)), plans = nodes.map(() => new Plan()), rooms = new Rooms(env, cfg.devnet, cfg.limits, cfg.chain), now = () => env.now();
   let markets = new Map<string, MarketCfg>(), on = true, second = -1, askedAt = -Infinity;
-  const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Reading>(), looks = new Map<string, Reading[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);
+  const open = new Set<Question>(), wanted = new Map<string, Question>(), lookedAt = new Map<string, number>(), newest = new Map<string, Kept>(), looks = new Map<string, Kept[]>(), naming = nodes.map(() => false), asking = nodes.map(() => false);
   /** of each provider: the pools that had no price when it was asked last, why, and when that was (for the alarm only) */
   const mute = nodes.map(() => new Map<string, { why: string; t: number }>());
   /** a pool that this market needs, and that two providers have just shown without a price, and why */
@@ -73,15 +77,17 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
 
   const question = (m: MarketCfg, look: boolean): Question => ({ m, look, at: 0, from: look ? [0, 0, 0] : [], said: [[], [], []], next: [], done: [] });
   /** (who came in this very millisecond is served too) */
-  const begin = (q: Question, t: number) => { q.at = t + 1; q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
-  const end = (q: Question, r: Reading | null) => {
+  // an order's price says when it was asked for. An order that waits was timed by the clock of then, so after a small step back the price still says that; a bigger step's time the servers would not take
+  const begin = (q: Question, t: number) => { const m = env.moment?.(), at = m && m() + 1; q.at = t + 1; q.when = m && (() => { const is = m() + 1; return at! - is > AHEAD_MS ? is : at!; }); q.next = [t, t, q.look ? t + THIRD_MS : t]; open.add(q); };
+  const end = (q: Question, r: Kept | null) => {
     if (!open.delete(q)) return; const id = q.m.id, l = newest.get(id);
-    if (r && markets.has(id)) { if (q.look) { lookedAt.set(id, r.at); looks.set(id, [...(looks.get(id) ?? []).filter((x) => r.at - x.at < MEAN_MS), r]); } if (!l || l.at < r.at) newest.set(id, r); prices.onReading?.(id, q.look ? { ...r, at: r.at - GAP * SLOWEST_MS } : r); }
+    if (r && markets.has(id)) { if (q.look) { lookedAt.set(id, r.at); looks.set(id, [...(looks.get(id) ?? []).filter((x) => r.at - x.at < MEAN_MS), r]); } if (!l || l.at < r.at) newest.set(id, r); const o = out(r); prices.onReading?.(id, q.look ? { ...o, at: o.at - GAP * SLOWEST_MS } : o); }
     for (const f of q.done) f(r);
   };
   const settle = (q: Question) => {
     const p = strike(q.said.map((w) => w.map((x) => x.px))); if (!p || p.lo > p.hi) return;
-    end(q, { at: q.look ? Math.min(...q.said.flat().map((x) => x.t)) : q.at, px: (p.lo + p.hi) / 2, long: p.hi, short: p.lo });
+    const first = q.look ? q.said.flat().reduce((a, b) => (b.t < a.t ? b : a)) : undefined;
+    end(q, { at: first ? first.t : q.at, when: first ? first.when : q.when, px: (p.lo + p.hi) / 2, long: p.hi, short: p.lo });
   };
 
   /**
@@ -111,7 +117,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   /** the next look at a market whose pool has had nothing to say for a whole round (empty, closed, not to be read): with the looks at the others, so that it costs no call of its own. Never for two pools that only stand apart, or a concentrated one with nothing at its price: anybody can push a pool there and back, and time that against a beat */
   const round = (q: Question) => { const from = Math.floor(q.at / 1_000) * 1_000; return from + (Math.floor((now() - from) / READ_MS) + 1) * READ_MS; };
   const tick = () => {
-    const t = now(), s = Math.floor(t / 1_000);
+    const t = now(), s = Math.floor(t / 1_000), when = env.moment?.();
     // on the second, so that the looks at many markets share their calls
     if (s !== second) { second = s; const looking = new Set([...open].filter((q) => q.look).map((q) => q.m.id)); for (const [id, m] of markets) if (!looking.has(id) && t - (lookedAt.get(id) ?? -Infinity) > READ_MS - 2 * TICK_MS) { lookedAt.set(id, t); begin(question(m, true), t); } }
     if (t - askedAt >= BATCH_MS) for (const [id, q] of wanted) { askedAt = t; wanted.delete(id); begin(q, t); }
@@ -130,7 +136,7 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
         for (const q of due) if (q.m.id === m.id) {
           const behind = q.from[i]! - slot; q.next[i] = now() + (slot < 0 ? TICK_MS : !slot ? FAILED_MS : behind > 0 ? Math.min(1_000, Math.max(TICK_MS, behind * SLOT_MS)) : AGAIN_MS);
           if (q.look && slot > 0 && said === undefined && now() - q.at >= READ_MS && !legs(q.m).some((l) => plans[i]!.mute.get(l.pool) === SWEPT)) q.next[i] = round(q);
-          if (said?.px !== undefined && slot > 0 && behind <= 0) { q.said[i]!.push({ t, px: said.px }); settle(q); }
+          if (said?.px !== undefined && slot > 0 && behind <= 0) { q.said[i]!.push({ t, px: said.px, when }); settle(q); }
         }
       }).finally(() => { asking[i] = false; });
     });
@@ -148,11 +154,11 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
       for (const [id, m] of was) if (what(m) !== what(markets.get(id))) { newest.delete(id); looks.delete(id); lookedAt.delete(id); if (markets.has(id)) rooms.forget(id); const w = wanted.get(id); if (w) { wanted.delete(id); open.add(w); } for (const q of [...open]) if (q.m.id === id) end(q, null); }
     },
     async robot(id) { const r = prices.mean(id); return r ? { px: r.px } : null; },
-    mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: n.at, low: Math.min(...px), high: Math.max(...px) }; },
+    mean(id) { const of = (looks.get(id) ?? []).filter((x) => now() - x.at <= MEAN_MS), n = of.at(-1), px = of.map((x) => x.px); return !n || of.length < LEAST || n.at - of[0]!.at < SPAN_MS ? undefined : { px: px.reduce((a, x) => a + x, 0) / px.length, at: out(n).at, low: Math.min(...px), high: Math.max(...px) }; },
     order: (id, side) => new Promise((done) => { prices.want(id); const q = wanted.get(id); if (q) q.done.push((r) => done(r && { px: r[side] })); else done(null); }),
     want(id) { const m = markets.get(id); if (on && m && !wanted.has(id)) wanted.set(id, question(m, false)); },
-    fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => newest.get(id), room: (id) => rooms.room(id),
-    health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = prices.last(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
+    fine: (pool) => [true, false].find((x) => plans.filter((p) => p.fine(pool) === x).length >= 2), last: (id) => { const r = newest.get(id); return r && out(r); }, room: (id) => rooms.room(id),
+    health: () => JSON.stringify({ nodes: nodes.map((n) => ({ name: n.name, ok: n.ok, failed: n.failed, code: n.code })), markets: Object.fromEntries([...markets].map(([k, m]) => { const l = newest.get(k), dead = muted(m); return [k, { ageMs: l ? Math.round(now() - l.at) : null, room: Math.floor(rooms.room(k)), ...(dead.length ? { dead: Object.fromEntries(dead) } : {}) }]; })) }),
     stop() { on = false; for (const q of wanted.values()) open.add(q); wanted.clear(); for (const q of [...open]) end(q, null); },
   };
   prices.set(cfg.markets); every(TICK_MS, tick);
