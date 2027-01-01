@@ -21,7 +21,7 @@ import { type Feed, type Pool, type Seat } from "./work.js";
 /** so long after the end of its creator's lock op 22 closes every seat of a pool, however far its price is from the mark, s */ const LAST_CALL = 86_400n;
 const lastFor = (cfg: Buffer | undefined, unix: bigint): number | undefined => { const end = cfg && lockOf(cfg)?.end, n = end == null ? -1n : unix - end - LAST_CALL; return n >= 0n ? Number(n) : undefined; };
 /** the last fees of a pool are paid out from this on once it is over: no more will come */ export const LAST_FEES = 10_000n;
-/** Which RiskController is live is asked for so often, only while somebody holds a position (or fees wait) in a pool that is a day past its end; after no answer so soon again; and what a node has shown counts for so long */ export const RULE_MS = 15_000, AGAIN_MS = 5_000, SHOWN_MS = 60_000;
+/** Which RiskController is live is asked for only while somebody holds a position (or fees wait) in a pool that is a day past its end: so seldom until it is the one with the rule, answer or none (each question is a request that a look could have had); then so often; so soon again when that gets no answer; and what a node has shown counts for so long */ export const ASK_MS = 60_000, RULE_MS = 15_000, AGAIN_MS = 5_000, SHOWN_MS = 60_000;
 /** The RiskController of the second update (e6019585), by what `get` reads of its program data after the header of 45 bytes: the only one that is known to have the rule of that day. Until this worker's node has shown it everything goes on as if no pool ever ended; so it does when the program is put back, and when another one is made live that is not named here */
 const NEXT = "1b36cebd858768d333383c66773ed1fe3f870727b904b71d8ac8b1ce01712ecb", LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
@@ -83,8 +83,8 @@ export class Reader {
   /** when this worker's node showed the program that has the rule of a pool's last day; -Infinity: it has not, or showed another one since */ private shownMs = -Infinity; private askRuleMs = -Infinity;
   protected get ruled(): boolean { return this.now - this.shownMs < SHOWN_MS; }
   private async learnRule(): Promise<void> {
-    if (this.now < this.askRuleMs) return; this.askRuleMs = this.now + AGAIN_MS; const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], a = (await this.get([key]).catch(() => null))?.of.get(key.toBase58()); if (!a || a.data.length < 46) return;
-    const is = createHash("sha256").update(a.data.subarray(45, 1_024)).digest("hex") === NEXT; if (is !== this.ruled) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.shownMs = is ? this.now : -Infinity; this.askRuleMs = this.now + RULE_MS;
+    if (this.now < this.askRuleMs) return; this.askRuleMs = this.now + (this.ruled ? AGAIN_MS : ASK_MS); const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], a = (await this.get([key]).catch(() => null))?.of.get(key.toBase58()); if (!a || a.data.length < 46) return;
+    const is = createHash("sha256").update(a.data.subarray(45, 1_024)).digest("hex") === NEXT; if (is !== this.ruled) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.shownMs = is ? this.now : -Infinity; this.askRuleMs = this.now + (is ? RULE_MS : ASK_MS);
   }
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
