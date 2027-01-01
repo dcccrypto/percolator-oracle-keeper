@@ -29,7 +29,7 @@ const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x
 /** whom op 22 leaves alone for now is asked for after so many slots, and again after as many (the buffer pays when nobody has for 105). Mostly the mark gets there first */ export const ASK_SLOTS = 48;
 /** for so many slots a close of the pool's takes the mark along */ const WITH_MARK = 5;
 /** a seat of an ended pool that op 22 has left open for so many slots is asked for less often: it says no error, and each try costs a fee. */ export const END_SLOTS = 100;
-/** and then after so many slots each time. Not ASK_SLOTS: whether op 22 takes him hangs on where mark and source stand in that moment, and that can change within seconds. About 18,000 transactions a day for seven seats that go together, from one worker (slots of 0.4 s): 0.11 SOL at the lowest fee */ export const END_ASK = 12;
+/** and then after so many slots each time. Not ASK_SLOTS: what leaves him open (the chain's fee, the price's age, the pool's money) can change within seconds. About 18,000 transactions a day for seven seats that go together, from one worker (slots of 0.4 s): 0.11 SOL at the lowest fee */ export const END_ASK = 12;
 /** seats in one op 22 */ export const UNDER_MOST = 7;
 /** a pool that holds less than this part of its money (bps) keeps nobody waiting, nor is it worth an op 23 */ const CRUMB_BPS = 50n;
 

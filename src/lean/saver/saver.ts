@@ -16,14 +16,14 @@ import { TX_MAX, errText, txSize } from "../rewrite/core.js";
 import { closeUnder } from "../rewrite/vendor/companions/orders.js";
 import type { Nodes } from "./nodes.js";
 import type { Purse } from "./purse.js";
-import { LOOK_MS, Reader, type Pins } from "./reader.js";
+import { EXTRA, LOOK_MS, Reader, type Pins } from "./reader.js";
 import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
 const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two"]);
 /** work of one kind on one market has a clock of its own; a mark that may rest (`Job.pause`) is another kind than one that may not */ const sort = (j: Job): string => `${j.pause === undefined ? j.kind : "rest"}:${j.market}`;
-/** what was sent is sent again when a look so many slots later still shows it */ export const SEEN_SLOTS = 5;
+/** what was sent is sent again when a look so many slots later still shows it */ export const SEEN_SLOTS = 5; /** what has not landed after so many more hardly does */ const LANDS = 10;
 /** a whole turn of the two ways that work.ts takes with a mark that does not move */ const TURN = 48;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
 /** The fee a unit in micro-lamports: at first, and four times as much for every STEP_SLOTS that this very thing waits since it was sent first (not when it may be that the program leaves him alone: that would be paid for ever). Nothing else raises it, and the next thing begins at the bottom.
@@ -45,9 +45,10 @@ export class Saver extends Reader {
   async run(stop: AbortSignal): Promise<void> { while (!stop.aborted) await this.o.nodes.clock.sleep(await this.round().catch((e) => { this.say("round", `ROUND failed: ${errText(e).slice(0, 200)}`); return LEAST_MS; })); }
   /** one look and what follows from it; gives back the pause until the next one */
   async round(): Promise<number> {
-    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, sent = new Map<string, 1 | 2>(); for (const j of this.jobs) if ((this.due.get(j.id)?.sent ?? -Infinity) > -Infinity) for (const k of j.who) if (sent.get(k) !== 2) sent.set(k, j.kind === "ask" || j.kind === "fill" ? 2 : 1);
+    const t = this.now, { nodes, perMin } = this.o, from = nodes.asked, sent = new Map<string, 1 | 2>(), well = new Map<string, number>(); for (const j of this.jobs) if ((this.due.get(j.id)?.sent ?? -Infinity) > -Infinity) for (const k of j.who) if (j.after) well.set(k, this.due.get(j.id)!.sent); else if (sent.get(k) !== 2) sent.set(k, j.kind === "ask" || j.kind === "fill" ? 2 : 1);
+    // (who is well and was asked for after the last day of his pool is read until that close would be seen, beside all others and not in their place: a market whose seats do not add up is asked for again)
     // (read is for whom something was sent, with his owner when it was about his mark; and who is near his line. So what has to be read is never more than what was sent, however many win from a pool)
-    await this.see((r, pool) => (!pool ? 2 : sent.get(r.p.key) ?? ((standing(r.p, pool.m, pool.feed) ?? 1e9) < 1_100 ? 1 : 0)));
+    await this.see((r, pool) => (!pool ? 2 : sent.get(r.p.key) ?? ((standing(r.p, pool.m, pool.feed) ?? 1e9) < 1_100 ? 1 : r.slot < (well.get(r.p.key) ?? -Infinity) + LANDS ? EXTRA : 0)));
     const asked = nodes.asked - from + this.halves, n = this.send(this.plan(), Math.max(3, Math.floor(Math.min(Math.max(BURST, perMin / 60), (perMin * MOST_MS) / 60_000)) - asked));
     return Math.max(50, Math.min(MOST_MS, Math.max(LEAST_MS, ((asked + n) * 60_000) / perMin)) - (this.now - t));
   }

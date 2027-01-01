@@ -8,7 +8,7 @@ import { K_SCALE, POS_SCALE, math, sideOfMarket, unsettledPnl } from "../../rewr
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda } from "../../rewrite/vendor/companions/launcher.js";
 import { REC_SIZE } from "../../rewrite/vendor/companions/risk.js";
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose, sideOver } from "../../rewrite/vendor/companions/orders.js";
-import { QUIET, Helper } from "../helper.js";
+import { APART, QUIET, Helper } from "../helper.js";
 import { Nodes } from "../nodes.js";
 import { Bench, Outsider, TOLD } from "../outsider.js";
 import { Saver } from "../saver.js";
@@ -277,6 +277,7 @@ test("HELPER_END places are cleared, the market resolved, gains paid out; losses
   // a side that is worth no contract any more: whoever stands there is cleared, on the side that is well nobody
   { const y = M(x, { rawBasisLong: x.m.oiLong * 2_000_000_000_000n, oiLong: x.m.oiLong }), none = (q: Pool) => helper(b, q).filter((k) => k.startsWith("clear")); assert.deepEqual(none(y), [], "it runs on"); assert.ok(none({ ...y, last: true }).includes("clear a"), "in a pool past its last day a unit that is worth no contract is cleared"); assert.deepEqual(none({ ...x, last: true }), []); }
   { const old = M(x, { lastOracleSlot: b.at - x.m.maxStaleness - 1n }), gone = { ...old, last: true, feed: null, agreed: null, silent: true }, wind = (q: Pool, quiet: [number, number] | undefined = [QUIET, 0]) => helper(b, q, { quiet }).filter((k) => k.startsWith("wind")).length; assert.equal(wind(gone), 1); assert.equal(wind(gone, [QUIET - 1, 0]), 0, "not at once"); assert.equal(helper(b, gone).filter((k) => k.startsWith("wind")).length, 0); { const older = M(gone, { lastOracleSlot: b.at - x.m.maxStaleness - 200n }); assert.equal(wind(older, [1_000, 150]), 1); assert.equal(wind(older, [1_000, 151]), 0, "the last answer is old"); assert.equal(wind(M(gone, { lastOracleSlot: b.at - x.m.maxStaleness - 100n }), [1_000, 100]), 0, "by the time of that answer"); } assert.equal(wind({ ...gone, last: false }), 0, "never another market"); assert.equal(wind({ ...gone, silent: false }), 0, "there is a price, or a halt, or the answer does not show it"); assert.equal(wind(M(gone, { lastOracleSlot: b.at - x.m.maxStaleness })), 0); }
+  { const h = new Helper({ nodes: new Nodes([b.s.node()], b.s.clock), pins: b.s.pins, payer: b.s.w.keeperKey, live: false, perMin: 60, log: () => undefined }) as any, row = (...at: number[]) => { h.quiet.clear(); for (const slot of at) { h.pools.set(x.m.key, { slot, pool: { ...x, last: true, silent: true } }); h.wants(); } const q = h.quiet.get(x.m.key); return q.last - q.first; }; assert.equal(row(0, APART, 2 * APART, 3 * APART), QUIET); assert.equal(row(0, QUIET), 0, "two answers so far apart say nothing of what was between them"); assert.equal(row(0, APART + 1, APART + 2), 1); }
   const dead = M(x, { oiShort: 0n }); assert.deepEqual(helper(b, dead).filter((k) => k.startsWith("clear")), ["clear pool", "clear z"], "the pool is short too"); assert.deepEqual(helper(b, M(x, { oiLong: 0n })).filter((k) => k.startsWith("clear")).map((k) => k.slice(6)).sort(), ["a", "b", "c"].filter((n) => seat(b, x, n))); assert.deepEqual(helper(b, x).filter((k) => k.startsWith("clear")), []); assert.deepEqual(helper(b, M(dead, { status: R })).filter((k) => k.startsWith("clear")), []);
 });
 
