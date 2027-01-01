@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
 import { RC_CFG_SIZE } from "../rewrite/vendor/companions/risk.js";
-import type { Nodes } from "./nodes.js";
+import type { Clock, Nodes } from "./nodes.js";
 
 /** so long after the end of its creator's lock, s */ const LAST_CALL = 86_400n;
 /** Which program is live is asked so often at the most, answered or not; what a node has shown counts for so long */ export const RULE_MS = 15_000; const SHOWN_MS = 60_000;
@@ -23,6 +23,18 @@ export function endOf(cfg: Buffer): bigint | null {
 
 /** for so many seconds every seat of this pool can be closed, by the chain's clock; undefined: not yet */
 export const lastFor = (cfg: Buffer, unix: bigint): number | undefined => { const end = endOf(cfg); return end === null || unix < end + LAST_CALL ? undefined : Number(unix - end - LAST_CALL); };
+
+/** so far may a clock be off, s */ const HOUR = 3_600n;
+/**
+ * The chain's clock, s: what the newest answer showed. One that is more than an hour ahead of this machine's own is no answer, and one more than an hour behind the last counts when the next says so too: so one wrong answer changes nothing.
+ * When all are ahead for a minute this machine's clock may be the wrong one (`off`): no pool counts as ended by them, and the outsider says that.
+ */
+export class ChainTime {
+  s = 0n; private back = false; private aheadMs: number | null = null;
+  /** `wall`: this machine's time, ms (tests have their own) */ constructor(private readonly clock: Clock & { wall?: () => number }) {}
+  take(unix: bigint): void { if (Number(unix - HOUR) * 1_000 > (this.clock.wall?.() ?? Date.now())) { this.aheadMs ??= this.clock.now(); return; } this.aheadMs = null; if (unix + HOUR < this.s && !this.back) { this.back = true; return; } this.back = false; this.s = unix; }
+  get off(): boolean { return this.aheadMs !== null && this.clock.now() - this.aheadMs >= SHOWN_MS; }
+}
 
 /** does the live RiskController have that rule? By what the own node shows */
 export class Rule {

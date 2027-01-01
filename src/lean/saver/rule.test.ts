@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { test } from "node:test";
 import { Keypair } from "@solana/web3.js";
 import { RC_CFG_SIZE } from "../rewrite/vendor/companions/risk.js";
-import { RULE_MS, Rule, endOf, lastFor, together } from "./ended.js";
+import { ChainTime, RULE_MS, Rule, endOf, lastFor, together } from "./ended.js";
 import { Nodes } from "./nodes.js";
 
 function world() {
@@ -23,6 +23,11 @@ test("RULE_BACK a program that is put back is seen within RULE_MS, and one that 
   const from = w.now(); for (let step = RULE_MS, age = 0; age < 60_000; step = RULE_MS) { const [on] = await w.at(step, "none"); age = w.now() - from; assert.equal(on, age < 60_000, `${age} ms`); } assert.equal(w.z.known, false);
   assert.deepEqual((await w.at(RULE_MS, NEXT))[0], true); assert.deepEqual(await w.at(RULE_MS, null), [false, 1]); assert.equal(w.z.known, true, "what it showed a moment ago is no alarm yet"); assert.deepEqual(await w.at(RULE_MS, NEXT), [true, 1]);
   for (const no of [null, "none", "silent", Buffer.alloc(44)] as const) { const from = w.now(); let asked = 0; while (w.now() < from + 120_000) asked += Number((await w.at(1_000, no))[1]); assert.ok(asked <= 8, `asked ${asked} times in two minutes`); }
+});
+test("RULE_CLOCK the chain's clock is that of the newest answer: one more than an hour ahead of this machine is none, one more than an hour behind the last counts the second time; when all are ahead for a minute it says so", () => {
+  let now = 0; const wall = 1_000_000_000, z = new ChainTime({ now: () => now, sleep: async () => undefined, wall: () => wall * 1_000 }), at = (by: number) => { z.take(BigInt(wall + by)); return Number(z.s) - wall; };
+  assert.equal(at(-30), -30); assert.equal(at(3_600), 3_600, "an hour is not too much"); assert.equal(at(-20), 3_600); assert.equal(at(-19), -19); assert.equal(at(3_601), -19); assert.equal(at(30 * 86_400), -19); assert.equal(at(-25), -25, "nothing is kept");
+  assert.equal(at(-86_400), -25); assert.equal(at(-24), -24); assert.equal(at(-86_400), -24); assert.equal(at(-86_399), -86_399); at(7_200); now = 59_999; at(7_200); assert.equal(z.off, false); now = 60_000; assert.equal(z.off, true); at(0); assert.equal(z.off, false);
 });
 test("RULE_END the end stands in the pool's config, a day before its seats can be closed; no lock, no notice and a config of another size have none", () => {
   const cfg = Buffer.alloc(RC_CFG_SIZE); cfg[6] = 0x80; cfg.writeBigUInt64LE(0x31765f4b434f4c50n, 216); cfg.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); const end = (x: bigint) => { const d = Buffer.from(cfg); d.writeBigUInt64LE(x, 200); return d; }, but = (f: (d: Buffer) => void) => { const d = end(1_000n); f(d); return d; };

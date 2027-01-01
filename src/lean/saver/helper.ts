@@ -15,7 +15,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { isOpen, keyOf, mkt, portfolioDexFilters, type Mkt, type Pfl } from "../rewrite/core.js";
+import { isOpen, keyOf, mkt, portfolioDexFilters, readMarket, type Mkt, type Pfl } from "../rewrite/core.js";
 import { check, deadLegs, shortOf } from "../rewrite/plan.js";
 import { STATUS, claimResolved, clearDeadLeg, deriveDexVault, marketsOf, refreshPortfolio, resolveMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLauncherCfg } from "../rewrite/vendor/companions/launcher.js";
@@ -24,7 +24,7 @@ import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } f
 import { STUCK_MS } from "./lanes.js";
 import { BEHIND, KEYS, inner, newerRec, refused, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver } from "./saver.js";
-import { LAST_FEES, Rule, lastFor, together } from "./ended.js";
+import { ChainTime, LAST_FEES, Rule, lastFor, together } from "./ended.js";
 import { REAL } from "./purse.js";
 import { creatorTo, further, nothingThere, takes } from "./payto.js";
 import { RENEW, UNDER_MOST, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
@@ -43,8 +43,8 @@ export class Helper extends Saver {
   /** markets whose token account the node refused when they were looked at with others: each is asked for by itself, beside the others, until it is answered or has no fees waiting */ private readonly odd = new Set<string>(); /** when one of them was asked for last */ private oddMs = -Infinity;
   /** the pieces of a refused look that no round has looked at yet. The next round takes them up: one that began with all 25 again would, with few looks, never come to the one */ private parts: string[][] = [];
 
-  /** is the program live that closes every seat of an ended pool? */ private readonly rule = new Rule(this.o.nodes, this.o.pins.riskController, this.o.log); /** the chain's clock, as the newest answer showed it, s */ private unix = 0n;
-  /** seats of ended pools: when a close was last sent, how many were in vain, which step of the fee the last one offered, whether the chain had taken none of anybody's at any of them (`dark`), and whether a look has shown since what came of it */ private readonly ends = new Map<string, { slot: number; n: number; step: number; dark: boolean; seen?: boolean }>(); /** the step that the chain takes now, and when it last did; null: not known, then each close offers the next one (`probe`) */ private rung: { step: number; slot: number } | null = null; private probe = 0; /** what each of those pools will hold when the closes sent since the last look have landed */ private held = new Map<string, bigint>(); private ended = false;
+  /** is the program live that closes every seat of an ended pool? */ private readonly rule = new Rule(this.o.nodes, this.o.pins.riskController, this.o.log); /** the chain's clock */ private readonly time = new ChainTime(this.o.nodes.clock);
+  /** seats of ended pools: when a close was last sent, how many were in vain, which step of the fee the last one offered, whether the chain had taken none of anybody's at any of them (`dark`), and whether a look has shown since what came of it */ private readonly ends = new Map<string, { slot: number; n: number; step: number; dark: boolean; seen?: boolean }>(); /** the step that the chain takes now, and when it last did; null: not known, then each close offers the next one (`probe`) */ private rung: { step: number; slot: number } | null = null; private probe = 0; /** what each of those pools will hold when the closes sent since the last look have landed */ private held = new Map<string, bigint>(); private ended = false; /** in those pools: what those who have left still wait for, by the last answer, and in which slot that was; and whose losses were booked for it between two rounds: when, how often, how much */ private readonly owed = new Map<string, { slot: number; need: bigint }>(); private readonly booked = new Map<string, { slot: number; n: number; loss: bigint }>(); private bookedLast = false;
 
   /** every launched market, not only those with positions */
   override live(): Set<string> { return new Set([...this.records.keys(), ...super.live()]); }
@@ -57,7 +57,7 @@ export class Helper extends Saver {
     // the next one when it is time, or sooner for whom waits: a new market, an owner who wants to close, or what had no place in this one. Never faster than our requests allow
     const pace = () => t + ((nodes.asked - from) * 60_000) / perMin; let polled = false; this.ended = false; while (this.now < t + all && !(this.now >= pace() && ((polled = true), [...this.due.values()].some((d) => d.first === null) || await this.grew().catch(() => false)))) {
       // (nobody waits: after each such question one close in an ended pool, if it still fits into this round. So who comes now is seen by one close later. None begins so late that, with two answers that take four seconds, this worker would be replaced)
-      if (polled && pace() + 60_000 / perMin <= t + all && this.now - t < STUCK_MS - 15_000) this.closeNext(); polled = false;
+      if (polled && pace() + 60_000 / perMin <= t + all && this.now - t < STUCK_MS - 15_000 && !this.bookNext()) this.closeNext(); polled = false;
       const left = pace() - this.now; await nodes.clock.sleep(left > 0 ? Math.min(NEW_MS, left) : NEW_MS); } if (!this.ended) this.closeNext(); /* (one in each round, also when somebody always waits) */ return Math.max(50, pace() - this.now);
   }
 
@@ -66,14 +66,25 @@ export class Helper extends Saver {
   override run(stop: AbortSignal): Promise<void> { this.left = stop; return super.run(stop); }
 
   // ---- pools a day past the end of their creator's lock
-  protected override async get(...a: Parameters<Saver["get"]>): ReturnType<Saver["get"]> { const x = await super.get(...a); if (x.unix > this.unix) this.unix = x.unix; return x; }
-  /** is it a pool of which every seat is to be closed now? */ private over(x: Pool): boolean { return this.rule.on && lastFor(x.cfg, this.unix) !== undefined; }
+  protected override async get(...a: Parameters<Saver["get"]>): ReturnType<Saver["get"]> { const x = await super.get(...a); this.time.take(x.unix); return x; }
+  /** is it a pool of which every seat is to be closed now? */ private over(x: Pool): boolean { return this.rule.on && lastFor(x.cfg, this.time.s) !== undefined; }
   private last(): void {
-    this.held = new Map(); if (![...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) { this.ends.clear(); return; } void this.rule.learn();
+    this.held = new Map(); if (![...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.time.s) !== undefined)) { this.ends.clear(); this.owed.clear(); this.booked.clear(); return; } void this.rule.learn();
     // What came of the closes since the last look: the fee after which most seats are closed, those still open taken off, is the one that all begin with from now on (of two the lower), or each group of three hundred seats would find it anew. (One or two that are closed prove nothing: the saver, their owners or anybody can have done it.) It is forgotten when it is not enough any more, and after a while: the chain may take less again
     const gone = Array<number>(VAIN).fill(0), open = [...gone]; for (const [k, x] of this.ends) { const r = this.rows.get(k), is = !!r && r.p.legs.some(isOpen); if (!x.seen && (r ? r.slot : this.slot) >= x.slot + SEEN_SLOTS) { x.seen = true; (is ? open : gone)[x.step]!++; } if ((x.seen && !is) || this.slot - x.slot > 4 * VAIN_SLOTS) this.ends.delete(k); }
     // (The first one again that closed somebody: what was in vain before it was the chain's doing and not the seat's, and is forgotten)
     const net = gone.map((n, i) => (n ? n - open[i]! : -1)), won = Math.max(...net) < 0 ? -1 : net.indexOf(Math.max(...net)), { rung } = this; if (won >= 0) { if (!rung) for (const x of this.ends.values()) if (x.dark) x.n = 0; this.rung = { step: won, slot: this.slot }; } else if (rung && (open[rung.step]! > 0 || this.slot - rung.slot > VAIN_SLOTS)) { this.rung = null; this.probe = 0; }
+  }
+  /** Who has left such a pool with a gain waits until as much of the losses is booked. Each close books what it closes, and a round books what is missing at its look; between two rounds the closes, or somebody who leaves, can run ahead of that. Then this, in place of one close: up to fourteen of the largest losses at once (fewer after a try in vain: one seat can be why all are refused). Never twice in a row, so that the closes go on */
+  private bookNext(): boolean {
+    if (this.bookedLast) return (this.bookedLast = false); for (const [k, { slot, need }] of this.owed) {
+      const x = this.pools.get(k)?.pool, old = (n: number) => slot >= n + SEEN_SLOTS; if (!x || !this.closes(x)) continue; const { m } = x, left = need - [...x.seats].reduce((n, { p }) => { const b = this.booked.get(p.key); return b && !old(b.slot) ? n + b.loss : n; }, 0n); if (left <= 0n) continue;
+      const l = x.seats.flatMap(({ p }) => { const y = p.legs.find((q) => mkt(q) === k && isOpen(q)), loss = y ? -unsettledPnl(m, y) : 0n, row = this.rows.get(p.key), b = this.booked.get(p.key), e = this.ends.get(p.key), n = !b || (row && row.slot >= b.slot + SEEN_SLOTS && loss < b.loss) ? 0 : b.n; return loss < DOLLAR || !row || n >= VAIN || !check(p, new Map([[k, m]]), BigInt(this.slot) + 1n).after || (b && !old(b.slot)) || (e && row.slot < e.slot + SEEN_SLOTS) ? [] : [{ p, loss, n }]; }).sort((a, b) => a.n - b.n || (a.loss > b.loss ? -1 : 1));
+      if (!l.length) continue; l.splice([14, 7, 3][l[0]!.n] ?? 1); const step = this.rung?.step ?? this.probe % VAIN, id = `book:${l[0]!.p.key}`, worth = l.reduce((n, y) => n + y.loss, 0n), { percolator, dex } = this.o.pins; this.bookedLast = true;
+      for (const { p, loss, n } of l) this.booked.set(p.key, { slot: this.slot, n: n + 1, loss }); this.due.set(id, { since: this.slot, first: this.slot - step, sent: -Infinity, tries: l[0]!.n });
+      this.send([{ id, kind: "refresh", market: k, who: [], worth, stake: worth, sure: true, text: `book ${x.name} ${l.length}`, ixs: () => l.map(({ p }) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((y) => y.market) })) }], 1); return true;
+    }
+    return false;
   }
   /** can op 22 close seats of it now? */ private closes(x: Pool): boolean { const { m, feed, lp } = x; return !!lp && !!feed && m.status === STATUS.ACTIVE && isUserMarket(m) && feed.age <= PUSH_LIFE && this.over(x); }
   /** One op 22 for up to seven seats of an ended pool; false: there is nobody. Each seat is asked for once after each look that shows it. The fee is the one that the chain last took (`rung`); while none is known each close offers four times the one before, up to the most, and then the lowest again. In vain: the company is drawn by lot, smaller each time: one seat can be why the program refuses all */
@@ -120,7 +131,7 @@ export class Helper extends Saver {
   }
   /** is there a new market, one whose creator is not done yet, or a close that an owner asked for? */
   private async grew(): Promise<boolean> {
-    const a = await this.get([...this.cfgs.values()]), was = this.counts, n = [...a.of.values()].map((x) => (x ? parseLauncherCfg(x.data).marketCount : null)); this.counts = n.join(); this.told = Number(n.reduce<bigint>((m, x) => m + (x ?? 0n), 0n)); return (was !== "" && was !== this.counts) || [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.rows.get(k)?.p.legs.some(isOpen)) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.pools.get(k)?.pool.m.markPrice);
+    this.owed.clear(); const cfgs = [...this.cfgs.values()], ended = [...this.pools].filter(([, { pool }]) => this.closes(pool)).map(([k]) => k).slice(0, 50), a = await this.get([...cfgs, ...ended.map(keyOf)]), was = this.counts, n = cfgs.map((k) => a.of.get(k.toBase58())).map((x) => (x ? parseLauncherCfg(x.data).marketCount : null)); for (const k of ended) try { const m = readMarket(k, a.of.get(k)!.data); if (m.marketId === this.pools.get(k)!.pool.m.marketId && m.totalPosPnl >= DOLLAR) this.owed.set(k, { slot: a.slot, need: shortOf(m) }); } catch { /* (the next look says what is there) */ } this.counts = n.join(); this.told = Number(n.reduce<bigint>((m, x) => m + (x ?? 0n), 0n)); return (was !== "" && was !== this.counts) || [...this.marks].some(([k, x]) => x.state === 1 && BigInt(this.slot) <= x.since + PUSH_LIFE && this.rows.get(k)?.p.legs.some(isOpen)) || [...this.records].some(([k, r]) => BigInt(this.slot) - r.launchSlot < YOUNG_SLOTS && !this.pools.get(k)?.pool.m.markPrice);
   }
   /** records of positions that say more than their seat has. One that was opened since the seats were listed looks like that too: the program cuts a record only to what is there */
   private async recs(): Promise<void> {

@@ -17,7 +17,7 @@ import { isOpen, mkt, type Pfl } from "../rewrite/core.js";
 import { STATUS, math, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
 import { PUSH_LIFE, lossBook, markWaits, sideOver } from "../rewrite/vendor/companions/orders.js";
 import { Drains } from "./drains.js";
-import { Rule, lastFor } from "./ended.js";
+import { ChainTime, Rule, endOf, lastFor } from "./ended.js";
 import { KEYS, Reader, against } from "./reader.js";
 import type { Pool } from "./work.js";
 
@@ -38,11 +38,11 @@ export class Outsider extends Reader {
   async round(): Promise<void> {
     if (this.now - this.learntMs >= LEARN_MS) { const had = new Set(this.places.keys()); if (await this.learn()) this.learntMs = this.now; for (const k of this.places.keys()) if (!had.has(k)) this.unlooked.add(k); }
     try { await this.see((r, pool) => (pool && this.seen.has(`stop/${pool.m.key}`) && against(r, pool) ? 2 : 1)); /* (who was asked to close matters only then) */ } finally { this.unlooked.clear(); }
-    if ([...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.unix) !== undefined)) void this.rule.learn();
+    if ([...this.pools.values()].some(({ pool }) => lastFor(pool.cfg, this.time.s) !== undefined)) void this.rule.learn();
     await this.relays().catch((e) => this.say("relays", `RELAYS failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`)); for (const k of this.keys) await this.o.nodes.ask("getBalance", (c) => c.getBalance(k, "confirmed"), { ms: 4_000 }).then((x) => { const id = k.toBase58(), y = this.sol.get(id), old = !y || this.now - y.from > DAY_MS; this.sol.set(id, { x, ms: this.now, from: old ? this.now : y.from, paid: old ? 0 : y.paid + Math.max(0, y.x - x) }); }, () => undefined); }
 
-  /** is the program live that closes every seat of an ended pool? */ private readonly rule = new Rule(this.o.nodes, this.o.pins.riskController, this.o.log); /** the chain's clock, as the newest answer showed it, s */ private unix = 0n;
-  protected override async get(...a: Parameters<Reader["get"]>): ReturnType<Reader["get"]> { const x = await super.get(...a); if (x.unix > this.unix) this.unix = x.unix; return x; }
+  /** is the program live that closes every seat of an ended pool? */ private readonly rule = new Rule(this.o.nodes, this.o.pins.riskController, this.o.log); /** the chain's clock */ private readonly time = new ChainTime(this.o.nodes.clock);
+  protected override async get(...a: Parameters<Reader["get"]>): ReturnType<Reader["get"]> { const x = await super.get(...a); this.time.take(x.unix); return x; }
 
   /** markets without a first price, and whether their creator is done: before he made its relay nobody can give it one */ private readonly bare = new Map<string, boolean>(); private bareMs = -Infinity;
   private unpriced(): string[] { return [...this.empty.values()].filter((m) => { const n = this.slot - Number(this.places.get(m.key)?.launchSlot ?? this.slot); return m.status === STATUS.ACTIVE && m.markPrice === 0n && n >= TOLD.first && n < TOLD.firstOver; }).map((m) => m.key); }
@@ -68,6 +68,7 @@ export class Outsider extends Reader {
     for (const [k, m] of this.empty) { const n = this.slot - Number(m.lastOracleSlot); if (m.status === STATUS.ACTIVE && m.markPrice > 0n && BigInt(n) * 2n > m.maxStaleness) warn.push(`the mark of ${k.slice(0, 6)}, where nobody holds a position, is ${n} slots old: at ${m.maxStaleness} nobody can open there`); }
     // (one line for all of them, the newest first, after the others: strangers who launch without a feed that has a price must not fill the answer)
     const late = this.unpriced().filter((k) => this.bare.get(k)).sort((a, b) => Number(this.places.get(b)!.launchSlot! - this.places.get(a)!.launchSlot!)); if (late.length) warn.push(`${late.length} market(s) have no first price ${TOLD.first} slots and more after their launch, ${late.slice(0, 3).map((k) => k.slice(0, 6)).join(", ")}: look at the helper (does it run, what does it log) and at the feed`);
+    if (this.time.off && [...this.pools.values()].some(({ pool }) => endOf(pool.cfg) !== null)) warn.push("the chain's clock is more than an hour ahead of this machine's: until they agree no pool counts as ended here, and no open seat of one is told");
     return { code: broke.length || bad.length ? 2 : fell.length || low.length || warn.length ? 1 : 0, reasons: [...broke, ...bad, ...fell, ...low, ...warn].slice(0, 12) };
   }
   private judge({ m, name, cfg, lp, seats, feed, halted }: Pool, at: number, now: Set<string>, bad: string[], warn: string[]): void {
@@ -75,7 +76,7 @@ export class Outsider extends Reader {
     const own = lp ? leg(lp) : undefined, had = lp ? lp.capital + lp.totalLockedMm : 0n, gain = own ? own.posPnl + unsettledPnl(m, own) : 0n, x = { ...m, mark: m.markPrice, slot, equity: gain < 0n ? (had + gain > 0n ? had + gain : 0n) : had, owed: gain > 0n ? gain : 0n, position: lp ? size(lp) : 0n }, wins = seats.filter((s) => size(s.p) * x.position < 0n), money = x.equity + x.owed;
     const past = active && wins.length > 0 && !!lossBook(cfg, x)?.closeWinners;
     // (a 2 only while there is a price at which they can be closed: in a halt or a pause nobody can, and a 2 that nobody can end would hide the next one. By the chain's clock, so a restart of ours does not begin it anew. Units that are worth no contract are for the helper to clear)
-    const ended = active ? lastFor(cfg, this.unix) ?? 0 : 0, open = ended >= LAST_WARN && (this.rule.on || !this.rule.known) ? seats.filter((s) => size(s.p) !== 0n).length : 0; if (open) { const is = `${open} seat(s) of ${name} are open ${Math.floor(ended / 60)} minutes after every seat of its pool can be closed`; if (!this.rule.on) warn.push(`${is}, and the node does not show which RiskController is live`); else (ended >= LAST_BAD && feed && feed.age <= PUSH_LIFE ? bad : warn).push(`${is}: look whether the helper runs, whether a young price comes (a halted relay, a paused feed), and whether the pool has the money to take them over`); }
+    const ended = active ? lastFor(cfg, this.time.s) ?? 0 : 0, open = ended >= LAST_WARN && (this.rule.on || !this.rule.known) ? seats.filter((s) => size(s.p) !== 0n).length : 0; if (open) { const is = `${open} seat(s) of ${name} are open ${Math.floor(ended / 60)} minutes after every seat of its pool can be closed`; if (!this.rule.on) warn.push(`${is}, and the node does not show which RiskController is live`); else (ended >= LAST_BAD && feed && feed.age <= PUSH_LIFE ? bad : warn).push(`${is}: look whether the helper runs, whether a young price comes (a halted relay, a paused feed), and whether the pool has the money to take them over`); }
     const gap = active && feed && m.markPrice > 0n ? Number(((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice) : 0;
     // (at the stop of the pool the program keeps the mark where it is until the winners are out: then "stop" and "long" below say whether that goes on)
     if (gap >= 100 && !(past && markWaits(cfg, x) === (feed!.target > m.markPrice ? "up" : "down"))) { const n = this.lags(`mark/${m.key}`, m.key, m.markPrice, !!feed!.still, now, at); if (n >= TOLD.mark) bad.push(`the mark of ${name} stands ${(gap / 100).toFixed(1)} % from its price, ${n} slots behind`); }

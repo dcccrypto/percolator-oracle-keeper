@@ -45,7 +45,7 @@ export class Sim {
   /** what happens after each slot */ readonly each: ((slot: number) => void)[] = []; private readonly hist = new Map<string, Hist[]>(); private keeps = 0;
   /** length of a slot in ms: from, to */ slotMs: [number, number] = [200, 400]; readonly savers: { is: Process; stop: AbortController; done: Promise<void>; /** SOL paid by its key so far, and in how many ms */ paid: () => { sol: number; ms: number; /** SOL of it above the lowest fee */ over: number } }[] = []; readonly lines: string[] = [];
   constructor(readonly seed = 1, programs?: Record<string, string>) { let n = 0; /* (the keys follow from the seed too: their order decides who comes first) */ Keypair.generate = () => Keypair.fromSeed(createHash("sha256").update(`${seed}/${n++}`).digest()); this.w = new SeatWorld(programs); this.dice = seeded(seed); this.t = this.w.ms; this.slotAt = this.t; for (let i = 0; i < 3; i++) this.dice(); }
-  readonly clock: Clock = { now: () => this.t, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
+  readonly clock: Clock & { wall: () => number } = { now: () => this.t, wall: () => this.w.ms, sleep: (ms) => new Promise((r) => { this.timers.push({ at: this.t + Math.max(0, ms), n: this.count++, f: r }); }) };
   between(a: number, b: number): number { return a + (b - a) * this.dice(); }
 
   /** a connection that behaves like that */
