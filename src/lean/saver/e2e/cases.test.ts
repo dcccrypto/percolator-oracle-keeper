@@ -5,9 +5,11 @@
 import assert from "node:assert/strict";
 import bs58 from "bs58";
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
-import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
+import { USER_TERMS, missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { RC, U, core, test } from "../../rewrite/e2e/world.js";
+import { parseRelayCfg } from "../../rewrite/vendor/companions/feedrelay.js";
+import { parseFeed } from "../../rewrite/vendor/companions/pushfeed.js";
 import { FEED_REGISTRY_SIZE, LAUNCHER_CFG_SIZE } from "../../rewrite/vendor/companions/launcher.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { PflOff } from "../../rewrite/vendor/core2/index.js";
@@ -17,6 +19,7 @@ import { Bench, Outsider } from "../outsider.js";
 import { prime, world } from "./machine.js";
 import { Sim, Watch, crankOf, type Habit } from "./sim.js";
 import { standing } from "../work.js";
+import { unsettledPnl } from "../../rewrite/vendor/core2/index.js";
 
 const N = 50, T = { skip: missingPush, timeout: 300_000 };
 interface Stage { s: Sim; p: Pool; wins: Seat[]; others: Seat[]; see: Watch; go: (x?: number) => Promise<void> }
@@ -112,10 +115,10 @@ test("FIRST_DAY saver and outsider start while nobody has a position; those that
 
 // ---- the second team (aw6-keeper-1226): ten seats that fall under their line together, on a pool of $50,000 with $5,000 in its buffer
 /** `habits`: the nodes of the saver; `then`: what happens when the price falls. How long was somebody under his line without being closed? */
-const fall = async (habits: Habit[], o: { slotMs?: [number, number]; then?: (s: Sim) => void; more?: (s: Sim) => Promise<void>; slots?: number } = {}): Promise<{ s: Sim; see: Watch; k: ReturnType<Sim["saver"]> }> => {
-  const s = new Sim(11); s.slotMs = o.slotMs ?? [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 10 }, () => s.sit(p, 900, true, 2_300)), see = new Watch(s, p, l); await o.more?.(s); const k = s.saver(nodes(s, habits), { perMin: 240 }); await s.run(60); o.then?.(s); s.price(p, 0.35); await s.run(o.slots ?? 900); return { s, see, k };
+const fall = async (habits: Habit[], o: { slotMs?: [number, number]; then?: (s: Sim) => void; more?: (s: Sim) => Promise<void>; slots?: number } = {}): Promise<{ s: Sim; see: Watch; k: ReturnType<Sim["saver"]>; /** the mark at the end, as a part of what it was before the price fell to 0.35 of it */ mark: number }> => {
+  const s = new Sim(11); s.slotMs = o.slotMs ?? [240, 240]; const p = await s.market("T0", 50_000), l = Array.from({ length: 10 }, () => s.sit(p, 900, true, 2_300)), see = new Watch(s, p, l); await o.more?.(s); const k = s.saver(nodes(s, habits), { perMin: 240 }); await s.run(60); o.then?.(s); const at = () => Number(s.w.M(p.l.market).markPrice), was = at(); s.price(p, 0.35); await s.run(o.slots ?? 900); return { s, see, k, mark: at() / was };
 };
-const safe = (x: { see: Watch; k: ReturnType<Sim["saver"]> }, c: any, most: number): void => { assert.ok(x.see.s.fullest().part <= 0.5, x.see.s.fullest().ops); c.diagnostic(`under the line for ${x.see.under} slots at most, ${x.see.broke.size} broke, the buffer paid $${x.see.paid.toFixed(2)}, ${JSON.stringify(x.k.sends)}`); assert.ok(x.see.under <= most, `${x.see.under} slots`); assert.equal(x.see.broke.size, 0); assert.ok(x.see.paid <= 0.01); };
+const safe = (x: { see: Watch; k: ReturnType<Sim["saver"]>; mark?: number }, c: any, most: number): void => { assert.ok(x.see.s.fullest().part <= 0.5, x.see.s.fullest().ops); c.diagnostic(`${x.mark === undefined ? "" : `mark at ${x.mark.toFixed(3)}, `}under the line for ${x.see.under} slots at most, ${x.see.broke.size} broke, the buffer paid $${x.see.paid.toFixed(2)}, ${JSON.stringify(x.k.sends)}`); assert.ok((x.mark ?? 0) <= 0.56, `the mark stands at ${x.mark}: nobody is under a line that does not move`); assert.ok(x.see.under <= most, `${x.see.under} slots`); assert.equal(x.see.broke.size, 0); assert.ok(x.see.paid <= 0.01); };
 for (const [name, habits] of [["the first", [{ stops: 5_000 }, {}]], ["the second", [{}, { stops: 5_000 }]]] as [string, Habit[]][]) test(`AW6_F1A one of two nodes stands still, ${name}`, T, async (c) => safe(await fall(habits), c, 12));
 test("AW6_F1B slots of 500 ms get twice as fast, and one of two nodes dies", T, async (c) => { let dead = false; safe(await fall([{}, { also: () => (dead ? Promise.reject(new Error("fetch failed")) : undefined) }], { slotMs: [500, 500], then: (s) => { s.slotMs = [240, 240]; dead = true; } }), c, 12); });
 /** what a node answers, changed */
@@ -127,6 +130,10 @@ test("AW6_F5 one of three nodes forges its clock, 110 slots ahead, for 60 slots,
 });
 for (const [name, n, most] of [["the only node", 1, 20], ["one of two nodes", 2, 12]] as const) test(`AW6_F4 ${name} refuses every request with one seat of another market in it`, T, async (c) => {
   let bad = ""; const no: Habit = { also: (m, a) => { if (m === "getMultipleAccounts" && a[0].some((k: any) => k.toBase58() === bad)) throw new Error("failed to get info about accounts: account is excluded"); return undefined; } }; safe(await fall(n === 1 ? [no] : [no, {}], { more: async (s) => { const q = await s.market("T1", 50_000); bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); } }), c, most);
+});
+// (some nodes call it a fault of their own, -32603: that is asked again, but not for ever)
+for (const [name, broken] of [["with one seat of another market in it", (l: string[], bad: string) => l.includes(bad)], ["for more than 30 accounts", (l: string[]) => l.length > 30]] as const) test(`AW6_F4_INNER the only node says -32603 to every request ${name}`, T, async (c) => {
+  let bad = ""; const no: Habit = { also: (m, a) => { if (m === "getMultipleAccounts" && broken(a[0].map((k: any) => k.toBase58()), bad)) throw new Error('500 Internal Server Error: {"jsonrpc":"2.0","error":{"code":-32603,"message":"Internal error"},"id":"1"}'); return undefined; } }; safe(await fall([no], { more: async (s) => { const q = await s.market("T1", 50_000); bad = s.sit(q, 500, true, 9_000).pfl.toBase58(); } }), c, 20);
 });
 test("LIAR one of three nodes shows 30 seats that are well as if they had no money, and passes on whatever it gets: the pool at its stop is served as ever; what the lie costs", T, async (c) => {
   const x = await stage({ wins: 5 }), { s } = x, { w } = s, crowd = await s.market("T1", 200_000), ids = new Set(Array.from({ length: 30 }, () => s.sit(crowd, 100, true, 9_000).pfl.toBase58())); let passed = 0, fees = 0;
@@ -209,6 +216,30 @@ test("AWAY a price that rests is renewed at an eighth of its life: when the prov
   const at = (x: Pool) => s.w.M(x.l.market), age = (x: Pool) => s.w.slot - Number(at(x).lastOracleSlot); await s.run(30); let most = [0, 0]; for (let i = 0; i < 70; i++) { await s.run(20); most = [p, q].map((x, j) => Math.max(most[j], age(x))); } c.diagnostic(`a price of ${life} slots was never older than ${most} while it rested`); for (const n of most) assert.ok(n <= life / 8 + 25, `${n} slots`);
   for (const x of [p, q]) (x.l.feed as PushFeed).live = false; const n = s.w.landed.length; await s.run(life + 200); assert.ok(age(p) > life && age(q) > life); c.diagnostic(`${s.w.landed.length - n} transactions in the ${life + 200} slots without a price`);
   for (const x of [p, q]) assert.equal(at(x).status, core.STATUS.ACTIVE); assert.ok(l.every((y) => s.open(y)));
+});
+for (const [life, hold] of [[9_000, 7_875], [4_500, 3_937]] as const) test(`HELD a quiet market with a price life of ${life} slots, where a part of a unit of funding is left over: the relay holds its price for ${hold} slots, whoever cranks; nobody of us asks for a new stamp until then, it is there at once after that, for the lowest fee, and the mark goes with its price when that moves 50 bps`, T, async (c) => {
+  const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: BigInt(life), fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
+    const s = new Sim(97_001); s.slotMs = [300, 300]; const p = await s.market("T0", 50_000); s.sit(p, 300, true, 9_000); s.sit(p, 300, false, 9_000); s.sit(p, 40, true, 9_000);
+    const m = () => s.w.M(p.l.market), left = () => parseRelayCfg(Buffer.from(s.w.get(p.l.relay)!.data)).fundCarry; let x = 1, by = 150; s.each.push((slot) => { if (slot % (by || 40) === 0) s.price(p, x); if (by && slot % by === 0) s.w.send([crankOf(s.w, p.l)]); });
+    // (nobody trades until the premium has died away: only then does what is left over hold it)
+    await s.run(40_000, () => s.w.slot % 150 === 0 && m().premiumEwma === 1n << 62n); by = 0; assert.equal(m().premiumEwma, 1n << 62n); assert.ok(left() > 0n, "nothing is left over"); await s.run(200);
+    const k = [s.saver([s.node()]), s.saver([s.node()], { as: Helper as any, perMin: 60 })], sent = () => k.map((y) => y.sends.sent), at = Number(m().lastOracleSlot); assert.ok(s.w.slot - at < 3_000, "it is held already"); let strangers = 0; s.each.push((slot) => { if (slot % 97 === 0 && Number(m().lastOracleSlot) === at && slot - at < hold - 50) { strangers++; s.w.send([crankOf(s.w, p.l)]); } }); const from = s.w.slot; await s.run(life, () => Number(m().lastOracleSlot) !== at);
+    const old = Number(m().lastOracleSlot) - at, slots = s.w.slot - from, n = sent(); c.diagnostic(`held for ${old} slots, ${left()} left over: ${n} transactions in ${slots} slots, ${s.savers.map((y) => y.paid().over)} SOL above the lowest fee`); assert.ok(strangers > 10, "no stranger cranked"); assert.ok(old >= hold && old <= hold + 25, `${old} slots`); for (const y of n) assert.ok(y <= 4, `${y} transactions`); for (const y of s.savers) assert.ok(y.paid().over < 0.0001);
+    await s.run(1_000); assert.ok(s.w.slot - Number(m().lastOracleSlot) > 900, "held again"); const was = m().markPrice, agreed = () => parseFeed(Buffer.from(s.w.get(p.l.feed.key)!.data)).price; x = 1.005; const before = agreed(); await s.run(60, () => agreed() !== before); assert.notEqual(agreed(), before, "the pushers did not agree on it"); const took = await s.run(200, () => m().markPrice !== was); c.diagnostic(`the mark moved ${took} slots after the pushers had agreed on its price`); assert.ok(took <= 16, `${took} slots`); // (it sees that at its next look, a second later; did a renewal go just before, the relay lets the mark go 10 slots after that)
+  } finally { Object.assign(USER_TERMS, terms); }
+});
+test("LATE_STAMP the funding of 7,800 slots in one stamp is about 40 % less than in one each 150 (premium alive, nobody trades, price stands)", T, async (c) => {
+  const terms = { ...USER_TERMS }; Object.assign(USER_TERMS, { maxStaleness: 9_000n, fundingCfg: (3_600n << 48n) | (5n << 32n) }); try {
+    /** what the long has paid, in millionths, when the stamp is renewed every `every` slots */
+    const paid = async (every: number) => {
+      const s = new Sim(97_001); s.slotMs = [300, 300]; const p = await s.market("T0", 50_000), long = s.sit(p, 300, true, 9_000); s.sit(p, 300, false, 9_000); s.sit(p, 40, true, 9_000);
+      const m = () => s.w.M(p.l.market), has = () => { const l = s.w.P(long).legs.find((y) => y.rawBasis > 0n)!; return l.posPnl + unsettledPnl(m(), l); };
+      s.w.send([crankOf(s.w, p.l)]); const from = s.w.slot, had = has(), stamp = m().lastOracleSlot; let next = from + every;
+      s.each.push((slot) => { if (slot % 40 === 0) s.price(p, 1); if (slot >= next && slot - from < 7_800) { s.w.send([crankOf(s.w, p.l)]); next += every; } });
+      await s.run(7_800); s.price(p, 1); s.w.send([crankOf(s.w, p.l)]); assert.ok(m().lastOracleSlot - stamp >= 7_800n, "the last stamp did not land"); return Number(had - has());
+    };
+    const often = await paid(150), once = await paid(1_000_000); c.diagnostic(`paid by a long of $300: ${often} with a stamp each 150 slots, ${once} with one after 7,800`); assert.ok(often > 0, "no funding at all"); assert.ok(once > often * 0.55 && once < often * 0.65, `${once} against ${often}`);
+  } finally { Object.assign(USER_TERMS, terms); }
 });
 /** another config of our launcher, as the upgrade of the launch makes one */
 const another = (s: Sim): PublicKey => { const { w } = s, cfg = Keypair.generate(), registry = Keypair.generate(), make = (k: Keypair, space: number) => core.createProgramAccount({ payer: w.admin.publicKey, account: k.publicKey, programId: w.ids.launcher, space }); w.must([make(cfg, LAUNCHER_CFG_SIZE), make(registry, FEED_REGISTRY_SIZE)], [cfg, registry]); w.must([w.launcherIx(cfg.publicKey, registry.publicKey)], [cfg, registry]); return cfg.publicKey; };

@@ -3,7 +3,7 @@
  * that behaves like a node: reads carry their slot, sendTransaction simulates first and refuses with the node's words, a transaction lands one slot after it was sent, a blockhash dies,
  * a signature has a status. Time stands still between two calls and moves with `pass`; 0.4 s are one slot.
  *
- *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those of the stack on devnet, 24 Dec 2026) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
+ *   LEAN_REAL_PROGRAMS=1   run on the program files in ./programs (those on devnet since the first program update, 31 Dec 2026; launcher.so and the _v7 files are older ones that some cases ask for) and litesvm of this repository. What is missing then is an error, not a skip. CI does this
  *   LEAN_ELF_CORE, LEAN_ELF_OURS, LITESVM_DIR   other program files (percolator, insurance_module, oracle_adapter / feed_relay, launcher, risk_controller), another litesvm
  *   CASE=NAME,...          only the cases whose name starts with one of these      SHARD=i/n   every n-th case of each file, from the i-th (0 is the first)
  * With none of the first four the end-to-end tests are skipped and say so.
@@ -167,8 +167,8 @@ export class World {
   }
 
   // ---- launches, exactly the instructions that the app sends
-  launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey } = {}) {
-    const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
+  launchIxs(feed: Feed, o: { terms?: Partial<LC.LaunchParams>; guardian?: PublicKey; relay?: Partial<FR.InitRelayParams>; cls?: 0 | 1; cfg?: PublicKey; /** else a new one each time */ creator?: Keypair } = {}) {
+    const P = this.ids, market = Keypair.generate(), record = Keypair.generate(), relay = Keypair.generate(), creator = o.creator ?? Keypair.generate(); this.set(creator.publicKey, Buffer.alloc(0), SystemProgram.programId, 1_000_000_000);
     const [split, bump] = LC.deriveSplitPda(P.launcher, record.publicKey), [pool, bufBump] = LC.deriveBufferPool(P.insurance_module, market.publicKey, ...WAITS), [pda, pdaBump] = FR.deriveRelayPda(P.feed_relay, relay.publicKey), pay = this.admin.publicKey, cfg = o.cfg ?? this.launcherCfg.publicKey;
     const [adapterPda, adapterBump] = core.deriveOracleAuth(P.oracle_adapter, relay.publicKey), adapter = o.cls === 0;
     const first = [core.createProgramAccount({ payer: pay, account: market.publicKey, programId: P.percolator, space: core.MARKET_SIZE }), core.createProgramAccount({ payer: pay, account: record.publicKey, programId: P.launcher, space: LC.MARKET_RECORD_SIZE }),

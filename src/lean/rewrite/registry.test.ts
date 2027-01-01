@@ -99,3 +99,19 @@ test("a market of the manifest is never given up: refused by one read or gone fo
   b.ms += LOOK_OFFICIAL_MS; r.use(read({ relay: account("relay", put(other, 168)) })); assert.ok(!r.served.has(k)); assert.match(r.launches.get(k)!.why, /guardian/); b.ms += WAIT_MS + LOOK_OFFICIAL_MS; assert.ok(asked()); r.use(read()); assert.ok(r.served.has(k), "served again");
   r.drop(k, "its account is gone"); b.ms += LOOK_OFFICIAL_MS; assert.ok(asked()); r.use(read()); assert.ok(r.served.has(k)); r.drop(k, "resolved", true); b.ms += SCAN_MS; assert.ok(!asked(), "ended by the program: for good");
 });
+test("a market closed and launched again at the same address: the newest record wins in any scan order, without a restart and after one, and an older record never overwrites a newer one", () => {
+  const k = K("market").toBase58(), oldRelay = Keypair.generate().publicKey, oldCreator = Keypair.generate().publicKey, oldRec = Keypair.generate().publicKey;
+  const curId = account("record").data.readBigUInt64LE(104), curSlot = account("record").data.readBigUInt64LE(144);
+  const oldRow = row((b) => { oldCreator.toBuffer().copy(b, 72); b.writeBigUInt64LE(curId - 1n, 104); b.writeBigUInt64LE(curSlot, 144); oldRelay.toBuffer().copy(b, 176); }, oldRec);
+  const newRow = row();
+  for (const rows of [[oldRow, newRow], [newRow, oldRow]]) {
+    const { r } = made(); r.use(read({ market: null, relay: null })); r.scanResult(rows);
+    assert.ok(r.launches.get(k)!.cfg.equals(K("relay"))); assert.ok(r.launches.get(k)!.record!.equals(K("record")));
+    r.use(read()); assert.equal(r.served.size, 1); assert.ok(r.served.get(k)!.creator!.equals(CREATOR));
+  }
+  const { r } = made(); r.use(read({ launcherCfg: account("launcherCfg", (x) => x.writeBigUInt64LE(2n, 240)), market: null, relay: null }));
+  r.scanResult([oldRow]); r.drop(k, "resolved, and every gain is paid", true); assert.equal(r.launches.get(k)!.state, "refused");
+  r.scanResult([oldRow, newRow]); assert.equal(r.launches.get(k)!.state, "wait"); assert.ok(r.launches.get(k)!.cfg.equals(K("relay")));
+  r.use(read()); assert.equal(r.served.size, 1); assert.ok(r.served.get(k)!.cfg.equals(K("relay"))); assert.equal(r.grew, false);
+  r.scanResult([oldRow]); assert.equal(r.served.size, 1); assert.ok(r.launches.get(k)!.cfg.equals(K("relay")), "a stale scan with only the old record must not overwrite the newer life");
+});
