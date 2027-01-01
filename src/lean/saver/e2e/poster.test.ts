@@ -229,7 +229,7 @@ test("WISH_PART_STAYS a part is filled, and later both nodes name another close 
   for (const [seed, number] of [[542, false], [543, true]] as const) {
     const { t, s, w, a, p, go } = await inPart(seed), sigs: string[] = []; let lose = false;
     const node: Habit = { also: (m, args) => { if (m !== "sendTransaction" || !lose) return undefined; sigs.push(bs58.encode(Buffer.from(args[0]).subarray(1, 65))); return "lost"; } };
-    const liar: EarHabit = { lies: (slot, tell) => { for (const signature of sigs) tell("logs", { signature, err: null, logs: ALL_FILLED }, slot + 1_000); } };
+    const liar: EarHabit = { lies: (slot, tell) => { for (const signature of sigs) tell("logs", { signature, err: null, logs: SOME_FILLED }, slot + 1_000); } };
     const { k, lines } = start(t, [node, node], [liar, liar]), held = () => w.P(a).legs[0].rawBasis, before = held(), mark = await go(number ? before - 1n : undefined); assert.ok(held() < before && w.get(a.seat)!.data[6] === 1, "the scene: filled in part"); const left = held(); lose = true; s.price(p, mark * 0.97); await s.run(300);
     c.diagnostic(`${seed}: ${sigs.length} sent, ${JSON.stringify(k.n)} ${lines.filter((l) => /RAN OUT|UNTOLD|FILLED/.test(l))}`); assert.ok(sigs.length > 0 && held() === left, "the scene: signed again, and nothing more filled"); got.push({ seed, ...ends(lines, k.n) }); assert.equal(w.conserved(), 0n);
   }
