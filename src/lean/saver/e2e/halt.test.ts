@@ -72,6 +72,13 @@ test("HALT_OUTSIDER halted relay and a side that stays above half of its pool's 
   assert.ok(v.reasons.some((r) => /a side of .* is worth more than .* of its pool .*relay is halted/.test(r)), v.reasons.join("; ")); assert.equal(v.code, 2);
 });
 
+test("HALT_OUTSIDER_LONG once the mark is too old for op 23 that side is a 1, and a seat of another market that goes broke then is the first thing that the 2 says", T, async (c) => {
+  const s = new Sim(35); s.slotMs = [240, 240]; const p = await s.market("T0", 20_000), q = await s.market("T1", 50_000); for (let i = 0; i < 8; i++) { s.sit(p, 1_100, true, 9_000); s.sit(p, 1_100, false, 70_000); } s.sit(q, 500, false, 9_000); const him = s.sit(q, 1_000, true, 2_500); await move(s, p, 3); halt(s, p); let keep = true; s.each.push((slot) => { if (keep && slot % 300 === 0) s.w.send([crankOf(s.w, q.l)]); });
+  const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); const said = async (slots: number) => { let v = o.verdict(); for (let i = 0; i < slots; i += 10) { await s.run(10); v = o.verdict(); } return v; }, age = () => s.w.slot - Number(s.w.M(p.l.market).lastOracleSlot), life = Number(s.w.M(p.l.market).maxStaleness), side = /a side of .* of its pool .*relay is halted/;
+  let v = await said(400); assert.equal(v.code, 2); assert.match(v.reasons[0]!, side); v = await said(Math.max(10, life - age() - 100)); assert.ok(age() <= life, "the scene"); assert.equal(v.code, 2, "as long as op 23 can close it"); v = await said(300); c.diagnostic(`${age()} slots old, ${life} allowed: ${v.code} ${v.reasons.join("; ")}`); assert.ok(age() > life); assert.equal(v.code, 1); assert.ok(v.reasons.some((r) => side.test(r) && /too old/.test(r)), v.reasons.join("; "));
+  keep = false; await move(s, q, 0.7); v = await said(200); stop.abort(); await s.run(10); c.diagnostic(`${v.code} ${v.reasons.join("; ")}`); assert.ok(s.open(him)); assert.equal(v.code, 2); assert.ok(v.reasons[0]!.includes(him.pfl.toBase58()), v.reasons.join("; "));
+});
+
 /** the rows below are of due() alone: one market with three longs (a, b, c) and a short (z) against a pool past its stop, as read by an outsider, with one thing changed at a time */
 const read = async () => {
   const s = new Sim(2), p = await s.market("T0", 50_000), l = { a: s.sit(p, 3_100, true, 9_000), b: s.sit(p, 3_000, true, 9_000), c: s.sit(p, 2_900, true, 9_000), z: s.sit(p, 500, false, 5_000) }; prime(s, p, 0.3);
