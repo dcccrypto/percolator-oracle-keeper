@@ -63,11 +63,15 @@ const VIEWS: Record<string, (d: Buffer) => View> = {
 
 /** Which accounts to ask one node for: learnt from what that node itself said last. A wrong word costs only its own next picture */
 export class Plan {
+  /** `now`: our own clock, only to leave out the chain's for a start that is long past */
+  constructor(private now: () => number = Date.now) {}
+  /** what has to be read to know whether the pool takes swaps yet; nothing for a pool without such a start, and for one that began more than a day ago */
+  gate(pool: string, v: View): string[] { return v.oracle ? [oracleOf(pool), CLOCK] : v.from && !("time" in v.from && v.from.time < BigInt(Math.floor(this.now() / 1000) - LONG_PAST_S)) ? [CLOCK] : []; }
   private of = new Map<string, { vaults: [string, string]; fee?: string; steps: string[]; gate: string[]; fine: boolean }>();
   /** the pools that had no price in what this node said last, and why (in our own words): for the alarm, no price depends on it */
   readonly mute = new Map<string, string>();
   learn(pool: string, v: View): boolean {
-    const old = this.of.get(pool), fee = typeof v.fee === "object" ? v.fee.at : undefined, steps = v.curve?.every ? stepAccounts(pool, v) : [], gate = gateOf(pool, v);
+    const old = this.of.get(pool), fee = typeof v.fee === "object" ? v.fee.at : undefined, steps = v.curve?.every ? stepAccounts(pool, v) : [], gate = this.gate(pool, v);
     if (old && old.vaults[0] === v.va && old.vaults[1] === v.vb && old.fee === fee && old.gate.join() === gate.join() && steps.every((k) => old.steps.includes(k))) return false;
     this.of.set(pool, { vaults: [v.va, v.vb], ...(fee ? { fee } : {}), steps, gate, fine: !!v.oracle || (!!v.curve?.every && (2 * BAND_STEPS) / spanOf(v) > FINE) }); return true;
   }
@@ -93,8 +97,8 @@ export type At = ReadonlyMap<string, Account | null>;
 /** a concentrated pool with nothing at its price: a swap can do that, and the next one can undo it */
 export const SWEPT = "nothing at its price";
 interface Pool { px: number; base: number; quote: number; fee: number; dead?: string }
-/** what has to be read to know whether the pool takes swaps yet; nothing for a pool without such a start */
-const gateOf = (pool: string, v: View): string[] => (v.oracle ? [oracleOf(pool), CLOCK] : v.from ? [CLOCK] : []);
+/** (the chain's clock and ours are seconds apart; a start in slots cannot be compared with ours) */
+const LONG_PAST_S = 86_400;
 const oracles = new Map<string, string>();
 function oracleOf(pool: string): string { let a = oracles.get(pool); if (!a) { if (oracles.size > 20_000) oracles.clear(); oracles.set(pool, (a = PublicKey.findProgramAddressSync([Buffer.from("oracle"), key(pool).toBuffer()], key(PROGRAMS["orca-whirlpool"]!))[0].toBase58())); } return a; }
 /** one pool: quote per base, and with `deep` how many whole quote and base tokens lie within a quarter of it, and its fee */
@@ -106,7 +110,7 @@ function readPool(l: PoolLeg, at: At, plan: Plan, deep: boolean): Pool {
   const fee = () => (!deep ? 0 : typeof v.fee === "number" ? v.fee : v.fee.read(get(v.fee.at, program))), dead = (why: string): Pool => ({ px: 0, base: 0, quote: 0, fee: fee(), dead: why }); if (v.off) return dead("closed");
   if (l.dex === "pumpswap") { const g = get(PUMP_GLOBAL, program); if (g.length < 57 || !g.subarray(0, 8).equals(GLOBAL)) no("no switch"); if (g[56]! & 0b11000) return dead("closed"); }
   // by the chain's own clock, in the same picture: that is what the pool's program asks
-  if (gateOf(l.pool, v).length) {
+  if (plan.gate(l.pool, v).length) {
     let from = v.from;
     if (v.oracle) { const o = get(oracleOf(l.pool), program); if (o.length < 48 || !o.subarray(0, 8).equals(ORACLE) || pk(o, 8) !== l.pool) no("not its oracle"); from = { time: u64(o, 40) }; }
     const c = get(CLOCK, SYSVAR); if (c.length < 40) no("no clock");

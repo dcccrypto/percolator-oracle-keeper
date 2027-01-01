@@ -20,9 +20,13 @@ const load = (n: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dir
 const F = load("launch-pools") as { markets: MarketCfg[]; accounts: Record<string, [string, string] | null> }, U = load("pools-user");
 type World = Map<string, Account | null>;
 const NOW = 1_798_782_432n, SLOT = 488_481_868n;
+/** our own clock, beside the chain's */
+const ours = () => Number(NOW) * 1000, plan0 = () => new Plan(ours);
+/** the same, running on */
+const running = () => { const t0 = Date.now(); return () => ours() + Date.now() - t0; };
 const chain = (): World => new Map<string, Account | null>([...Object.entries(F.accounts).map(([k, a]) => [k, a && { owner: a[0], data: inflateSync(Buffer.from(a[1], "base64")) }] as const), ...["account", "vaultA", "vaultB"].map((k) => U.damm2_met_usdc[k]).map((r: { address: string; owner: string; data: string }) => [r.address, { owner: r.owner, data: Buffer.from(r.data, "base64") }] as const), [CLOCK_KEY, clockAt(NOW, SLOT)]]);
 /** as the engine asks: what is missing is asked for once more, of the same moment */
-const ask = (m: MarketCfg, w: World, deep = false, plan = new Plan()): Says | undefined => { for (let i = 0; i < 4; i++) try { return says(m, new Map(plan.keys(m, deep).map((k) => [k, w.get(k) ?? null])), plan, deep); } catch (e) { if (!(e instanceof More)) throw e; } return undefined; };
+const ask = (m: MarketCfg, w: World, deep = false, plan = plan0()): Says | undefined => { for (let i = 0; i < 4; i++) try { return says(m, new Map(plan.keys(m, deep).map((k) => [k, w.get(k) ?? null])), plan, deep); } catch (e) { if (!(e instanceof More)) throw e; } return undefined; };
 const changed = (w: World, k: string, f: (d: Buffer) => void): World => { const a = w.get(k)!, data = Buffer.from(a.data); f(data); return new Map(w).set(k, { ...a, data }); };
 
 /** one pool of a market of the launch, alone */
@@ -45,10 +49,18 @@ for (const [what, { m, now, first, set }] of Object.entries(KINDS)) test(`clock,
   const w = chain(), pool = m.pools[0]!.pool;
   for (const deep of [false, true]) {
     const open = ask(m, set(w, first - 1n), deep)!; assert.ok(open.px! > 0 && (!deep || open.depth > 0), JSON.stringify(open));
-    for (const t of [first, first + 3_600n, 2n ** 62n]) { const plan = new Plan(); assert.equal(ask(m, set(w, t), deep, plan), undefined, `deep ${deep}, ${t - now} from the clock`); assert.equal(plan.mute.get(pool), "not open yet"); }
-    const plan = new Plan(); ask(m, set(w, first), deep, plan); assert.equal(ask(m, set(w, first - 1n), deep, plan)!.px, open.px, "the same memory, once it is time"); assert.equal(plan.mute.size, 0);
+    for (const t of [first, first + 3_600n, 2n ** 62n]) { const plan = plan0(); assert.equal(ask(m, set(w, t), deep, plan), undefined, `deep ${deep}, ${t - now} from the clock`); assert.equal(plan.mute.get(pool), "not open yet"); }
+    const plan = plan0(); ask(m, set(w, first), deep, plan); assert.equal(ask(m, set(w, first - 1n), deep, plan)!.px, open.px, "the same memory, once it is time"); assert.equal(plan.mute.size, 0);
   }
-  const plan = new Plan(); ask(m, set(w, first - 1n), false, plan); assert.ok(plan.keys(m).length <= accountsOf(m, (p) => plan.fine(p) === true) + SHARED, `${plan.keys(m).length} accounts`); assert.ok(plan.keys(m).includes(CLOCK_KEY), "also long after");
+  const plan = plan0(); ask(m, set(w, first - 1n), false, plan); assert.ok(plan.keys(m).length <= accountsOf(m, (p) => plan.fine(p) === true) + SHARED, `${plan.keys(m).length} accounts`); assert.ok(plan.keys(m).includes(CLOCK_KEY), "also after its start");
+});
+
+test("clock: a start more than a day before our own clock asks nothing of the chain's; one within the day, and any start in slots, does", () => {
+  for (const [what, { m, first, set }] of Object.entries(KINDS)) {
+    if (what.startsWith("orca")) continue; // its start is in the oracle, which is read with the clock
+    const inSlots = what.endsWith("slot"), without = (t: bigint) => new Map(set(chain(), t)).set(CLOCK_KEY, null);
+    for (const [t, asks] of [[first - 86_402n, inSlots], [first - 86_401n, true]] as const) { const plan = plan0(); assert.equal(ask(m, without(t), false, plan)?.px === undefined, asks, `${what} ${t - first}`); assert.equal(plan.keys(m).includes(CLOCK_KEY), asks, what); }
+  }
 });
 
 test("clock: a pool with such a field says nothing without the chain's clock, nor with an account that is not it", () => {
@@ -79,7 +91,7 @@ test("clock: of three pools, one that is before its time has no vote in the pric
 
 test("clock: pools without such a field need no clock; shut in their own ways they say nothing", () => {
   const without = new Map(chain()).set(CLOCK_KEY, null);
-  for (const m of [only("Fartcoin", "raydium-amm-v4"), only("AgenC", "pumpswap"), only("PENGU", "orca-whirlpool"), KINDS["raydium-clmm"]!.m]) { const plan = new Plan(); assert.ok(ask(m, without, false, plan)?.px, m.id); assert.ok(!plan.keys(m, true).includes(CLOCK_KEY), m.id); }
+  for (const m of [only("Fartcoin", "raydium-amm-v4"), only("AgenC", "pumpswap"), only("PENGU", "orca-whirlpool"), KINDS["raydium-clmm"]!.m]) { const plan = plan0(); assert.ok(ask(m, without, false, plan)?.px, m.id); assert.ok(!plan.keys(m, true).includes(CLOCK_KEY), m.id); }
   const w = chain(), PUMP = PublicKey.findProgramAddressSync([Buffer.from("global_config")], new PublicKey(PROGRAMS.pumpswap!))[0].toBase58();
   const shut = (m: MarketCfg, k: string, f: (d: Buffer) => void) => assert.equal(ask(m, changed(w, k, f)), undefined, `${m.id} ${f}`), at = (m: MarketCfg) => m.pools[0]!.pool;
   const v4 = only("Fartcoin", "raydium-amm-v4"); for (const status of [1n, 4n, 7n]) shut(v4, at(v4), (d) => { d.writeBigUInt64LE(status, 0); }); // 7: waiting for its open time
@@ -88,7 +100,7 @@ test("clock: pools without such a field need no clock; shut in their own ways th
 });
 
 test("clock: robots, orders and room over three providers get nothing from a pool before its time, and a price when the chain's clock reaches it", { timeout: 90_000 }, async () => {
-  const { m, set } = KINDS["raydium-cpmm"]!, opens = NOW + 1_000n, made = set(chain(), opens) as unknown as Made, env = () => ({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } });
+  const { m, set } = KINDS["raydium-cpmm"]!, opens = NOW + 1_000n, made = set(chain(), opens) as unknown as Made, env = () => ({ now: running(), sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } });
   const nodes = await Promise.all(["a", "b", "c"].map((k) => fakeProvider(made, k))), cfg = { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, limits: { least: 0, share: 0.1, most: Infinity, rise: Infinity, fullFeeBp: 0 } };
   const p = createPrices(env(), cfg); let q: ReturnType<typeof createPrices> | undefined;
   try {
@@ -103,7 +115,7 @@ test("clock: robots, orders and room over three providers get nothing from a poo
 test("clock: one provider whose clock says otherwise than that of the two others decides nothing", { timeout: 90_000 }, async () => {
   const { m, set } = KINDS["raydium-cpmm"]!, opens = NOW + 1_000n, before = set(chain(), opens) as unknown as Made, after = new Map(before).set(CLOCK_KEY, clockAt(opens + 1_000n, SLOT + 5_000n));
   for (const [maps, priced] of [[[after, before, before], false], [[before, after, after], true]] as const) {
-    const nodes = await Promise.all(["a", "b", "c"].map((k, i) => fakeProvider(maps[i]!, k))), p = createPrices({ now: Date.now, sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
+    const nodes = await Promise.all(["a", "b", "c"].map((k, i) => fakeProvider(maps[i]!, k))), p = createPrices({ now: running(), sleep, fetch, log: () => {}, store: { get: () => undefined, set: () => {} } }, { providers: nodes.map((n, i) => ({ url: n.url, headers: { "x-api-key": "abc"[i]! } })), markets: [m], devnet: true, rooms: false });
     try { const end = Date.now() + (priced ? 30_000 : 14_000); while (!p.mean(m.id) && Date.now() < end) await sleep(100); assert.equal(!!p.mean(m.id), priced); } finally { p.stop(); for (const n of nodes) n.close(); }
   }
 });
