@@ -333,12 +333,13 @@ test("one between the beats that is asked for while another beat runs is still o
 });
 test("a beat that a reading asks for leaves another feed without a price as it is, also what that one has sent", async () => {
   const r = await twoNew(() => undefined); await r.pusher.tick(); assert.equal(r.conn.sent.length, 1); assert.equal(r.pusher.waits("M1"), false, "sent");
-  for (let i = 0; i < 6; i++) { r.now.ms += 2_000; await r.pusher.tick("M0"); assert.equal(r.pusher.waits("M1"), false, "not looked at"); } assert.equal(r.conn.sent.length, 1); assert.equal(r.conn.statusCalls, 0);
+  for (let i = 0; i < 6; i++) { r.now.ms += 2_000; await r.pusher.tick("M0"); assert.equal(r.pusher.waits("M1"), false, "not looked at"); assert.equal(r.pusher.health.markets.M1!.servable, true); } assert.equal(r.conn.sent.length, 1); assert.equal(r.conn.statusCalls, 0);
   assert.equal(r.pusher.health.markets.M1!.lastLandedSlot, null); await r.pusher.tick(); assert.ok(r.pusher.health.markets.M1!.lastLandedSlot! > 0, "the beat sees that it landed");
 });
 test("a market that leaves the list before its first price and comes back waits for the beat again", async () => {
   const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => undefined) }), [a] = r.policies; await r.pusher.init(); await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), true);
   r.pusher.setPolicies([a!]); await r.pusher.tick(); r.pusher.setPolicies(r.policies); assert.equal(r.pusher.waits("M1"), false); await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), true);
+  const other = mkPolicy("M1"); r.conn.accounts.set(other.policy.feed, feedAccount({ policyHash: other.hash })); r.pusher.setPolicies([a!, other]); assert.equal(r.pusher.waits("M1"), false, "the same name with another feed"); await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), true);
 });
 test("a feed that is paused before its first price asks for no beat; when it goes on it waits for the next one", async () => {
   const r = rig({ prices: pricesOf(() => undefined, () => undefined) }), pause = (on: number) => { r.conn.accounts.get(r.policies[0]!.policy.feed)!.data[37] = on; }; await r.pusher.init(); await r.pusher.tick(); assert.equal(r.pusher.waits("M0"), true);

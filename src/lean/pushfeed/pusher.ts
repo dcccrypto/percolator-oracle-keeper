@@ -196,7 +196,7 @@ export class PushFeedPusher {
     // 1. which markets may be served
     const servable: LoadedPolicy[] = [], stored = new Map<string, bigint>(), mineBy = new Map<string, PostRecLite>(), left = new Set<string>();
     policies.forEach((lp, i) => {
-      const m = this.h.markets[lp.policy.market]!, info = value[i + 1];
+      const m = this.h.markets[lp.policy.market]!, info = value[i + 1], was = m.servable;
       m.servable = false;
       const f = info?.owner.equals(this.o.programId) ? parseAnyFeed(info.data) : null;
       if (!f) return this.skip(lp.policy.market, "feed_mismatch", "feed account missing or not owned by the program", res);
@@ -208,7 +208,7 @@ export class PushFeedPusher {
       // the program of a feed of the first version limits no step
       if (!f.limited) return this.skip(lp.policy.market, "feed_mismatch", "not a feed of version 2", res);
       if (f.paused) { this.first.delete(lp.policy.market); return this.skip(lp.policy.market, "paused", "feed is paused", res); }
-      if (f.aggCount === 0n && asks !== undefined && (asks !== lp.policy.market || !this.first.has(asks))) { left.add(lp.policy.market); return; }
+      if (f.aggCount === 0n && asks !== undefined && (asks !== lp.policy.market || !this.first.has(asks))) { left.add(lp.policy.market); m.servable = was; return; }
       if (f.aggCount === 0n) this.first.add(lp.policy.market); else this.first.delete(lp.policy.market);
       const mine = f.posts[idx]!;
       m.onchainPostSlot = mine.gen === keyEnt.gen ? mine.postSlot.toString() : null;
