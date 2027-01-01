@@ -1,8 +1,8 @@
-# Percolator keeper and price robots
+# Percolator price robots
 
-The off-chain robots of [Percolator](https://devnet.percolator.trade), an exchange for perpetual futures on Solana, written in [Lean](https://lean-lang.org) around [Toly's Percolator engine](https://github.com/aeyakovenko/percolator-lean). The [programs](https://github.com/dcccrypto/percolator-lean/tree/rw/launch) check everything themselves; these robots send them the transactions that somebody has to send.
+The off-chain robots of [Percolator](https://devnet.percolator.trade), an exchange for perpetual futures on Solana, written in [Lean](https://lean-lang.org) around [Toly's Percolator engine](https://github.com/aeyakovenko/percolator-lean). The [programs](https://github.com/dcccrypto/percolator-lean/tree/rw/launch) enforce their own rules on every transaction; these robots send them the transactions that somebody has to send. For a token's price they rely on enough robots agreeing.
 
-**Not audited. It runs on devnet with test money only. Do not use it with money you cannot lose.**
+**Not audited. It runs on devnet with test money only.**
 
 Program ids: [devnet.percolator.trade/developers](https://devnet.percolator.trade/developers).
 
@@ -11,7 +11,7 @@ Program ids: [devnet.percolator.trade/developers](https://devnet.percolator.trad
 | Process | What it does | Code |
 |---|---|---|
 | price robot | Reads a token's price from its pools on Solana and posts it to that market's price feed. A price counts when enough robots agree | [`src/lean/pushfeed/`](src/lean/pushfeed) ([how it works](src/lean/pushfeed/README.md)), [`src/lean/price/`](src/lean/price) |
-| orders feed | Tells the price server beside it what it needs to fill orders | [`src/lean-orders-feed.ts`](src/lean-orders-feed.ts) |
+| orders feed | Tells the price server beside it what it needs to fill orders (the server is in percolator-lean, [`companions/orders-server`](https://github.com/dcccrypto/percolator-lean/tree/rw/launch/companions/orders-server)) | [`src/lean-orders-feed.ts`](src/lean-orders-feed.ts) |
 
 The **keeper** that watches positions and pools is on another branch, [`rw/longtail-keeper`](https://github.com/dcccrypto/percolator-oracle-keeper/tree/rw/longtail-keeper). The programs that take the prices are in [percolator-lean](https://github.com/dcccrypto/percolator-lean/tree/rw/launch).
 
@@ -25,7 +25,7 @@ pnpm install --frozen-lockfile
 pnpm build && pnpm test   # type check, then the whole suite; it takes several minutes
 ```
 
-The robot itself is `pnpm lean-pushfeed-pusher`. It is a dry run unless started with `--live`, refuses any chain but devnet, and needs settings of its own: see [its README](src/lean/pushfeed/README.md).
+The robot itself is `pnpm lean-pushfeed-pusher`. It is a dry run unless started with `--live`, refuses mainnet, expects devnet unless told otherwise, and needs settings of its own: see [its README](src/lean/pushfeed/README.md).
 
 ## The other repositories
 
@@ -37,6 +37,8 @@ The robot itself is `pnpm lean-pushfeed-pusher`. It is a dry run unless started 
 | **percolator-oracle-keeper** (here) | Keeper and price robots | `rw/longtail-keeper`, `rw/feed-room-devnet` |
 | [percolator-indexer](https://github.com/dcccrypto/percolator-indexer/tree/idx/pool-closes) | Trade history and public data | `idx/pool-closes` |
 | [percolator-infra](https://github.com/dcccrypto/percolator-infra) | Hosting | `main` |
+
+Devnet's servers run pinned commits of these branches (named in percolator-infra's [`images.yml`](https://github.com/dcccrypto/percolator-infra/blob/main/.github/workflows/images.yml)), so a branch can be ahead of what runs.
 
 ## Found a bug?
 
