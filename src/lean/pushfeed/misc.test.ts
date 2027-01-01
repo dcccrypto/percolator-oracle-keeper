@@ -8,7 +8,8 @@ import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
 import { DEVNET_GENESIS, EndpointRing, MAINNET_GENESIS, expectedGenesis, type PusherConn } from "./endpoints.ts";
-import { parseConfig } from "./config.ts";
+import { KMS_WAIT, parseConfig } from "./config.ts";
+import { LANDING_SEC } from "./pusher.ts";
 import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.ts";
 import { errText, pfp, Said } from "./log.ts";
 import { clockAccount, feedAccount, manifestOf, setAccount, PROG, SET } from "./testkit.ts";
@@ -201,6 +202,7 @@ test("entry: the robot asks the node for the transaction of a wake in version 1"
   const rpc = fakeRpc(DEVNET_GENESIS, f.accounts, (q) => { if (q.method === "getTransaction") asked.push(q.params[1]?.maxSupportedTransactionVersion); }), url = await rpc.listen();
   try { const r = await runEntry(f.env(url), ["--once"]); assert.ok(asked.length && asked.every((v) => v === 1), `${asked} ${r.out}`); } finally { rpc.server.close(); f.close(); }
 });
+test("a signature of KMS is given up before its price is too old to land", () => assert.ok(KMS_WAIT.ms * KMS_WAIT.tries < Number(LANDING_SEC) * 1_000));
 test("entry with a key in KMS: the stand-in's key is looked at, signs once, and the robot does its beat; with another address in the settings it does not start", async () => {
   const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen(), key = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), f.kp.secretKey.subarray(0, 32)]), format: "der", type: "pkcs8" }); let asked = 0;
   const srv = http.createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { asked++; const x = JSON.parse(b); r.end(JSON.stringify(x.Message ? { Signature: sign(null, Buffer.from(x.Message, "base64"), key).toString("base64") } : { PublicKey: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64"), KeySpec: "ECC_NIST_EDWARDS25519", KeyUsage: "SIGN_VERIFY" })); }); }); await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));

@@ -26,15 +26,15 @@ const AGAIN = new Set(["ThrottlingException", "KMSInternalException", "Dependenc
 /** only the name of an error goes on: its text can quote the request */
 const named = (e: any, what: string) => { if (e instanceof SignerError) return e; const x = String(e?.name && e.name !== "Error" && e.name !== "TypeError" ? e.name : e?.code ?? e?.cause?.code ?? "error"), n = /^[A-Za-z_]{1,60}$/.test(x) ? x : "error"; return new SignerError(`KMS ${what}: ${n}`, AGAIN.has(n)); };
 
-/** A key in KMS. `tries`: how often a call that was held up is made; a signature that takes longer than `ms` comes too late for a fill anyway */
-export async function kms(api: Kms, keyId: string, address: string, o: { ms?: number; tries?: number } = {}): Promise<Signer> {
-  const ms = o.ms ?? 1_000, tries = o.tries ?? 2;
+/** A key in KMS. `tries`: how often a call that was held up is made; a signature that takes longer than `ms` comes too late for a fill anyway. `startMs`: as long a call may take at the start, when the client has no connection and no credentials yet */
+export async function kms(api: Kms, keyId: string, address: string, o: { ms?: number; tries?: number; startMs?: number } = {}): Promise<Signer> {
+  const usual = o.ms ?? 1_000, tries = o.tries ?? 2; let ms = o.startMs ?? usual;
   const call = async <T>(what: string, f: () => Promise<T>): Promise<T> => { for (let i = 1; ; i++) { let t: any; try { return await Promise.race([f(), new Promise<never>((_, no) => { t = setTimeout(() => no(new SignerError(`KMS ${what}: no answer in ${ms} ms`, true)), ms); })]); } catch (e) { const x = named(e, what); if (!x.again || i >= tries) throw x; } finally { clearTimeout(t); } } };
   const k = await call("GetPublicKey", () => api.getPublicKey({ KeyId: keyId })), der = Buffer.from(k.PublicKey ?? []);
   if (k.KeySpec !== "ECC_NIST_EDWARDS25519" || k.KeyUsage !== "SIGN_VERIFY" || der.length !== 44 || !der.subarray(0, 12).equals(SPKI)) throw new SignerError("KMS: not an Ed25519 key for signing");
   const publicKey = new PublicKey(der.subarray(12)); if (publicKey.toBase58() !== address) throw new SignerError(`KMS: the key's address is ${publicKey.toBase58()}, not ${address}`);
   const signs = async (m: Uint8Array) => { if (m.length > 4096) throw new SignerError("KMS: over 4096 bytes"); const { Signature: s } = await call("Sign", () => api.sign({ KeyId: keyId, Message: m, MessageType: "RAW", SigningAlgorithm: "ED25519_SHA_512" })); if (!s || !good(s, m, publicKey)) throw new SignerError("KMS: not a signature of this key"); return Uint8Array.from(s); };
-  await signs(Buffer.from("PLSIGNER1/self-test")); return { publicKey, label: "kms", sign: signs };
+  await signs(Buffer.from("PLSIGNER1/self-test")); ms = usual; return { publicKey, label: "kms", sign: signs };
 }
 
 /** The real one. Its credentials are the role of the machine; none is read here. `endpoint`: a stand-in on this machine (tests), asked in KMS' own JSON without credentials */

@@ -34,6 +34,10 @@ test("KMS: held up once, it signs; refused, silent or false, nothing is signed",
   let was = n(); f.then(named("AccessDeniedException")); await assert.rejects(s.sign(m), no(/AccessDenied/)); assert.equal(n() - was, 1); was = n(); f.then("false"); await assert.rejects(s.sign(m), no(/not a signature/)); assert.equal(n() - was, 1);
   f.then("none"); await assert.rejects(s.sign(m), no(/not a signature/)); f.then("never", "never"); await assert.rejects(s.sign(m), no(/no answer in 40 ms/)); assert.deepEqual(await s.sign(m), good);
 });
+test("KMS: slow at the start it may be; afterwards a signature that is as slow is not waited for", async () => {
+  const k = Keypair.generate(), f = fake(k), slow = <T>(x: Promise<T>) => new Promise<T>((r) => setTimeout(() => r(x), 150)), api: Kms = { getPublicKey: (a) => slow(f.api.getPublicKey(a)), sign: (a) => slow(f.api.sign(a)) }, a = k.publicKey.toBase58();
+  await assert.rejects(kms(api, "p", a, { ms: 40 }), no(/GetPublicKey: no answer in 40 ms/)); const s = await kms(api, "p", a, { ms: 40, startMs: 5_000 }); await assert.rejects(s.sign(randomBytes(9)), no(/Sign: no answer in 40 ms/));
+});
 test("one place for a key, never two and never none", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signer-")), k = Keypair.generate(), keyFile = path.join(dir, "k"), at = { keyId: "p", region: "eu-west-1", address: "x" }; fs.writeFileSync(keyFile, JSON.stringify([...k.secretKey]), { mode: 0o600 });
   assert.ok((await signerOf({ keyFile })).publicKey.equals(k.publicKey)); await assert.rejects(signerOf({}), no(/one of the two/)); await assert.rejects(signerOf({ keyFile, kms: at }), no(/one of the two/)); await assert.rejects(signerOf({ kms: { ...at, address: "" } }), no(/keyId, region/));

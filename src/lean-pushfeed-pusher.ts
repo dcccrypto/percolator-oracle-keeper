@@ -9,7 +9,7 @@ import { awsKms, kms, local } from "./lean/signer.ts";
 import { carries, createPrices, type Prices } from "./lean/price/index.ts";
 import { marketOf } from "./lean/price/market.ts";
 import { onward, readProviders, sleep } from "./lean/price/settings.ts";
-import { parseConfig } from "./lean/pushfeed/config.ts";
+import { KMS_WAIT, parseConfig } from "./lean/pushfeed/config.ts";
 import { EndpointRing } from "./lean/pushfeed/endpoints.ts";
 import { ensureLut, lutKeeper } from "./lean/pushfeed/lut.ts";
 import { stopped, writeHealth } from "./lean/pushfeed/health.ts";
@@ -35,7 +35,7 @@ function settings() {
 }
 
 /** a key that is not the one in the settings, or no answer: the robot does not start */
-const inKms = async (k: NonNullable<ReturnType<typeof parseConfig>["kms"]>) => { try { return await kms(await awsKms(k.region, k.endpoint), k.keyId, k.address, { ms: 3_000, tries: 3 }); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); } };
+const inKms = async (k: NonNullable<ReturnType<typeof parseConfig>["kms"]>) => { try { return await kms(await awsKms(k.region, k.endpoint), k.keyId, k.address, KMS_WAIT); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); } };
 
 async function main() {
   const { cfg, stack, most, key: file, providers, programId, set, ...programs } = settings(), payer = file ?? (await inKms(cfg.kms!)), key = payer.publicKey.toBase58().slice(0, 8);
