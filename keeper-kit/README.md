@@ -1,6 +1,6 @@
 # Run a keeper
 
-A keeper keeps the markets of Percolator on **devnet** going: it moves each market's price to the latest one of its feed, closes seats under their line and pools past their stop, and fills the closes that owners ask for on the chain. Anybody may do that, and nobody has to allow it. You need git, Node 20 or newer, and macOS or Linux.
+A keeper keeps the markets of Percolator on **devnet** going: it moves each market's price to the latest one of its feed, closes seats under their line and pools past their stop, and fills the closes that owners ask for on the chain. Anybody may do that, and nobody has to allow it. You need git, macOS or Linux, and Node 20.19 or a later 20, or 22.12 or newer.
 
 **Watch first.** No money, no key, nothing is sent:
 
@@ -20,7 +20,7 @@ The first such start makes a purse, shows its address and ends. Send devnet SOL 
 
 **What it may spend is what you send to that address, and never more.** It makes the key itself, in `.percolator-keeper/purse.json`, and takes no key, limit or other option from you. Never copy a wallet of yours there. Under 0.001 SOL it says so and ends.
 
-**What it costs.** A transaction costs about 0.000006 SOL. On 30 December it would have sent about 16 a minute for 6 markets with positions: **about 0.14 SOL a day** if every one of them landed, so 1 SOL lasts about a week. It can not send more than 28 a minute (about 0.25 SOL a day in fees). Now and then it also pays 0.0023 SOL for each token account that somebody's fees need. It downloads up to about 3 GB a day.
+**What it costs.** A transaction costs about 0.000006 SOL. On 30 December it would have sent about 16 a minute for 6 markets with positions: **about 0.14 SOL a day** if every one of them landed, so 1 SOL lasts about a week. It sends at most 58 a minute, which keeps the fees under about 1 SOL a day even then. Besides the fees: when a market owes somebody their share and they have no token account that takes it, the keeper opens one and pays about 0.002 SOL for it. A market's creator can make it do that again and again (each time $5 of fees must wait on that market), and so use up what is in the purse. It downloads up to about 3 GB a day.
 
 **It earns nothing.** Devnet pays keepers nothing.
 
@@ -28,6 +28,6 @@ The first such start makes a purse, shows its address and ends. Send devnet SOL 
 
 **Devnet only.** It asks the node which chain it is on, at the start and before each transaction, and ends if that is not devnet. It has no way to run on mainnet.
 
-**The node.** Without settings it uses the public devnet node, 57 requests a minute at most. It can refuse requests for some seconds, above all when other programs at your address use it too. A running keeper goes on by itself; one that gets no answer at its start says so and ends, so start it again. For another node put its address, one line beginning with `https://`, into `.percolator-keeper/node.txt`.
+**The node.** Without settings it uses the public devnet node, and asks it two things a second at most, on average. It can refuse requests for some seconds, above all when other programs at your address use it too. A running keeper goes on by itself; one that gets no answer at its start says so and ends, so start it again. For another node put its address, one line beginning with `https://`, into `.percolator-keeper/node.txt`.
 
 **Two copies**, with one purse or two, do no harm: the programs let each thing happen once, and the second copy pays fees for nothing.

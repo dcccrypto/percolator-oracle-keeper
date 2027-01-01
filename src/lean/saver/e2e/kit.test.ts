@@ -1,4 +1,4 @@
-/** The kit that anybody can run (kit/kit.ts) on the real programs, whole: saver, helper, the question before each send and the purse, through one node that takes one request a second and refuses the rest with 429 */
+/** The kit that anybody can run (kit/kit.ts) on the real programs, whole: saver, helper, the question before each send and the purse, through one node that takes two requests a second and refuses the rest with 429 */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { Keypair, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
@@ -14,7 +14,7 @@ const T = { skip: missingPush, timeout: 300_000 }, HERE = "here", SOL = 1_000_00
 interface Kit { said: string[]; stop: AbortController; ended: () => string | null | undefined; key: Keypair; asked: Record<string, number>; left: () => number }
 /** a kit on `s`: what it says, whether it ended, what its node was asked */
 function kit(s: Sim, o: { sol?: number; key?: Keypair; habit?: Habit; chain?: () => string; seed?: number; /** it refuses everything now */ off?: () => boolean; dry?: boolean; page?: (html: string) => void } = {}): Kit {
-  const { w } = s, key = o.key ?? Keypair.generate(), said: string[] = [], stop = new AbortController(), asked: Record<string, number> = {}, n = s.node({ perSec: 1, ...o.habit, also: (m) => { asked[m] = (asked[m] ?? 0) + 1; return undefined; } }) as any; let why: string | null | undefined;
+  const { w } = s, key = o.key ?? Keypair.generate(), said: string[] = [], stop = new AbortController(), asked: Record<string, number> = {}, n = s.node({ perSec: 2, ...o.habit, also: (m) => { asked[m] = (asked[m] ?? 0) + 1; return undefined; } }) as any; let why: string | null | undefined;
   if (!w.get(key.publicKey)) w.set(key.publicKey, Buffer.alloc(0), SystemProgram.programId, Math.round((o.sol ?? 1) * SOL)); const left = () => w.get(key.publicKey)?.lamports ?? 0;
   // (the two questions that no other worker asks go through the same door, so they count for its limit too)
   const conn = Object.assign(n, { getGenesisHash: () => n.getSlot().then(() => (o.chain ?? (() => HERE))()), getBalanceAndContext: () => n.getSlot().then((slot: number) => ({ context: { slot }, value: left() })) }) as Connection;
@@ -26,17 +26,17 @@ const wish = (s: Sim, x: Seat) => s.w.must([askClose(x.pool.keys, { seat: x.seat
 async function stage(s: Sim, n = 4): Promise<{ p: Pool; seats: Seat[]; calm: Pool; owner: Seat; see: Watch }> { const p = await s.market("T0", 20_000), seats = Array.from({ length: n }, () => s.sit(p, 12_000 / n, true, 9_000)), calm = await s.market("T1", 50_000), owner = s.sit(calm, 500, true, 9_000); prime(s, p, 0.19); return { p, seats, calm, owner, see: new Watch(s, p, seats) }; }
 const mine = (s: Sim, k: Kit) => s.w.landed.filter((x) => s.w.signed.get(x.sig)?.tx.feePayer?.equals(k.key.publicKey));
 
-test("KIT_60 one request a second: a pool past its stop is closed, and a close that an owner asks for in a calm minute is filled before his wish ends", T, async (c) => {
+test("KIT_120 two requests a second: a pool past its stop is closed, and a close that an owner asks for is filled before his wish ends, in a calm minute and in that of a pool's trouble", T, async (c) => {
   const longest: number[] = [], filled: number[] = [], calm: number[] = [], rate: number[] = [], cost: number[] = [], from = Number(process.env.FROM ?? 0);
-  for (let seed = from + 1; seed <= from + Number(process.env.SEEDS ?? 2); seed++) {
+  for (let seed = from + 1; seed <= from + Number(process.env.SEEDS ?? 12); seed++) {
     const s = new Sim(seed); s.slotMs = [240, 240]; const { p, owner, see } = await stage(s, 3 + Math.floor(s.dice() * 5)), k = kit(s), t0 = s.t; await s.run(80 + Math.floor(s.dice() * 60)); s.price(p, 1.12); const at = Math.floor(s.dice() * 80); await s.run(at); wish(s, owner); const n = await s.run(151, () => !s.open(owner)); filled.push(s.open(owner) ? 999 : n); await s.run(120);
     longest.push(see.over.length ? see.longest : -1); rate.push(Math.round((Object.entries(k.asked).reduce((n, [m, x]) => n + (m === "refused" ? 0 : x), 0) * 60_000) / (s.t - t0))); cost.push(1 - k.left() / SOL); assert.equal(s.w.conserved(), 0n); assert.equal(k.asked.refused ?? 0, 0, "the node refused something"); assert.equal(k.ended(), undefined); k.stop.abort(); await s.run(5);
     // (the same owner in a world where no pool is in trouble)
     const q = new Sim(seed); q.slotMs = [240, 240]; const x = await stage(q, 3), j = kit(q); await q.run(120); wish(q, x.owner); const m = await q.run(151, () => !q.open(x.owner)); calm.push(q.open(x.owner) ? 999 : m); j.stop.abort(); await q.run(5);
   }
   c.diagnostic(`past its stop at most ${longest} slots, wish in the same minute filled after ${filled}, in a calm minute after ${calm}, requests a minute ${rate}, cost ${cost.map((x) => x.toFixed(6))}`);
-  // (in the same minute as the pool's trouble this branch's helper does not fill every wish: #649 measured 7 of 16, and 13 of 16 with #628. Reported above; assert it here once #628 is in)
-  if (process.env.SEEDS) return; for (const x of longest) assert.ok(x <= 75, `${longest}`); for (const x of calm) assert.ok(x <= 150, `${calm}`); for (const x of rate) assert.ok(x <= 60, `${rate}`);
+  // (the kit before this one asked half as often and filled 2 of these 12 in the minute of the trouble, and let a pool wait for up to 104 slots)
+  if (process.env.SEEDS) return; for (const x of longest) assert.ok(x <= 75, `${longest}`); for (const x of [...filled, ...calm]) assert.ok(x <= 150, `filled after ${filled}, in a calm minute ${calm}`); for (const x of rate) assert.ok(x <= 120, `${rate}`);
 });
 for (const [name, shared] of [["one purse", true], ["a purse each", false]] as const) test(`KIT_TWO_${shared ? "SAME" : "OWN"} two copies at once, ${name}: each thing is done once, and the second copy costs fees and nothing else`, T, async (c) => {
   const s = new Sim(3); s.slotMs = [240, 240]; const { p, seats, owner, see } = await stage(s), a = kit(s), b = kit(s, { seed: 77, ...(shared ? { key: a.key } : {}) }); await s.run(100); s.price(p, 1.12); await s.run(20); wish(s, owner); await s.run(151, () => !s.open(owner)); assert.ok(!s.open(owner)); await s.run(200);
