@@ -1,0 +1,27 @@
+# Throwaway: how long creators wait for a payout, 21 seeds each, base and head.
+name: show
+on: { push: { branches: [rw/helper-turns-0101-show] } }
+permissions: { contents: read }
+jobs:
+  waits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [base, head]
+        load: ["78 0 120", "78 0 60"]
+        share: ["0.02", "0.05"]
+        seeds: ["1,2,3,4,5,6,7", "8,9,10,11,12,13,14", "15,16,17,18,19,20,21"]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+        with: { version: 10.33.0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 25.6.1, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - env: { WHO: "${{ matrix.who }}", SEEDS: "${{ matrix.seeds }}", LOAD: "${{ matrix.load }}", SHARE: "${{ matrix.share }}" }
+        run: |
+          for s in ${SEEDS//,/ }; do SEEDS=$s node --import tsx/esm src/lean/saver/r2pay.mts $LOAD $SHARE 0.25 > out.$s & pids="$pids $!"; [ "$(jobs -rp | wc -l)" -ge 4 ] && wait -n; done
+          ok=0; for x in $pids; do wait $x || ok=1; done; cat out.*; exit $ok
