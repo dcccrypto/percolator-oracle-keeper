@@ -12,7 +12,7 @@ import { feedPrice, pushPrice } from "../rewrite/answers.js";
 import { LEG_SIZE, MAGIC, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE } from "../rewrite/vendor/core2/index.js";
 import { SOURCE_PUSH, deriveRelayPda, paceRoom, parseRelayCfg } from "../rewrite/vendor/companions/feedrelay.js";
 import { MARKET_RECORD_SIZE, parseLauncherCfg, parseMarketRecord } from "../rewrite/vendor/companions/launcher.js";
-import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, lockEnded, lockOf, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
+import { RC_CFG_SIZE, deriveRcPda, deriveRiskCfg, isUserMarket, lockOf, parseRiskCfg } from "../rewrite/vendor/companions/risk.js";
 import { PUSH_LIFE } from "../rewrite/vendor/companions/orders.js";
 import { FEED_SIZE, parseFeed } from "../rewrite/vendor/companions/pushfeed.js";
 import type { Nodes } from "./nodes.js";
@@ -20,9 +20,10 @@ import { type Feed, type Pool, type Seat } from "./work.js";
 
 /** so long after the end of its creator's lock op 22 closes every seat of a pool, however far its price is from the mark, s */ const LAST_CALL = 86_400n;
 const lastFor = (cfg: Buffer | undefined, unix: bigint): number | undefined => { const end = cfg && lockOf(cfg)?.end, n = end == null ? -1n : unix - end - LAST_CALL; return n >= 0n ? Number(n) : undefined; };
-export const RULE_MS = 60_000, AGAIN_MS = 5_000;
-/** The RiskController of the first update (b2caba49), by what `get` reads of its program data after the header of 45 bytes. It knows no such day: there op 22 and op 23 go on as on the first day after the end. Every later file does. Asked for once in RULE_MS while somebody holds a position in a pool that has ended: the program can be updated, or put back, while this runs. As long as there was no answer at all, once in AGAIN_MS */
-const BEFORE = "2725cc34dc2e796bb04a2d2ec26f80bac029c875ea6779b49be75597b97bed91", LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+/** the last fees of a pool are paid out from this on once it is over: no more will come */ export const LAST_FEES = 10_000n;
+/** Which RiskController is live is asked for so often, only while somebody holds a position (or fees wait) in a pool that is a day past its end; after no answer so soon again; and what a node has shown counts for so long */ export const RULE_MS = 15_000, AGAIN_MS = 5_000, SHOWN_MS = 60_000;
+/** The RiskController of the second update (e6019585), by what `get` reads of its program data after the header of 45 bytes: the only one that is known to have the rule of that day. Until this worker's node has shown it everything goes on as if no pool ever ended; so it does when the program is put back, and when another one is made live that is not named here */
+const NEXT = "1b36cebd858768d333383c66773ed1fe3f870727b904b71d8ac8b1ce01712ecb", LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 /** an answer is waited for so long */ export const LOOK_MS = 4_000; const LIST_MS = 15_000;
 /** all seats are listed again after this, and as soon as something does not add up */ const LIST_SLOTS = 60;
 /** an answer so many slots behind the newest one is only used when there is no other */ export const BEHIND = 12;
@@ -79,10 +80,11 @@ export class Reader {
     };
     const a = await this.o.nodes.ask("getMultipleAccounts", (c) => c.getMultipleAccountsInfoAndContext([CLOCK, ...keys], { commitment: "confirmed", dataSlice: { offset: 0, length: 1_024 } }).then(parse), { ms: LOOK_MS, no, only, good: (x) => x.slot >= this.slot - BEHIND && good(x) }); this.newest(a.slot); return a;
   }
-  /** has the program that is live the rule of a pool's last day? null: not known yet */ private rule: boolean | null = null; private ruled = false; private ruleMs = -Infinity; /* (`ruled`: this worker's node has shown it) */
+  /** when this worker's node showed the program that has the rule of a pool's last day; -Infinity: it has not, or showed another one since */ private shownMs = -Infinity; private askRuleMs = -Infinity;
+  protected get ruled(): boolean { return this.now - this.shownMs < SHOWN_MS; }
   private async learnRule(): Promise<void> {
-    if (this.now - this.ruleMs < (this.ruled ? RULE_MS : AGAIN_MS)) return; this.ruleMs = this.now; const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], a = (await this.get([key]).catch(() => null))?.of.get(key.toBase58());
-    if (!a || a.data.length < 46) { this.rule ??= true; return; } /* (no answer yet: as if it had it. Then a close that does nothing is asked for; the other way a pool would pay for one that is not. Later: as it was) */ const is = createHash("sha256").update(a.data.subarray(45, 1_024)).digest("hex") !== BEFORE; if (is !== this.rule) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.rule = is; this.ruled = true;
+    if (this.now < this.askRuleMs) return; this.askRuleMs = this.now + AGAIN_MS; const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], a = (await this.get([key]).catch(() => null))?.of.get(key.toBase58()); if (!a || a.data.length < 46) return;
+    const is = createHash("sha256").update(a.data.subarray(45, 1_024)).digest("hex") === NEXT; if (is !== this.ruled) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.shownMs = is ? this.now : -Infinity; this.askRuleMs = this.now + RULE_MS;
   }
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
@@ -162,9 +164,9 @@ export class Reader {
     const rc = cfg && cfg.owner.equals(pins.riskController) && cfg.data.length === RC_CFG_SIZE ? parseRiskCfg(cfg.data) : null, mine = rc && rc.marketId !== m.marketId ? null : cfg; // (a creator has one address for the config of every launch of this market, and that of an earlier launch can still be there)
     if (rc && mine) x.lp = rc.lpPortfolio; const own = get(x.lp); if (own && !this.rows.has(x.lp!.toBase58())) this.row(x.lp!.toBase58(), own, a.slot); /* (its config names it: no list has to show it) */ const lp = x.lp ? this.rows.get(x.lp.toBase58())?.p ?? null : null, ready = !!mine && !!lp && x.source !== null;
     const seats: Seat[] = []; for (const { p } of this.rows.values()) if (p.key !== lp?.key && p.legs.some((l) => mkt(l) === key && isOpen(l))) { const s = this.marks.get(p.key); seats.push({ p, state: s?.state ?? 0, since: s?.since ?? 0n }); }
-    const over = !!mine && lockEnded(mine.data, a.unix); if (over && held) void this.learnRule();
+    const past = lastFor(mine?.data, a.unix); if (past !== undefined && (held || m.rewardAccrued >= LAST_FEES)) void this.learnRule(); const last = past !== undefined && this.ruled;
     const keys = { program: pins.riskController, cfg: x.cfg, percolator: pins.percolator, dex: pins.dex, market: x.market, lpPortfolio: x.lp ?? x.market, rcPda: x.pda };
-    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, halted, agreed, silent, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ended: over, last: over && this.rule === true && lockEnded(mine!.data, a.unix - LAST_CALL), lastFor: lastFor(mine?.data, a.unix) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
+    if (x.source) this.pools.set(key, { slot: a.slot, pool: { keys, name: key.slice(0, 6), relay: x.relay, source: x.source, authority: x.authority, feedRelay: pins.feedRelay, m, feed, halted, agreed, silent, cfg: mine?.data ?? Buffer.alloc(0), lp: ready ? lp : null, seats, ...(last ? { last, lastFor: past } : {}) } }); return !held || ready || (!isUserMarket(m) && !mine && !!x.source);
   }
   /** the launcher's record of a market says where the rest is */
   private async find(markets: readonly string[]): Promise<void> {

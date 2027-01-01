@@ -9,7 +9,7 @@
  *   clear     positions that are worth no contract keep a market from taking orders; and those of a market that winds down
  *   resolve, claim    the end of a market, and what its seats get then
  *   crank, record     RiskController ops 2 (it sees how large the loss buffer is now, as every trade does) and 6 (a record that says more than its seat has is cut)
- *   wind      the wind-down of a market whose creator's lock has ended, when its price is too old: op 22 can close nobody there any more
+ *   wind      the wind-down of a market a day after the end of its creator's lock (`Pool.last`), when its price is too old: op 22 can close nobody there any more
  *   pay       the fees of a market, to those they belong to
  * What was done is not remembered: it does not show any more. (Of payouts, when a market's last one was is kept: for the order of the next.) So whoever could make us pay for nothing has to pay for it himself each time (docs/lean-saver.md, "What strangers can cost us").
  */
@@ -22,7 +22,7 @@ import { MARKET_RECORD_SIZE, ORACLE_CLASS, deriveSplitPda, distribute, parseLaun
 import { PUSH_AGE, PUSH_DELAY, PUSH_LIFE, settleClose } from "../rewrite/vendor/companions/orders.js";
 import { REC_SIZE, crank, isUserMarket, parseRiskCfg, parseTakerRec, syncRec } from "../rewrite/vendor/companions/risk.js";
 import { STUCK_MS } from "./lanes.js";
-import { BEHIND, KEYS, inner, newerRec, refused, type Rec } from "./reader.js";
+import { BEHIND, KEYS, LAST_FEES, inner, newerRec, refused, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver } from "./saver.js";
 import { creatorTo, further, nothingThere, takes } from "./payto.js";
 import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
@@ -31,7 +31,6 @@ import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
 /** after a short list of so long the others are asked whether theirs is whole */ const ASK_MS = 40_000;
 /** no price for so many slots, by answers one after the other, before the end of a market is started: when a halt or a pause is over the first price takes a moment */ export const QUIET = 750;
-/** the last fees of a pool that has ended are paid out from this on: no more will come */ const LAST_FEES = 10_000n;
 const DOLLAR = 1_000_000n, /** the looks at the token accounts of up to 25 markets in a round of payouts end after so many, a seventh of the requests of a minute, or after so long: a round that takes a minute has this worker replaced (STUCK_MS). One that is refused among 25 is found with 11, in one round or in two */ LOOKS = 16, LOOKS_MS = 20_000, /** a creator without a token account that can take the fees gets one from us only for this much: he can close it each time and keep the rent */ OPEN_MIN = 5n * DOLLAR;
 /** for so long after its launch a market without a price is looked at every NEW_MS: its creator needs a second transaction */ const YOUNG_SLOTS = 300n;
 
@@ -95,7 +94,7 @@ export class Helper extends Saver {
   }
   /** `Distribute` pays all fees of a market at once, a part to its pool if the config that it was launched under says so. A token account of the protocol or the buffer that can not take them (frozen, of somebody else) holds up this market alone; for the creator another one of theirs is taken (payto.ts) */
   private async fees(): Promise<void> {
-    this.pays = []; const { pins, payer } = this.o, waits = new Map([...this.pools].filter(([k, { pool: { m, ended } }]) => this.records.has(k) && m.rewardAccrued >= (ended && !m.oiLong && !m.oiShort ? LAST_FEES : DOLLAR) && m.bufferAuth));
+    this.pays = []; const { pins, payer } = this.o, waits = new Map([...this.pools].filter(([k, { pool: { m, last } }]) => this.records.has(k) && m.rewardAccrued >= (last && !m.oiLong && !m.oiShort ? LAST_FEES : DOLLAR) && m.bufferAuth));
     for (const k of this.unpaid.keys()) if (!waits.has(k)) this.unpaid.delete(k); for (const k of this.odd) if (!waits.has(k)) this.odd.delete(k); if (!waits.size) return;
     const cfgs = new Map([...(await this.get([...this.cfgs.values()])).of].map(([k, a]) => [k, a && parseLauncherCfg(a.data)]));
     // Only who could be sent now is in line: who was read since the last try (one that was closed after its last look never is), and whose config the node did not leave out. The others would keep places and use none
@@ -159,7 +158,7 @@ export class Helper extends Saver {
   protected override wants(): Job[] {
     const slot = BigInt(this.slot), out: Job[] = [...this.pays], by = new Map<string, Pfl[]>(); for (const { p } of this.rows.values()) for (const l of p.legs) { const k = mkt(l), x = by.get(k); if (x) x.push(p); else by.set(k, [p]); }
     for (const k of this.quiet.keys()) if (!this.pools.has(k)) this.quiet.delete(k);
-    for (const [k, { pool, slot: at }] of this.pools) { const q = this.quiet.get(k); if (!pool.silent) this.quiet.delete(k); else if (q && at - q.last <= QUIET) q.last = Math.max(q.last, at); else this.quiet.set(k, { first: at, last: at }); }
+    for (const [k, { pool, slot: at }] of this.pools) { const q = this.quiet.get(k); if (!pool.last || !pool.silent) this.quiet.delete(k); else if (q && at - q.last <= QUIET) q.last = Math.max(q.last, at); else this.quiet.set(k, { first: at, last: at }); }
     for (const [k, { pool }] of this.pools) try { out.push(...this.ofMarket(pool, slot, by.get(k) ?? [])); } catch (e) { this.say(`due:${k}`, `DUE ${pool.name}: ${String((e as Error).message).slice(0, 160)}`); }
     for (const s of this.stale) if (this.pools.has(s.market)) out.push(job("record", s.rec.toBase58(), s.market, 1n, `record of ${s.portfolio.toBase58().slice(0, 6)}`, () => [syncRec(this.o.pins.riskController, { cfg: s.cfg, takerPortfolio: s.portfolio, market: keyOf(s.market), takerRec: s.rec })]));
     return out;
@@ -169,7 +168,7 @@ export class Helper extends Saver {
     const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((y) => y.market) }), active = m.status === STATUS.ACTIVE, held = m.oiLong > 0n || m.oiShort > 0n, seats = all.filter((p) => p.key !== lp?.key);
     if (active && feed && !held) { const gap = m.markPrice === 0n ? 10_000n : ((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice; if (gap >= GAP_BPS || (slot - m.lastOracleSlot) * RENEW >= m.maxStaleness) add("mark", k, 1n, () => moveMark(x), ""); }
     // (only when the answers of the last QUIET slots all show that no price comes, and by the time of the last one, which may not be old: with one, a crank makes the mark young again and op 22 goes on. Not when it leaves the relay or the price out: this can not be taken back. A relay that is halted or a price that is paused is somebody's decision, and so is the end of that market)
-    const q = this.quiet.get(k); if (active && x.ended && x.silent && held && q && q.last - q.first >= QUIET && slot <= BigInt(q.last) + PUSH_LIFE && BigInt(q.last) > m.lastOracleSlot + m.maxStaleness) add("wind", k, 1n, () => [startWindDown(percolator, { market })], "");
+    const q = this.quiet.get(k); if (active && x.last && x.silent && held && q && q.last - q.first >= QUIET && slot <= BigInt(q.last) + PUSH_LIFE && BigInt(q.last) > m.lastOracleSlot + m.maxStaleness) add("wind", k, 1n, () => [startWindDown(percolator, { market })], "");
     if (active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer) add("crank", k, 1n, () => [crank(riskController, { cfg: keys.cfg, market, lpPortfolio: lp && keyOf(lp.key) })], "");
     // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it. So does one for which the pool holds nothing while the price is outside Core's band round the mark (what it holds less than he wants goes, and the rest stays as his wish). A halted relay holds nobody back: op 16 does not ask for it
     if (active && lp && agreed && isUserMarket(m) && agreed.age <= PUSH_AGE) for (const p of seats) {
@@ -178,7 +177,7 @@ export class Helper extends Saver {
       add("wish", p.key, (size < 0n ? -size : size) * m.markPrice / DOLLAR, () => [...(sizeOf(lp, m) !== 0n ? [refresh(lp)] : []), refresh(p), settleClose(keys, { seat: p.owner, portfolio: keyOf(p.key), relayCfg: x.relay, price: x.source })]);
     }
     // positions worth no contract: nobody can open on that side until they are gone
-    const frozen = active && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)), ends = m.status === STATUS.WINDDOWN; if (frozen || ends || (active && x.ended)) for (const p of all) { const c = check(p, one, slot + 1n), dead = c.state === "broke" ? [] : deadLegs(c, one); if (dead.length) add("clear", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDeadLeg(percolator, { market: l.market, portfolio: keyOf(p.key) }))]); }
+    const frozen = active && ((m.oiLong === 0n && m.rawBasisLong > 0n) || (m.oiShort === 0n && m.rawBasisShort > 0n)), ends = m.status === STATUS.WINDDOWN; if (frozen || ends || (active && x.last)) for (const p of all) { const c = check(p, one, slot + 1n), dead = c.state === "broke" ? [] : deadLegs(c, one); if (dead.length) add("clear", p.key, 1n, () => [refresh(p), ...dead.map((l) => clearDeadLeg(percolator, { market: l.market, portfolio: keyOf(p.key) }))]); }
     if (m.status === STATUS.RESOLVED) for (const p of all) { const l = p.legs.find((y) => mkt(y) === k && !isOpen(y) && y.rawBasis === 0n); if (l) add("claim", p.key, 1n, () => [claimResolved(percolator, { market, portfolio: keyOf(p.key), place: l.index })]); }
     if (ends && !m.activeLegs && !held && !m.rawBasisLong && !m.rawBasisShort) if (m.realizedPool < m.totalPosPnl) this.say(`end:${k}`, `MARKET ${x.name} can be resolved, but its pool does not pay all gains: a person decides`); else add("resolve", k, 1n, () => [resolveMarket(percolator, { market })], "");
     // the largest losses, until they pay what others wait for

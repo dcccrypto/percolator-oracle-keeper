@@ -22,7 +22,7 @@ import { UNDER_MOST, due, standing, type Job, type Kind } from "./work.js";
 /** the time between two looks */ const LEAST_MS = 1_000, MOST_MS = 5_000; const SEND_MS = 4_000; /** so many requests at once: nodes refuse more, or a second's worth */ const BURST = 20;
 /** The compute units that a transaction may use, by what is in it: a higher fee is paid for each unit asked for, used or not. The real programs use less than half (`Sim.fullest`): so much for an instruction, and for each seat of ops 22 and 23. What is not in the list may use OTHER_UNITS */
 const UNITS = 25_000, LEAST_UNITS = 50_000, OTHER_UNITS = 400_000, MOST_UNITS = 1_400_000, KNOWN: ReadonlySet<Kind> = new Set(<const>["mark", "ask", "fill", "refresh", "clear", "under", "two"]);
-/** work of one kind on one market has a clock of its own; a mark that may rest (`Job.pause`) is another kind than one that may not */ const sort = (j: Job): string => `${j.pause === undefined ? j.kind : "rest"}:${j.market}`; /** every clock of it but its own */ const clocks = (j: Job): string[] => (j.clock ? [sort(j), j.clock] : [sort(j)]);
+/** work of one kind on one market has a clock of its own; a mark that may rest (`Job.pause`) is another kind than one that may not */ const sort = (j: Job): string => `${j.pause === undefined ? j.kind : "rest"}:${j.market}`;
 /** what was sent is sent again when a look so many slots later still shows it */ export const SEEN_SLOTS = 5;
 /** a whole turn of the two ways that work.ts takes with a mark that does not move */ const TURN = 48;
 /** a blockhash serves for this long, and for OLD_MS when no new one is to be had (it lives for 150 slots, 30 s at the fastest) */ const HASH_MS = 10_000, OLD_MS = 20_000;
@@ -59,7 +59,7 @@ export class Saver extends Reader {
     // (how long a mark was tried in vain starts anew when a look sees another price. Not while ours was refused within a whole turn of work.ts: then it can be the other way that moved it, and that says nothing about the usual one)
     for (const [k, { pool: { m } }] of this.pools) { const d = this.due.get(`mark:${k}`); if (d && d.of !== m.markPrice && this.slot - (d.no ?? -Infinity) >= TURN) this.due.delete(`mark:${k}`); }
     const out: Job[] = [], seen = new Set<string>(), late = (id: string) => { const d = this.due.get(id); return d && d.first !== null ? this.slot - d.first : 0; };
-    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}${j.pause === undefined ? "" : ":rest"}`; out.push(j); for (const id of [j.id, ...clocks(j)]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0, of: this.pools.get(j.market)!.pool.m.markPrice }); }}
+    for (const j of this.wants(late)) { if (j.kind === "mark") j.id += `:${this.pools.get(j.market)!.pool.m.lastOracleSlot}${j.pause === undefined ? "" : ":rest"}`; out.push(j); for (const id of [j.id, sort(j)]) { seen.add(id); if (!this.due.has(id)) this.due.set(id, { since: this.slot, first: null, sent: -Infinity, tries: 0, of: this.pools.get(j.market)!.pool.m.markPrice }); }}
     for (const [id, d] of this.due) if (!seen.has(id) && !(d.first !== null && this.kept(id))) this.due.delete(id); return (this.jobs = out);
   }
   /** the instructions of one part of a transaction: one job, or several seats of one pool in one op 22 */
@@ -84,7 +84,7 @@ export class Saver extends Reader {
   /** these are about to be sent */ protected tried(_: readonly Job[]): void {}
   /** what is known of the sends of this job stays also while it has no place among the jobs */ protected kept(_: string): boolean { return false; }
   private async fire(load: Load): Promise<void> {
-    if (!load.length || this.leaving) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); this.tried(jobs); for (const d of [...all, ...jobs.flatMap(clocks).map((k) => this.due.get(k))]) if (d) { d.sent = at; d.first ??= at; }
+    if (!load.length || this.leaving) return; const at = this.slot, jobs = load.flat(), all = jobs.map((j) => this.due.get(j.id)!); this.tried(jobs); for (const d of [...all, ...jobs.map((j) => this.due.get(sort(j)))]) if (d) { d.sent = at; d.first ??= at; }
     const up = Math.max(...jobs.map((j, i) => (j.sure ? Math.floor((at - all[i].first!) / (j.kind === "mark" ? STEP_SLOTS : SEAT_STEP_SLOTS)) : 0))), tries = Math.max(...all.map((d) => d.tries++)), parts = load.map((l) => this.made(l)), text = `${jobs[0].text}${jobs.length > 1 ? ` and ${jobs.length - 1} more` : ""}`;
     const units = Math.max(LEAST_UNITS, Math.min(MOST_UNITS, load.reduce((n, l, i) => n + (KNOWN.has(l[0].kind) ? UNITS * (parts[i].length + (l[0].seat ? l.length : l[0].kind === "two" ? 2 : 0)) : OTHER_UNITS), 0)));
     // (above the lowest fee only what the purse has. Not enough for this step: the lowest, so that it saves up for it; a step in between would be paid for and not land)

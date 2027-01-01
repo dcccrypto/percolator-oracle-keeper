@@ -1,4 +1,4 @@
-/** More is due than there are places for: what was tried in vain comes after everything else, and among itself in turns. With closes by op 22, the only thing (but for a far op 23) that is ever marked so */
+/** More is due than there are places for: what was tried in vain comes after everything else, and among itself in turns. With closes by op 22 of healthy seats a day after the end of their pool, the only thing that is ever marked so */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair, TransactionInstruction } from "@solana/web3.js";
