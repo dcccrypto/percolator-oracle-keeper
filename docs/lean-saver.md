@@ -91,21 +91,36 @@ The creator of a locked pool gives a public notice, and 7 days later the pool en
 - **The fee** is the one that the chain last took for such a close. While none is known each close offers four times the one before, and after the fifth step the lowest again; the next look shows after which one most seats are closed, those still open taken off, and all others begin there. One closed seat proves nothing: the saver, its owner or anybody can have closed it (`ENDED_OWN`). It is looked for anew when it is not enough any more (`ENDED_RISE`), and after 750 slots (`ENDED_FEE`, `ENDED_300`).
 - A seat is asked for again only after a look that shows it still open. In vain (op 22 says no error when it leaves one out): its company is drawn by lot and gets smaller; from the sixth try on it waits 80 slots, then twice as long each time, 750 at the most (`ENDED_VAIN`). What was in vain while the chain took no close of anybody's is not held against a seat: with the first that lands it is forgotten (`ENDED_DEAD`). Of the half of the helper's purse that is kept for a seat with money on it, a quarter of a SOL, the sixth and later tries leave half alone: so seats that can not be closed do not use up the fee of those that can (`ENDED_PURSE`). Nothing else in the helper uses that half.
 - A price of the pushers that is at most 150 slots old has to be there. In a halt, a pause, or when no price comes, nobody is asked for (`ENDED_PAUSE`). **The helper never ends such a market**: that can not be taken back, and a person decides it. The outsider says that the seats are open.
-- Losses are booked (`refresh`) until they pay the gains of those who have left the pool, as without the closes, so a gain can be paid as soon (`ENDED_GAIN`, also when no op 22 ever lands). Who leaves while the closes run can mostly be paid at once; in the worst case measured, after 80 slots of them, 60 slots later instead of 1: until the next round books more. For the gains that still stand on seats about to be closed nothing is booked: their closes do it. These bookings have their places before the closes, so after a jump of the price the closes take longer.
+- Losses are booked (`refresh`) until they pay the gains of those who have left the pool, as without the closes, so a gain can be paid as soon (`ENDED_GAIN`, also when no op 22 ever lands). Who leaves while the closes run is mostly paid at once. When the losses booked so far do not cover the gains that left, the largest losses of up to 14 open seats are booked between two rounds too, in the place of a close, never twice in a row and nothing under a cent (`ENDED_LEAVERS`, `ENDED_LEAVERS_TURN`; when it does not land, fewer at a time: `ENDED_LEAVERS_VAIN`). The longest wait measured is 34 slots (8 s), at 60 requests a minute 79 (19 s); 46 and 122 when the chain takes nothing under a fee of 300,000 and eight seats have most of the gains. For the gains that still stand on seats about to be closed nothing is booked: their closes do it. Bookings take the places of closes, so after a jump of the price the closes take longer.
+- **The time** is the chain's clock. An answer whose clock is more than an hour ahead of the machine's own is no answer, and one that is more than an hour behind the last counts only when a second one says the same (`RULE_CLOCK`, `ENDED_CLOCK`, `ENDED_CLOCK_LATE`). When every answer of a minute is ahead the outsider says 1: look at the machine's clock.
 - Afterwards units that are worth no contract are cleared, and the last fees are paid from 1 cent on once nobody holds anything (`HELPER_ENDED`, `ENDED_REST`; a creator without a token account still needs $5).
 
-**How fast** (300 seats, one key and one node for saver and helper, three seeds): at 120 requests a minute 296 slots (71 s) while the price stands, 371 (89 s) when it jumps by 20 %, 331 to 361 when the chain takes nothing under a fee of 20,000 or 300,000 millionths of a lamport for each unit. At 60 requests a minute 753 to 1,037 slots (three to four minutes). While somebody else waits for the helper the closes take longer: 619 to 625 slots (150 s) beside owners who ask for closes, 643 to 708 (170 s) beside new markets; at 60 a minute 1,029 to 1,344 (up to five and a half minutes). Who is closed before the mark has followed a jump gets that much less of it, or loses that much less; nobody can open any more, so nobody can use it. **What it takes from the saver:** nothing that we could measure, with one key and one node (`ENDED_BESIDE`).
+**How fast** (one key and one node for saver and helper; the longest of seven seeds and more, slots of 0.24 s):
+
+| slots until all are closed | 120 requests a minute | 60 |
+|---|---|---|
+| 300 seats, the price stands | 296 (71 s) | 778 |
+| it jumps by 20 % | 371 (89 s) | 949 |
+| and the chain takes nothing under a fee of 20,000 or 300,000 | 430 (103 s) | 1,188 (285 s) |
+| eight seats have most of the gains, lowest fee | 448 (108 s) | 1,136 |
+| the same at 300,000 | 517 (124 s) | 1,434 (344 s) |
+| 400 seats, the worst of all these fees | 513 (123 s) | 1,346 (323 s) |
+| 300 beside owners who ask for closes | 654 (157 s) | 1,282 |
+| 300 beside new markets | 729 (175 s) | 1,386 (333 s) |
+
+Who is closed before the mark has followed a jump gets that much less of it, or loses that much less; nobody can open any more, so nobody can use it. **What it takes from the saver:** nothing that we could measure, with one key and one node (`ENDED_BESIDE`).
 
 **What it takes from others who wait for the helper** while 300 such seats are closed, without the closes and with them:
 
 | who waits, slots | 120 requests a minute | 60 |
 |---|---|---|
-| an owner's close on another market (op 16), the middle one | 28 to 32, 28 to 33 | 36 to 43, 45 to 50 |
-| the longest | 38 to 39, 40 to 46 | 65 to 130, 67 to 132 |
-| ran out after 150 slots, of 57 | none, none | none, 2 |
-| a new market's first price, on the mean | 12 to 20, 13 to 24 | 19 to 25, 26 to 35 |
-| the longest | 15 to 31, 22 to 37 | 26 to 42, 41 to 61 |
-| a payout on another market, on the mean | 38 to 48, 38 to 48 | 41 to 50, 40 to 50 |
+| an owner's close on another market (op 16), asked for at any moment, on the mean | 33.9, 36.4 | 49.5, 55.7 |
+| the longest of 400 | 110, 119 | 137, 145 |
+| ran out after 150 slots, at most of 20 | none, none | 2, 2 |
+| a new market's first price, on the mean | 20.4, 21.3 | 24.8, 30.6 |
+| the longest | 36, 40 | 44, 66 |
+| a payout on another market, on the mean | 45.1, 45.1 | 47.4, 47.2 |
+| the longest | 86, 86 | 87, 89 |
 
 While somebody always waits each round ends with one such close, and that request moves the next round by half a second, at 60 by a second. The outsider sees the balance of the helper's key: 1 under 0.5 SOL, 2 under 0.1.
 
