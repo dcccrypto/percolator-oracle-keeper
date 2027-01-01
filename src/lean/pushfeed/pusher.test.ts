@@ -308,6 +308,12 @@ test("a feed that never had a price takes the first single reading; one that had
   const young = of(0n); await young.pusher.init(); assert.equal(young.pusher.waits("M0"), false, "nothing is read yet"); await young.pusher.tick(); assert.equal(entry(young.conn.sent[0]!).price, 7_000_000n); assert.equal(young.pusher.waits("M0"), false, "sent, not landed: no second one");
   const old = of(1n); await old.pusher.init(); assert.equal((await old.pusher.tick()).skipped.M0, "no_price"); assert.equal(old.pusher.waits("M0"), false);
 });
+test("a market that a running robot is newly given waits for the beat with its first price: its first reading starts none", async () => {
+  const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => ({ px: 7, at: r.now.ms - 500 })) }), [a] = r.policies;
+  r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.now.ms += 2_000; r.conn.sent.length = 0;
+  r.pusher.setPolicies(r.policies); assert.equal(r.pusher.waits("M1"), false); assert.equal(r.conn.sent.length, 0);
+  await r.pusher.tick(); assert.equal(r.conn.sent.length, 1); assert.equal(entry(r.conn.sent[0]!).price, 7_000_000n); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent");
+});
 test("a price of 28 s ago would be too old when it lands (30 s): it is not posted", async () => { for (const [age, want] of [[26, undefined], [28, "too_old"]] as const) { const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, age)) }); await r.pusher.init(); assert.equal((await r.pusher.tick()).skipped.M0, want, `${age} s`); } });
 test("the chain's clock is behind ours or ahead: a post is as old as its price by the chain's clock, never from its future, and never before our last one", async () => {
   for (const off of [-20, -1, 0, 1, 12, 60]) {
