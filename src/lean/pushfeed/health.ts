@@ -8,7 +8,7 @@ export interface MarketHealth {
   skips: Record<string, number>; consecutiveFailures: number;
 }
 export interface HealthDoc {
-  startedAt: string; at: string; pusher: string; keyIdx: number | null; dryRun: boolean; tickMs: number; ticks: number;
+  startedAt: string; at: string; pusher: string; keyIdx: number | null; dryRun: boolean; tickMs: number; /** PFP_HEARTBEAT_SEC, when set */ heartbeatSec?: number; ticks: number;
   payerLamports: number | null; payerLow: boolean; consecutiveTxFailures: number; txLanded: number; txFailed: number; /** the last error, and when that was: it stays when all is well again */ lastError: string; lastErrorAt: string | null;
   /** beats one after the other that could not read the chain, and when one last could */ consecutiveReadFailures: number; lastReadAt: string | null;
   /** seconds that the chain's clock is behind ours at the last read; negative = ahead; null = not read */ clockBehindSec: number | null;

@@ -47,7 +47,7 @@ export function postTime(atSec: number, behindSec: number, stored = 0n): bigint 
 
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
-  tickMs?: number; tickPhaseMs?: number; now?: () => number; /** the machine's clock, where `now` is another (`onward`) */ wall?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
+  tickMs?: number; tickPhaseMs?: number; /** a price that stands is posted again after so long, where that is sooner than its feed's own heartbeat says */ heartbeatSec?: number; now?: () => number; /** the machine's clock, where `now` is another (`onward`) */ wall?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
 }
@@ -80,7 +80,7 @@ export class PushFeedPusher {
   private bhFails = 0; private bhRetryAt = 0;
   constructor(private o: PusherOpts) {
     this.h = {
-      startedAt: new Date((o.wall ?? o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
+      startedAt: new Date((o.wall ?? o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ...(o.heartbeatSec !== undefined ? { heartbeatSec: o.heartbeatSec } : {}), ticks: 0,
       payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, prices: null, tokens: null,
       markets: Object.fromEntries(o.policies.map((p) => [p.policy.market, newMarketHealth(p.policy.market, p.policy.feed)])),
     };
@@ -231,7 +231,7 @@ export class PushFeedPusher {
       const half = (price * BigInt(Math.round(1e9 * ("high" in x ? (x.high - x.low) / 2 / x.px : 0)))) / 1_000_000_000n, cap = (price * set.params.confCapBps) / 10_000n, conf = half < cap ? half : cap, pubTime = postTime(x.at / 1000, this.behindSec, was);
       if (BigInt(Math.floor(this.now() / 1000 - this.behindSec)) - pubTime > set.params.maxAgeSecs - LANDING_SEC || (was !== undefined && pubTime < was)) { this.skip(p.market, "too_old", "the last price is too old for the program", res); continue; }
       m.lastValue = { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), atSec: nowSec };
-      const due = isDue(p, price, this.lastPost.get(p.market), nowSec);
+      const due = isDue({ moveBps: p.moveBps, heartbeatSec: Math.min(p.heartbeatSec, this.o.heartbeatSec ?? Infinity) }, price, this.lastPost.get(p.market), nowSec);
       if (!due.due) { res.notDue.push(p.market); m.lastReason = "not_due"; m.consecutiveFailures = 0; continue; }
       dueInfo.set(p.market, due.why);
       obsByMarket.set(p.market, { market: p.market, feed: p.feed, policyHash: lp.hashHex, unitExp: p.unitExp, sources: [{ kind: "pools", id: p.market, price: x.px, time: Math.floor(x.at / 1000), state: "fresh", used: true }], value: { price: price.toString(), conf: conf.toString(), pubTime: pubTime.toString(), policyTag: lp.tag } });

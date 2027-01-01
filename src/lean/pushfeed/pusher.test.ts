@@ -270,6 +270,7 @@ test("a 5 s beat: with a heartbeat of 4 s a price that stands is posted on every
     const r = rig({ prices: pricesOf(() => said(r.now.ms, 100.1, 0)), opts: opts as Partial<PusherOpts> }); await r.pusher.init();
     const got: number[] = []; for (let i = 0; i < 4; i++) { got.push((await r.pusher.tick()).sent); r.now.ms += 5_000; }
     assert.deepEqual(got, [...want], JSON.stringify(opts));
+    assert.equal((r.pusher.health as { heartbeatSec?: number }).heartbeatSec, (opts as { heartbeatSec?: number }).heartbeatSec); // in the health file only when set
   }
 });
 test("config: PFP_HEARTBEAT_SEC unset = each feed's own; set = a number in [1, 3600]", async () => {

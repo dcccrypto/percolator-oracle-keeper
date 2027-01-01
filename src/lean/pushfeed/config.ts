@@ -3,7 +3,7 @@ import { expectedGenesis } from "./endpoints.ts";
 
 export interface PfpConfig {
   live: boolean; once: boolean; /** the operator gives a robot that has no list one, from this file; then it exits */ list?: string; rpcUrls: string[]; genesis: string; keypairFile: string; programId: string; set: string; /** the three providers of the tokens' pools (../price/settings.ts) */ providersFile: string;
-  tickMs: number; tickPhaseMs?: number; healthFile?: string; archiveDir?: string; lutFile?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number;
+  tickMs: number; tickPhaseMs?: number; /** seconds; only ever shortens a feed's own heartbeat */ heartbeatSec?: number; healthFile?: string; archiveDir?: string; lutFile?: string; landWaitMs: number; rpcShare: number; lowBalanceSol: number;
   /** the feeds announced in the feed log are picked up while running. `relayProgram`: the stack of the rewritten Core (then PFP_ADAPTER_PROGRAM is not needed) */
   feedsEveryMs: number; feedsFile?: string; /** a second place for a copy of that file, once an hour */ feedsCopy?: string; adapterProgram: string; coreProgram: string; relayProgram?: string; /** with it: the public manifests, with commas, one for each exchange of the stack. Only their markets count (`ours.ts`) */ manifests?: string;
   /** at most so many tokens are served (else as many as the providers carry), these feeds always; the file says who is, for the create page */ maxTokens?: number; firstFeeds: string[]; publicFile?: string;
@@ -27,7 +27,7 @@ export function parseConfig(env: Env, argv: string[]): PfpConfig {
   return {
     live: argv.includes("--live"), once: argv.includes("--once"), ...(list ? { list } : {}), rpcUrls: [need(env, "PFP_RPC_URL"), ...(env.PFP_RPC_FALLBACKS ?? "").split(",").map((s) => s.trim()).filter(Boolean)], genesis: expectedGenesis(env.PFP_EXPECT_GENESIS),
     keypairFile: need(env, "PFP_KEYPAIR"), programId: need(env, "PFP_PROGRAM_ID"), set: need(env, "PFP_SET"), providersFile: need(env, "PFP_PROVIDERS"),
-    tickMs: numEnv(env, "PFP_TICK_MS", 10_000, 1_000, 60_000), ...(say(env, "PFP_TICK_PHASE_MS") ? { tickPhaseMs: numEnv(env, "PFP_TICK_PHASE_MS", 0, 0, 3_600_000) } : {}),
+    tickMs: numEnv(env, "PFP_TICK_MS", 10_000, 1_000, 60_000), ...(say(env, "PFP_TICK_PHASE_MS") ? { tickPhaseMs: numEnv(env, "PFP_TICK_PHASE_MS", 0, 0, 3_600_000) } : {}), ...(say(env, "PFP_HEARTBEAT_SEC") ? { heartbeatSec: numEnv(env, "PFP_HEARTBEAT_SEC", 0, 1, 3_600) } : {}),
     ...opt("healthFile", "PFP_HEALTH_FILE"), ...opt("archiveDir", "PFP_ARCHIVE_DIR"), ...opt("lutFile", "PFP_LUT_FILE"), landWaitMs: numEnv(env, "PFP_LAND_WAIT_MS", 5_000, 2_000, 120_000), rpcShare: numEnv(env, "PFP_RPC_SHARE", 0.3, 0.05, 1), lowBalanceSol: numEnv(env, "PFP_LOW_BALANCE_SOL", 0.5, 0, 1_000),
     feedsEveryMs: numEnv(env, "PFP_USER_FEEDS_MS", 3_000, 1_000, 600_000), ...opt("feedsFile", "PFP_USER_FEEDS_STATE"), ...opt("feedsCopy", "PFP_USER_FEEDS_COPY"), ...opt("relayProgram", "PFP_RELAY_PROGRAM"), ...(relayProgram ? { manifests: need(env, "PFP_MANIFEST") } : {}), adapterProgram: say(env, "PFP_ADAPTER_PROGRAM") ?? relayProgram ?? need(env, "PFP_ADAPTER_PROGRAM"), coreProgram: need(env, "PFP_CORE_PROGRAM"),
     ...(say(env, "PFP_MAX_TOKENS") ? { maxTokens: Math.floor(numEnv(env, "PFP_MAX_TOKENS", 0, 1, 200)) } : {}), firstFeeds: feedList(env), ...opt("publicFile", "PFP_PUBLIC_FILE"),
