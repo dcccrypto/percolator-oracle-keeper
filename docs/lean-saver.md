@@ -122,6 +122,8 @@ Who is closed before the mark has followed a jump gets that much less of it, or 
 | a payout on another market, on the mean | 45.1, 45.1 | 47.4, 47.2 |
 | the longest | 86, 86 | 87, 89 |
 
+**No helper of ours runs at less than 120 requests a minute** (`LEAN_RPC_PER_MIN`). The numbers for 60 say why: with owners, payouts and seats that ask without an end all at once 154 of 400 owners' closes were filled before they ran out, without the closes of ended pools 190; at 120 398 and 399.
+
 While somebody always waits each round ends with one such close, and that request moves the next round by half a second, at 60 by a second. The outsider sees the balance of the helper's key: 1 under 0.5 SOL, 2 under 0.1.
 
 **Two helpers**, each with its own key and node, on two machines (`ENDED_TWO`): the seats are closed as fast as by one. They choose the same seats, so both pay: 24 transactions for 80 seats instead of 12, 0.0047 SOL instead of 0.0035. Op 22 leaves out who is closed already, without an error and without a cost to him. When one is stopped in the middle, or sees the chain 35 slots late, the other goes on and nothing stands still. Payouts of fees can go out twice too, as before: the second is refused and costs one fee.
