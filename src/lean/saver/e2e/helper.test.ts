@@ -98,6 +98,13 @@ test("HELP_PAY_TURNS_OTHER fifty-five markets wait and the first node turns ever
   for (let i = 0; i < 55; i++) { const p = await s.market(`C${i}`, 20_000), creator = p.l.creator.publicKey; l.push(p); tokens(s, ata(s, creator), creator); earn(s, p, 1.5); }
   s.saver([s.node({ also }), s.node()], { perMin: 120, as: Helper }); const n = await s.run(1_500, () => l.every((p) => M(s, p).rewardAccrued === 0n)); c.diagnostic(`all paid after ${n}`); assert.equal(l.filter((p) => M(s, p).rewardAccrued > 0n).length, 0);
 });
+test("HELP_PAY_GONE twenty-five markets whose fees waited are gone since the last look at them: another market is paid as often as it earns", T, async (c) => {
+  const s = new Sim(7), { w } = s, l: Pool[] = []; for (let i = 0; i < 26; i++) l.push(await s.market(`C${i}`, 20_000)); const last = l[25]!, gone = l.slice(0, 25); for (const p of gone) earn(s, p, 1.5); tokens(s, ata(s, last.l.creator.publicKey), last.l.creator.publicKey); const seat = earn(s, last, 1.5);
+  // (their creators have no token account yet and less than five dollars wait: they are not paid)
+  const h = help(s, [{}], 120), paid = () => ran(s, "launcher:2"); await s.run(600, () => paid() === 1 && (h.is[0] as any).payRounds > 1); assert.equal(paid(), 1); assert.ok(gone.every((p) => M(s, p).rewardAccrued > 0n));
+  for (const p of gone) { tokens(s, ata(s, p.l.creator.publicKey), p.l.creator.publicKey); w.set(p.l.market, Buffer.alloc(0), SystemProgram.programId, 0); } assert.equal(w.get(gone[0]!.l.market), null);
+  const took: number[] = []; for (let k = 0; k < 4; k++) { for (let i = 0; M(s, last).rewardAccrued < 1_500_000n; i++) { assert.ok(i < 400); assert.ok(w.fill(seat, (i + k) % 2 === 1, 500n * U).ok); } took.push(await s.run(600, () => M(s, last).rewardAccrued === 0n)); assert.equal(M(s, last).rewardAccrued, 0n, `time ${k}`); } c.diagnostic(`paid after ${took.join(", ")} slots`);
+});
 test("HELP_FOUR the next Launcher: a config that gives a part of the fees to the pool", T, async (c) => {
   const s = new Sim(8, FOUR), { w } = s, p = await s.market("T0", 50_000); assert.equal(parseMarketRecord(w.get(p.l.record)!.data).liquidityBps, 4_800n); earn(s, p, 5.5); const all = M(s, p).rewardAccrued, had = w.P(p.lp).capital; help(s); await s.run(300, () => M(s, p).rewardAccrued === 0n); assert.equal(M(s, p).rewardAccrued, 0n); const got = w.P(p.lp).capital - had; c.diagnostic(`${got} of ${all} to the pool`); assert.ok(got * 10_000n >= all * 4_800n); fine(s);
 });
