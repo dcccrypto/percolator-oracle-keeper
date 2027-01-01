@@ -9,7 +9,7 @@ import { SOL_MINT, SOL_USD_LEG, USDC_MINT } from "../pushfeed/user-policy.ts";
 import type { PoolLeg } from "../pushfeed/policy.ts";
 import { BAND, evenLiquidity, More, one, Plan, PROGRAMS, says, type Curve, type MarketCfg, type Says, type Tick } from "./pools.ts";
 import { capOf } from "./room.ts";
-import { coin } from "./testkit.ts";
+import { CLOCK_KEY, clockAt, coin } from "./testkit.ts";
 import type { Account } from "./nodes.ts";
 
 type Raw = { address: string; owner: string; data: string };
@@ -18,7 +18,9 @@ interface Deep { dex: string; pool: string; account: string; vaults: [string, st
 const load = (n: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "__fixtures__", `${n}.json`), "utf8")), FIX = load("pools-user"), DEEP = load("pools-depth") as Record<string, Deep>;
 const NAMES = Object.keys(FIX).filter((k) => FIX[k].leg && FIX[k].leg.dex !== "meteora-dlmm"), fx = (n: string): Fx => FIX[n], acc = (r: Raw): Account => ({ owner: r.owner, data: Buffer.from(r.data, "base64") }), near = (a: number, b: number, by = 1e-9) => assert.ok(Math.abs(a / b - 1) <= by, `${a} is not ${b}`);
 type World = Map<string, Account | null>;
-const chain = (): World => new Map([...NAMES.flatMap((n) => [fx(n).account, fx(n).vaultA, fx(n).vaultB]), FIX.solUsdPool as Raw, FIX.pumpswapGlobal as Raw].map((r) => [r.address, acc(r)]));
+/** a time after every pool here began */
+const CLOCK = clockAt(1_798_782_432);
+const chain = (): World => new Map([...NAMES.flatMap((n) => [fx(n).account, fx(n).vaultA, fx(n).vaultB]), FIX.solUsdPool as Raw, FIX.pumpswapGlobal as Raw].map((r): [string, Account] => [r.address, acc(r)]).concat([[CLOCK_KEY, CLOCK]]));
 const market = (...pools: PoolLeg[]): MarketCfg => ({ id: "x", pools, quote: SOL_USD_LEG as unknown as PoolLeg, maxSpreadBps: 200, dexVol24hUsd: 0 });
 /** as the engine asks: what is missing is asked for once more, of the same moment */
 const ask = (m: MarketCfg, w: World, deep = false, plan = new Plan()): Says | undefined => { for (let i = 0; i < 4; i++) try { return says(m, new Map(plan.keys(m, deep).map((k) => [k, w.get(k) ?? null])), plan, deep); } catch (e) { if (!(e instanceof More)) throw e; } return undefined; };
@@ -41,7 +43,7 @@ test("PumpSwap: halted for all pools = nothing; the signed virtual reserve is pa
   const sol = Number(acc(fx(n).vaultB).data.readBigUInt64LE(64)), virtual = Number(BigInt.asIntN(128, acc(fx(n).account).data.readBigUInt64LE(245))); assert.ok(virtual !== 0); near(ask(m, changed(w, at, (d) => { d.fill(0, 245, 261); }))!.px! / px, sol / (sol + virtual)); assert.ok(ask(m, w, true)!.depth <= 2 * (sol / 1e9) * FIX.solUsd * 1.001);
 });
 test("CPMM: what is owed to the protocol, the fund and the creator is not the pool's; the fee is read from its settings", () => {
-  const F = load("pools"), pool = F.cpmm_jup_wsol as Raw, w: World = new Map([pool, F.cpmm_vault0, F.cpmm_vault1, FIX.solUsdPool].map((r: Raw) => [r.address, acc(r)])), d = acc(pool).data, pk = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(), solFirst = pk(168) === SOL_MINT, leg: PoolLeg = { dex: "raydium-cpmm", pool: pool.address, baseMint: pk(solFirst ? 200 : 168), quoteMint: SOL_MINT, baseDecimals: d[solFirst ? 332 : 331]!, quoteDecimals: 9 };
+  const F = load("pools"), pool = F.cpmm_jup_wsol as Raw, w: World = new Map([pool, F.cpmm_vault0, F.cpmm_vault1, FIX.solUsdPool].map((r: Raw) => [r.address, acc(r)]).concat([[CLOCK_KEY, CLOCK]]) as [string, Account][]), d = acc(pool).data, pk = (o: number) => new PublicKey(d.subarray(o, o + 32)).toBase58(), solFirst = pk(168) === SOL_MINT, leg: PoolLeg = { dex: "raydium-cpmm", pool: pool.address, baseMint: pk(solFirst ? 200 : 168), quoteMint: SOL_MINT, baseDecimals: d[solFirst ? 332 : 331]!, quoteDecimals: 9 };
   const px = ask(market(leg), w)!.px!, half = w.get(pk(72))!.data.readBigUInt64LE(64) / 2n; for (const o of [341, 357, 397]) near(ask(market(leg), changed(w, pool.address, (x) => { x.writeBigUInt64LE(x.readBigUInt64LE(o) + half, o); }))!.px! / px, solFirst ? 0.5 : 2, 0.01);
   assert.equal(ask(market(leg), w, true), undefined, "without the settings no depth"); const cfg = Buffer.alloc(236); cfg.writeBigUInt64LE(2_500n, 12); assert.equal(ask(market(leg), new Map(w).set(pk(8), { owner: PROGRAMS["raydium-cpmm"]!, data: cfg }), true)!.feeBp, 25);
 });
@@ -55,7 +57,7 @@ test("a DAMM v2 pool whose fee falls with time or with the price counts by the l
 /** a real pool with all its steps, asked for as a user's token is */
 const real = (n: string, change = (_: World) => {}) => {
   const r = DEEP[n]!, d = inflateSync(Buffer.from(r.account, "base64")), program = PROGRAMS[r.dex]!, o = { "raydium-clmm": [73, 105, 137, 169], "orca-whirlpool": [101, 181, 133, 213], "meteora-damm-v2": [168, 200, 232, 264] }[r.dex]!, pk = (x: number) => new PublicKey(d.subarray(x, x + 32)).toBase58(), [a, b, va, vb] = o.map(pk) as [string, string, string, string], quoteB = b === USDC_MINT || b === SOL_MINT, dec = (k: string) => (k === SOL_MINT ? 9 : 6);
-  const w: World = new Map<string, Account | null>([[r.pool, { owner: program, data: d }], [va, coin(a, BigInt(r.vaults[0]))], [vb, coin(b, BigInt(r.vaults[1]))], [SOL_USD_LEG.pool, acc(FIX.solUsdPool)], ...Object.entries(r.ticks).map(([k, x]) => [k, x ? { owner: program, data: inflateSync(Buffer.from(x, "base64")) } : null] as const)]);
+  const w: World = new Map<string, Account | null>([[r.pool, { owner: program, data: d }], [va, coin(a, BigInt(r.vaults[0]))], [vb, coin(b, BigInt(r.vaults[1]))], [SOL_USD_LEG.pool, acc(FIX.solUsdPool)], [CLOCK_KEY, CLOCK], ...Object.entries(r.ticks).map(([k, x]) => [k, x ? { owner: program, data: inflateSync(Buffer.from(x, "base64")) } : null] as const)]);
   if (r.dex === "raydium-clmm") { const c = Buffer.alloc(117); c.writeUInt32LE(2_500, 47); w.set(pk(9), { owner: program, data: c }); } change(w); const ray = r.dex === "raydium-clmm", leg: PoolLeg = { dex: r.dex as PoolLeg["dex"], pool: r.pool, baseMint: quoteB ? a : b, quoteMint: quoteB ? b : a, baseDecimals: ray ? d[quoteB ? 233 : 234]! : dec(quoteB ? a : b), quoteDecimals: ray ? d[quoteB ? 234 : 233]! : dec(quoteB ? b : a) };
   return { r, m: market(leg), w, leg, usd: leg.quoteMint === SOL_MINT ? FIX.solUsd as number : 1, quote: r.counted[quoteB ? 1 : 0]! / 10 ** dec(quoteB ? b : a) };
 };

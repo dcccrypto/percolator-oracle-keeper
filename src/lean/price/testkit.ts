@@ -7,6 +7,9 @@ import { PROGRAMS } from "./pools.ts";
 
 export type Made = Map<string, { owner: string; data: Buffer }>;
 const K = () => Keypair.generate().publicKey, of = (n: number, f: (d: Buffer) => void): Buffer => { const d = Buffer.alloc(n); f(d); return d; }, put = (d: Buffer, k: PublicKey | string, o: number) => { new PublicKey(k).toBuffer().copy(d, o); };
+/** the chain's clock, as a node gives it: the slot and the time of the state */
+export const CLOCK_KEY = "SysvarC1ock11111111111111111111111111111111";
+export const clockAt = (unix: number | bigint, slot: number | bigint = 1) => ({ owner: "Sysvar1111111111111111111111111111111111111", data: of(40, (d) => { d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(BigInt(unix), 32); }) });
 export const SOL_USD = 200, TOKENS = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const coin = (mint: PublicKey | string, n: bigint) => ({ owner: TOKENS, data: of(165, (d) => { put(d, mint, 0); d.writeBigUInt64LE(n, 64); }) });
 /** tokens of 6 decimals at `usd`, each in a PumpSwap pool with 1,000 SOL (SOL_USD each); `move` sets the price again, for one provider alone in the copy of the accounts that it has */
