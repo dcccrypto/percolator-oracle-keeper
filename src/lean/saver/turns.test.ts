@@ -206,3 +206,9 @@ test("further accounts that are refused with -32603 in a split are not waited fo
   for (const x of await further(w.h.o.payer.publicKey, spoilt.creator)) if (x.at.toBase58() !== usual(spoilt.creator)) w.far.refuse.add(x.at.toBase58());
   const { sent } = await w.round(); assert.equal(sent.size, 23); assert.equal(w.waited(), 1);
 });
+test("a market that never had a place, and 25 that were paid long ago come back with more fees in every round: it has its place within two rounds", async () => {
+  const w = await world(101), [quiet, ...old] = w.l; for (const m of old) m.fees = 2n * D; for (let r = 0; r < 4; r++) await w.round(); assert.ok(old.every((m) => !m.fees)); await w.round();
+  quiet.fees = 2n * D;
+  for (let r = 0; r < 2; r++) { for (const m of old.slice(r * 25, (r + 1) * 25)) m.fees = 9n * D; await w.round(); }
+  assert.equal(quiet.fees, 0n);
+});
