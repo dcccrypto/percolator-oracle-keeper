@@ -94,13 +94,24 @@ The creator of a locked pool gives a public notice, and 7 days later the pool en
 - Losses are booked (`refresh`) until they pay the gains of those who have left the pool, as without the closes, so a gain can be paid as soon (`ENDED_GAIN`, also when no op 22 ever lands). Who leaves while the closes run can mostly be paid at once; in the worst case measured, after 80 slots of them, 60 slots later instead of 1: until the next round books more. For the gains that still stand on seats about to be closed nothing is booked: their closes do it. These bookings have their places before the closes, so after a jump of the price the closes take longer.
 - Afterwards units that are worth no contract are cleared, and the last fees are paid from 1 cent on once nobody holds anything (`HELPER_ENDED`, `ENDED_REST`; a creator without a token account still needs $5).
 
-**How fast:** 300 seats in 295 or 296 slots (71 s) at 120 requests a minute, whether the price stands or jumps by 20 %; 334 and 359 slots when the chain takes nothing under a fee of 20,000 and 300,000 millionths of a lamport for each unit. At 60 requests a minute 766 to 1,125 slots (three to four and a half minutes). Who is closed before the mark has followed a jump gets that much less of it, or loses that much less; nobody can open any more, so nobody can use it. **What it takes from the saver:** nothing that we could measure, with one key and one node (`ENDED_BESIDE`).
+**How fast** (300 seats, one key and one node for saver and helper, three seeds): at 120 requests a minute 296 slots (71 s) while the price stands, 371 (89 s) when it jumps by 20 %, 331 to 361 when the chain takes nothing under a fee of 20,000 or 300,000 millionths of a lamport for each unit. At 60 requests a minute 753 to 1,037 slots (three to four minutes). While somebody else waits for the helper the closes take longer: 619 to 625 slots (150 s) beside owners who ask for closes, 643 to 708 (170 s) beside new markets; at 60 a minute 1,029 to 1,344 (up to five and a half minutes). Who is closed before the mark has followed a jump gets that much less of it, or loses that much less; nobody can open any more, so nobody can use it. **What it takes from the saver:** nothing that we could measure, with one key and one node (`ENDED_BESIDE`).
 
-**What it takes from owners who ask for a close** on another market (op 16) while 300 such seats are closed: at 120 requests a minute the middle one waits 32 to 34 slots instead of 28 to 32, the longest 40 to 46 instead of 38 to 39; at 60 the middle one 46 to 53 instead of 36 to 43, the longest 77 to 132 instead of 65 to 130 (three seeds with 20 owners each). While somebody always waits each round ends with one such close, and that request moves the next round by half a second, at 60 by a second. The closes themselves take longer meanwhile. The outsider sees the balance of the helper's key: 1 under 0.5 SOL, 2 under 0.1.
+**What it takes from others who wait for the helper** while 300 such seats are closed, without the closes and with them:
+
+| who waits, slots | 120 requests a minute | 60 |
+|---|---|---|
+| an owner's close on another market (op 16), the middle one | 28 to 32, 28 to 33 | 36 to 43, 45 to 50 |
+| the longest | 38 to 39, 40 to 46 | 65 to 130, 67 to 132 |
+| ran out after 150 slots, of 57 | none, none | none, 2 |
+| a new market's first price, on the mean | 12 to 20, 13 to 24 | 19 to 25, 26 to 35 |
+| the longest | 15 to 31, 22 to 37 | 26 to 42, 41 to 61 |
+| a payout on another market, on the mean | 38 to 48, 38 to 48 | 41 to 50, 40 to 50 |
+
+While somebody always waits each round ends with one such close, and that request moves the next round by half a second, at 60 by a second. The outsider sees the balance of the helper's key: 1 under 0.5 SOL, 2 under 0.1.
 
 **Two helpers**, each with its own key and node, on two machines (`ENDED_TWO`): the seats are closed as fast as by one. They choose the same seats, so both pay: 24 transactions for 80 seats instead of 12, 0.0047 SOL instead of 0.0035. Op 22 leaves out who is closed already, without an error and without a cost to him. When one is stopped in the middle, or sees the chain 35 slots late, the other goes on and nothing stands still. Payouts of fees can go out twice too, as before: the second is refused and costs one fee.
 
-**The outsider** says 1 when a seat is still open five minutes after that day is over, 2 after an hour, while the market is active and the program is the one that closes them (`ENDED_TOLD`). When its node does not show which program is live: 1 (`ENDED_TOLD_TODAY`).
+**The outsider** says 1 when a seat is still open five minutes after that day is over, 2 after an hour, while the market is active and the program is the one that closes them (`ENDED_TOLD`). In a halt, a pause or without a young price nobody can close them: then it stays a 1, so it hides no 2 of another market (`ENDED_TOLD_HALT`). When its node does not show which program is live: 1 (`ENDED_TOLD_TODAY`).
 
 ## How many seats
 A seat that is calm costs nothing: its owner alone can change it, and the list shows that. What takes requests is closing. Seats that get under their line **together** are closed within 75 slots (240 ms each) by one worker up to these numbers (`CROWD_FALLS`; seven fit into one transaction):

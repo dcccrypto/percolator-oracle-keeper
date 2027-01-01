@@ -8,14 +8,14 @@
  *   0  every market was read by one of the nodes within the last minute, and nobody saw anything wrong
  *   2  somebody has to come now: something is unseen; or a pool is past its stop, somebody is broke or under his maintenance margin, or a mark stands far from a young price, for longer than a saver needs.
  *      It is the time in which it was so, in sum: when it is well in between, that takes off as much as it lasted. What a stranger can do (pay something in, crank now and then, mark a seat, close a small one) does not start it again
- *      Or a seat of a pool is still open an hour after the time from which every seat of it can be closed (ended.ts), by the chain's clock, while its market is active; five minutes after that: 1. Only while its node shows the program that closes them; while it does not show which one is live: 1
+ *      Or a seat of a pool is still open an hour after the time from which every seat of it can be closed (ended.ts), by the chain's clock, while its market is active and a price is there; five minutes after that, or without a price: 1. Only while its node shows the program that closes them; while it does not show which one is live: 1
  *   1  one of the nodes shows nothing, prices are old, a key runs out of SOL, or somebody takes money out of a loss buffer (drains.ts)
  * One runs on each machine that has a saver (docs/lean-saver.md). Its file has the form of the keepers' health files, so the watch on the Mac reads it as one of them; that one also says when the file gets old.
  */
 import type { PublicKey } from "@solana/web3.js";
 import { isOpen, mkt, type Pfl } from "../rewrite/core.js";
 import { STATUS, math, sideOfMarket, unsettledPnl } from "../rewrite/vendor/core2/index.js";
-import { lossBook, markWaits, sideOver } from "../rewrite/vendor/companions/orders.js";
+import { PUSH_LIFE, lossBook, markWaits, sideOver } from "../rewrite/vendor/companions/orders.js";
 import { Drains } from "./drains.js";
 import { Rule, lastFor } from "./ended.js";
 import { KEYS, Reader, against } from "./reader.js";
@@ -74,8 +74,8 @@ export class Outsider extends Reader {
     const active = m.status === STATUS.ACTIVE; if (!active && m.status !== STATUS.WINDDOWN) return; const slot = BigInt(at), leg = (p: Pfl) => p.legs.find((l) => mkt(l) === m.key && isOpen(l)), size = (p: Pfl) => { const l = leg(p); return l ? math.worth(sideOfMarket(m, l.side), l.rawBasis) * (l.side === 1 ? 1n : -1n) : 0n; }, late = (what: string, id: string, as: string | bigint, most: number, say: (n: number) => string) => { const n = this.stands(`${what}/${id}`, m.key, as, now, at); if (n >= most) bad.push(say(n)); };
     const own = lp ? leg(lp) : undefined, had = lp ? lp.capital + lp.totalLockedMm : 0n, gain = own ? own.posPnl + unsettledPnl(m, own) : 0n, x = { ...m, mark: m.markPrice, slot, equity: gain < 0n ? (had + gain > 0n ? had + gain : 0n) : had, owed: gain > 0n ? gain : 0n, position: lp ? size(lp) : 0n }, wins = seats.filter((s) => size(s.p) * x.position < 0n), money = x.equity + x.owed;
     const past = active && wins.length > 0 && !!lossBook(cfg, x)?.closeWinners;
-    // (by the chain's clock, so a restart of ours does not begin it anew. Units that are worth no contract are for the helper to clear)
-    const ended = active ? lastFor(cfg, this.unix) ?? 0 : 0, open = ended >= LAST_WARN && (this.rule.on || !this.rule.known) ? seats.filter((s) => size(s.p) !== 0n).length : 0; if (open) { const is = `${open} seat(s) of ${name} are open ${Math.floor(ended / 60)} minutes after every seat of its pool can be closed`; if (!this.rule.on) warn.push(`${is}, and the node does not show which RiskController is live`); else (ended >= LAST_BAD ? bad : warn).push(`${is}: look whether the helper runs, whether a young price comes (a halted relay, a paused feed), and whether the pool has the money to take them over`); }
+    // (a 2 only while there is a price at which they can be closed: in a halt or a pause nobody can, and a 2 that nobody can end would hide the next one. By the chain's clock, so a restart of ours does not begin it anew. Units that are worth no contract are for the helper to clear)
+    const ended = active ? lastFor(cfg, this.unix) ?? 0 : 0, open = ended >= LAST_WARN && (this.rule.on || !this.rule.known) ? seats.filter((s) => size(s.p) !== 0n).length : 0; if (open) { const is = `${open} seat(s) of ${name} are open ${Math.floor(ended / 60)} minutes after every seat of its pool can be closed`; if (!this.rule.on) warn.push(`${is}, and the node does not show which RiskController is live`); else (ended >= LAST_BAD && feed && feed.age <= PUSH_LIFE ? bad : warn).push(`${is}: look whether the helper runs, whether a young price comes (a halted relay, a paused feed), and whether the pool has the money to take them over`); }
     const gap = active && feed && m.markPrice > 0n ? Number(((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice) : 0;
     // (at the stop of the pool the program keeps the mark where it is until the winners are out: then "stop" and "long" below say whether that goes on)
     if (gap >= 100 && !(past && markWaits(cfg, x) === (feed!.target > m.markPrice ? "up" : "down"))) { const n = this.lags(`mark/${m.key}`, m.key, m.markPrice, !!feed!.still, now, at); if (n >= TOLD.mark) bad.push(`the mark of ${name} stands ${(gap / 100).toFixed(1)} % from its price, ${n} slots behind`); }
