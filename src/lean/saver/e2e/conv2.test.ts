@@ -39,7 +39,7 @@ function takes(s: Sim, p: Pool): number | string | null {
 const crowd = (s: Sim, p: Pool, n: number, usd = (i: number) => 20 + 37 * i) => Array.from({ length: n }, (_, i) => s.sit(p, usd(i), i % 3 !== 2, 5_000));
 
 
-/** the same saver without the queue rule */ class NoVain extends Saver { protected override wants(l: any) { const o = super.wants(l); for (const j of o) delete (j as any).vain; return o; } }
+/** the same saver without the queue rule */ class NoVain extends Saver { protected override wants(l: any) { const o = super.wants(l); for (const j of o) delete (j as any).after; return o; } }
 /** never learns which program is live */ class Blind extends Saver { constructor(o: any) { super(o); (this as any).learnRule = async () => { (this as any).rule ??= true; }; } }
 for (const loses of [0.5, 0.8]) for (const cls of ["head", "novain"]) test(`CONV_LOSS ${loses} ${cls}`, T, async (c) => {
   const s = new Sim(31, LAST); const p = await locked(s, "T0", 200_000), l = crowd(s, p, 200, (i) => 20 + (i % 7)); says(s, p); await s.run(60); await later(s, 8.02); s.price(p, 1);
