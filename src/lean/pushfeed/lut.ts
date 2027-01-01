@@ -4,7 +4,7 @@
  */
 import { errText, Said } from "./log.ts";
 import * as fs from "node:fs";
-import { AddressLookupTableAccount, AddressLookupTableProgram, Keypair, PublicKey, type Commitment, type TransactionInstruction } from "@solana/web3.js";
+import { AddressLookupTableAccount, AddressLookupTableProgram, PublicKey, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 
 export const LUT_EXTEND_CHUNK = 20;
 /** a lookup table holds at most 256 addresses and never forgets one */
@@ -30,7 +30,7 @@ export interface LutConn {
   getSlot(c?: Commitment): Promise<number>;
   getAddressLookupTable(a: PublicKey, o?: { commitment?: Commitment }): Promise<{ value: AddressLookupTableAccount | null }>;
 }
-export interface EnsureLutOpts { conn: LutConn; payer: Keypair; want: PublicKey[]; file: string; live: boolean; log: (l: string) => void; send: (ixs: TransactionInstruction[]) => Promise<void>; sleep?: (ms: number) => Promise<void>; /** throw, instead of creating another table, when the saved one cannot be read */ keepOnReadError?: boolean }
+export interface EnsureLutOpts { conn: LutConn; payer: { publicKey: PublicKey }; want: PublicKey[]; file: string; live: boolean; log: (l: string) => void; send: (ixs: TransactionInstruction[]) => Promise<void>; sleep?: (ms: number) => Promise<void>; /** throw, instead of creating another table, when the saved one cannot be read */ keepOnReadError?: boolean }
 
 /** Returns the usable table (every wanted address present and active), or null (dry-run without a complete table; the pusher then falls back to legacy transactions). */
 export async function ensureLut(o: EnsureLutOpts): Promise<AddressLookupTableAccount | null> {

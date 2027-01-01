@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
 import { DEVNET_GENESIS, EndpointRing, MAINNET_GENESIS, expectedGenesis, type PusherConn } from "./endpoints.ts";
-import { parseConfig } from "./config.ts";
+import { KMS_WAIT, parseConfig } from "./config.ts";
+import { LANDING_SEC } from "./pusher.ts";
 import { chunk, ensureLut, LUT_EXTEND_CHUNK, lutMissing, lutPlan } from "./lut.ts";
 import { errText, pfp, Said } from "./log.ts";
 import { clockAccount, feedAccount, manifestOf, setAccount, PROG, SET } from "./testkit.ts";
@@ -66,6 +68,8 @@ test("config: what is required, flags, mainnet genesis refused, limits", () => {
   assert.throws(() => parseConfig({ ...base, PFP_EXPECT_GENESIS: MAINNET_GENESIS }, []), /mainnet/); assert.throws(() => parseConfig({ ...base, PFP_TICK_MS: "10" }, []), /PFP_TICK_MS/);
   assert.deepEqual([c.maxTokens, c.firstFeeds, c.publicFile], [undefined, [], undefined]); const [a, b] = [SET.toBase58(), Keypair.generate().publicKey.toBase58()], d = parseConfig({ ...base, PFP_MAX_TOKENS: "28", PFP_FIRST_FEEDS: `${a}, ${b}\n${a}`, PFP_PUBLIC_FILE: "/t.json" }, []); assert.deepEqual([d.maxTokens, d.firstFeeds, d.publicFile], [28, [a, b], "/t.json"]);
   for (const x of ["0", "201", "many"]) assert.throws(() => parseConfig({ ...base, PFP_MAX_TOKENS: x }, []), /PFP_MAX_TOKENS/); assert.throws(() => parseConfig({ ...base, PFP_FIRST_FEEDS: "PENGU" }, []), /PFP_FIRST_FEEDS/);
+  { const { PFP_KEYPAIR: _, ...rest } = base, k = { ...rest, PFP_KMS_KEY_ID: "alias/p", PFP_KMS_REGION: "eu-west-1", PFP_KMS_ADDRESS: "A" }, got = parseConfig(k, []); assert.deepEqual([got.kms, got.keypairFile, c.kms, c.keypairFile], [{ keyId: "alias/p", region: "eu-west-1", address: "A" }, undefined, undefined, "/k.json"]);
+    assert.throws(() => parseConfig(rest, []), /PFP_KEYPAIR is required/); assert.throws(() => parseConfig({ ...k, PFP_KEYPAIR: "/k.json" }, []), /not both/); for (const n of ["PFP_KMS_REGION", "PFP_KMS_ADDRESS"]) assert.throws(() => parseConfig({ ...k, [n]: "" }, []), new RegExp(`${n} is required`)); }
   const l = parseConfig({ ...base, PFP_USER_FEEDS_COPY: "/c.json" }, ["--list", "/l.json"]); assert.deepEqual([l.list, l.feedsCopy, l.live, c.list, c.feedsCopy], ["/l.json", "/c.json", false, undefined, undefined]); for (const a of [["--list"], ["--live", "--list", "/l.json"], ["--list", "/l.json", "--live"]]) assert.throws(() => parseConfig(base, a), /stands alone/);
 });
 test("of somebody else's error only a number is told, or node's own word for a connection that failed", () => {
@@ -197,6 +201,14 @@ test("entry: the robot asks the node for the transaction of a wake in version 1"
   const state = f.env("").PFP_USER_FEEDS_STATE, d = JSON.parse(fs.readFileSync(state, "utf8")); fs.writeFileSync(state, JSON.stringify({ ...d, feeds: [{ ...d.feeds[0], createdAt: now - 2 * AWAKE_SEC }], wakes: [{ feed: d.feeds[0].event.f, sig: "1".repeat(64), at: now }] }));
   const rpc = fakeRpc(DEVNET_GENESIS, f.accounts, (q) => { if (q.method === "getTransaction") asked.push(q.params[1]?.maxSupportedTransactionVersion); }), url = await rpc.listen();
   try { const r = await runEntry(f.env(url), ["--once"]); assert.ok(asked.length && asked.every((v) => v === 1), `${asked} ${r.out}`); } finally { rpc.server.close(); f.close(); }
+});
+test("a signature of KMS is given up before its price is too old to land", () => assert.ok(KMS_WAIT.ms * KMS_WAIT.tries < Number(LANDING_SEC) * 1_000));
+test("entry with a key in KMS: the stand-in's key is looked at, signs once, and the robot does its beat; with another address in the settings it does not start", async () => {
+  const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen(), key = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), f.kp.secretKey.subarray(0, 32)]), format: "der", type: "pkcs8" }); let asked = 0;
+  const srv = http.createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)); q.on("end", () => { asked++; const x = JSON.parse(b); r.end(JSON.stringify(x.Message ? { Signature: sign(null, Buffer.from(x.Message, "base64"), key).toString("base64") } : { PublicKey: createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64"), KeySpec: "ECC_NIST_EDWARDS25519", KeyUsage: "SIGN_VERIFY" })); }); }); await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const { PFP_KEYPAIR: _, ...rest } = f.env(url), env = { ...rest, PFP_KMS_KEY_ID: "alias/p", PFP_KMS_REGION: "r", PFP_KMS_ADDRESS: f.kp.publicKey.toBase58(), PFP_KMS_ENDPOINT: `http://127.0.0.1:${(srv.address() as any).port}` };
+  try { const [r, w] = await Promise.all([runEntry(env, ["--once"]), runEntry({ ...env, PFP_KMS_ADDRESS: SET.toBase58() }, ["--once"])]); assert.equal(r.code, 0, r.out); assert.match(r.out, /PFP DRYRUN/); assert.notEqual(w.code, 0); assert.match(w.out, /refusing to start: signer: KMS: the key's address is/); assert.equal(asked, 3); }
+  finally { srv.close(); rpc.server.close(); f.close(); }
 });
 test("entry dry-run (no --live): reads, prints PFP DRYRUN with the value, writes health, sends NOTHING (no sendTransaction call), creates no files besides health", async () => {
   const f = await entryFixture(), rpc = fakeRpc(DEVNET_GENESIS, f.accounts), url = await rpc.listen();

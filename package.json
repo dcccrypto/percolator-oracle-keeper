@@ -21,6 +21,7 @@
     "rotate-logs": "bash scripts/rotate-keeper-logs.sh"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "3.1196.0",
     "@percolatorct/sdk": "github:dcccrypto/percolator-sdk#d13e1a484449554a667fb7f6376de858f1367a4d",
     "@solana/spl-token": "0.4.14",
     "@solana/web3.js": "1.99.0",
