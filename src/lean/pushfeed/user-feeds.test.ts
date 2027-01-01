@@ -717,6 +717,14 @@ test("a wake that could not be read and then fails in another way is back at its
   assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
 });
 
+test("a wake that has rested is asked for again while two new ones that cannot be read come before every round", async () => {
+  const s = await faulty(), mine = s.wake(); s.fails.set(mine, "struct"); await s.round(); await s.round();
+  const crowd = () => { s.many(20); for (const sig of s.many(2)) s.fails.set(sig, "struct"); };
+  crowd(); await s.round(); s.fails.delete(mine); s.clock.sec += 30;
+  crowd(); const got = await s.round();
+  assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
+});
+
 test("wakes that could not be read and then are not served do not keep another from the kept reads", async () => {
   const s = await faulty(), gone = s.many(2); for (const sig of gone) s.fails.set(sig, "struct");
   await s.round(); for (const sig of gone) s.fails.set(sig, "none");
