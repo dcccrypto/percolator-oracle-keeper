@@ -704,10 +704,17 @@ test("a wake whose answer could not be read once is asked for in the next round,
   assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
 });
 
-test("the two reads for wakes that could not be read come after the newest and the oldest of the others", async () => {
-  const s = await faulty(), bad = s.many(2); for (const sig of bad) s.fails.set(sig, "struct");
+test("the wakes of a round are asked for newest and oldest in turn, those that could not be read among them at their age", async () => {
+  const s = await faulty(), old = s.many(2); for (const sig of old) s.fails.set(sig, "struct");
   await s.round(); const more = s.many(30), got = await s.round();
-  assert.deepEqual(got.slice(0, 4), [more[29], more[0], ...got.slice(2, 4)]); assert.deepEqual(got.slice(2, 4).sort(), [...bad].sort()); assert.equal(got.length, 20);
+  assert.equal(got.length, 20); assert.deepEqual(got.slice(0, 4), [more[29], old[0], more[28], old[1]]);
+});
+
+test("the oldest wake, unreadable twice, is still read at its age while a newer one fails every time", async () => {
+  const s = await faulty(), mine = s.wake(), broken = s.stranger(); s.fails.set(mine, "struct"); s.fails.set(broken, "other");
+  s.many(1); await s.round(); s.many(1); await s.round();
+  s.fails.delete(mine); s.clock.sec += 30; s.many(1); const got = await s.round();
+  assert.deepEqual(feeds(s.uf), [s.e.f], `asked ${got.length}`);
 });
 
 test("a wake that could not be read and then fails in another way is back at its own place", async () => {
