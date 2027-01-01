@@ -615,6 +615,41 @@ test("any other failure ends the round at its first read and keeps the wakes, fo
   s.chain.down.clear(); await s.uf.poll(); assert.deepEqual(feeds(s.uf), [s.e.f]);
 });
 
+/** web3.js itself in front of a made-up node: for a signature in `odd` the answer has no `computeUnitLimit` at all, which web3.js 1.99.0 refuses when it reads it */
+function real(s: Awaited<ReturnType<typeof asleep>>, odd: Set<string>) {
+  const seen: string[] = [], k = () => Keypair.generate().publicKey.toBase58(), mine = new Set<string>();
+  const node = new Connection("http://node.invalid", { fetch: (async (_: unknown, init: { body: string }) => {
+    const j = JSON.parse(init.body), [sig] = j.params; seen.push(sig);
+    const transactionConfig = odd.has(sig) ? {} : { computeUnitLimit: null, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null };
+    const result = { slot: 9, blockTime: T0, version: 1, meta: { err: null, fee: 5_000, preBalances: [], postBalances: [] }, transaction: { signatures: [sig], message: { accountKeys: [mine.has(sig) ? ADMIN.toBase58() : k(), k()], header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 1 }, instructions: [], recentBlockhash: k(), transactionConfig } } };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: j.id, result }), { headers: { "content-type": "application/json" } });
+  }) as never });
+  s.chain.getTransaction = ((sig: string, o: { commitment: "confirmed"; maxSupportedTransactionVersion: number }) => node.getTransaction(sig, o)) as never;
+  return { seen, admins: () => { const sig = s.wake(); mine.add(sig); return sig; } };
+}
+
+test("with web3.js itself: an answer that it cannot read is about that one transaction, and the others are looked at in the same poll", async () => {
+  const s = await asleep(), odd = new Set<string>(), node = real(s, odd), mine = node.admins(), bad = s.stranger(); odd.add(bad);
+  await s.uf.poll(); assert.deepEqual(node.seen, [bad, mine], s.logs.join()); assert.deepEqual(feeds(s.uf), [s.e.f], s.logs.join());
+  assert.equal(s.logs.filter((l) => l.includes("stage=feedwake")).length, 1);
+});
+
+test("with web3.js itself: however many answers cannot be read, the root admin's wake is reached", async () => {
+  const s = await asleep(), odd = new Set<string>(), node = real(s, odd);
+  for (let i = 0; i < 60; i++) odd.add(s.stranger()); node.admins(); for (let i = 0; i < 60; i++) odd.add(s.stranger());
+  let polls = 0; while (!feeds(s.uf).length && polls < 12) { polls++; await s.uf.poll(); }
+  assert.deepEqual(feeds(s.uf), [s.e.f], `${node.seen.length} reads`); assert.ok(polls <= 8, `${polls}`);
+});
+
+test("an answer that could not be read is asked for again, and one that failed in another way does not come first the next time", async () => {
+  const s = await asleep(), odd = new Set<string>(), node = real(s, odd), mine = node.admins(); odd.add(mine);
+  await s.uf.poll(); await s.uf.poll(); assert.deepEqual(node.seen, [mine, mine]); assert.deepEqual(feeds(s.uf), []);
+  odd.clear(); await s.uf.poll(); assert.deepEqual(feeds(s.uf), [s.e.f], "nothing was let go");
+  const t = await asleep(), good = t.wake(), broken = t.stranger(), seen: string[] = [], tx = t.chain.getTransaction.bind(t.chain);
+  t.chain.getTransaction = (async (sig: string, o: never) => { seen.push(sig); if (sig === broken) throw new Error("Non-base58 character"); return tx(sig, o); }) as never;
+  await t.uf.poll(); assert.deepEqual(seen, [broken]); await t.uf.poll(); assert.deepEqual(seen.slice(1, 2), [good]); assert.deepEqual(feeds(t.uf), [t.e.f]);
+});
+
 test("with web3.js itself: the node's error for a newer version lets that one go, and a version 1 transaction is read with its signers", async () => {
   const s = await asleep(), mine = s.wake(), high = s.stranger(), seen: string[] = [], k = () => Keypair.generate().publicKey.toBase58();
   const node = new Connection("http://node.invalid", { fetch: (async (_: unknown, init: { body: string }) => {
