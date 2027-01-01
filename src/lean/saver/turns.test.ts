@@ -11,7 +11,7 @@ import { further } from "./payto.js";
 const D = 1_000_000n, key = () => Keypair.generate().publicKey, mint = key(), owner = key(), cfg = key(), stranger = key(), usual = (of: PublicKey) => getAssociatedTokenAddressSync(mint, of, true).toBase58();
 const account = (of: PublicKey) => { const d = Buffer.alloc(165); mint.toBuffer().copy(d, 0); of.toBuffer().copy(d, 32); d[108] = 1; return { data: d, owner: TOKEN_PROGRAM_ID }; };
 const cfgData = Buffer.alloc(LAUNCHER_CFG_SIZE); cfgData.writeUInt32LE(0x46434c50, 0); mint.toBuffer().copy(cfgData, 72); owner.toBuffer().copy(cfgData, 104);
-interface Market { k: string; creator: PublicKey; fees: bigint; /** false: the creator has handed on every account that could take fees */ takes: boolean; /** the program turns its payout down */ no?: boolean; /** it was closed after the helper's last look at it */ closed?: boolean }
+interface Market { k: string; creator: PublicKey; fees: bigint; /** false: the creator has handed on every account that could take fees */ takes: boolean; /** the program turns its payout down */ no?: boolean; /** it was closed after the helper's last look at it */ closed?: boolean; /** the creator has no token account */ bare?: boolean }
 
 /** `n` markets and a helper with `nodes` nodes. Those in `down` turn every payout down; through the others each lands at once */
 async function world(n: number, nodes = 1, down: readonly number[] = [], /** so many of the markets have one creator, who has handed on the usual account; a further one is not made yet */ one = 0) {
@@ -21,7 +21,7 @@ async function world(n: number, nodes = 1, down: readonly number[] = [], /** so 
   for (const m of same) m.creator = same[0].creator; const gone = one ? usual(same[0].creator) : "";
   for (const m of l) { h.records.set(m.k, { key: key(), cfg, market: new PublicKey(m.k), creator: m.creator, liquidityBps: 0n }); h.places.set(m.k, { cfg: key(), lp: key() }); for (const a of [usual(m.creator), ...(await further(payer.publicKey, m.creator)).map((x) => x.at.toBase58())]) whose.set(a, m); }
   const far = { places: 1_000, /** the launcher's config is left out of the answers */ noCfg: false, /** the so-manyth request of a round is answered by nobody */ dead: 0, /** accounts that the node refuses: a request that holds one throws, with `code` (-32602 or -32603) */ refuse: new Set<string>(), code: -32602, /** the last error of the four seconds, when it is another one */ last: "", /** so many ms go by until a refusal is there */ slow: 0, /** what the request asked for that nobody answered */ died: [] as string[] };
-  let asked = 0, waited = 0; h.get = async (keys: PublicKey[], _good: unknown, no?: (e: unknown) => boolean) => { if (++asked === far.dead) { far.died = keys.map((p) => p.toBase58()); throw new Error("no answer"); } if (keys.some((p) => far.refuse.has(p.toBase58()))) { ms += far.slow; const e = Object.assign(new Error(far.code === -32602 ? "Invalid param: not supported" : "Internal error"), { code: far.code }); /* (as Reader.get: what `no` takes for a refusal ends the request, anything else is asked again for four seconds, and then the last error counts) */ if (far.code === -32603 && !no?.(e)) { waited++; if (far.last) throw new Error(far.last); } throw e; } return { slot, unix: 0n, of: new Map(keys.map((p) => { const a = p.toBase58(), m = whose.get(a); return [a, a === cfg.toBase58() ? (far.noCfg ? null : { data: cfgData, owner: pins.launcher }) : a === gone ? account(stranger) : m && same.includes(m) ? (made.has(a) ? account(m.creator) : null) : m ? account(m.takes ? m.creator : stranger) : null]; })) }; };
+  let asked = 0, waited = 0; h.get = async (keys: PublicKey[], _good: unknown, no?: (e: unknown) => boolean) => { if (++asked === far.dead) { far.died = keys.map((p) => p.toBase58()); throw new Error("no answer"); } if (keys.some((p) => far.refuse.has(p.toBase58()))) { ms += far.slow; const e = Object.assign(new Error(far.code === -32602 ? "Invalid param: not supported" : "Internal error"), { code: far.code }); /* (as Reader.get: what `no` takes for a refusal ends the request, anything else is asked again for four seconds, and then the last error counts) */ if (far.code === -32603 && !no?.(e)) { waited++; if (far.last) throw new Error(far.last); } throw e; } return { slot, unix: 0n, of: new Map(keys.map((p) => { const a = p.toBase58(), m = whose.get(a); return [a, a === cfg.toBase58() ? (far.noCfg ? null : { data: cfgData, owner: pins.launcher }) : a === gone ? account(stranger) : m && same.includes(m) ? (made.has(a) ? account(m.creator) : null) : m && !m.bare ? account(m.takes ? m.creator : stranger) : null]; })) }; };
   const fire = h.fire.bind(h); h.fire = (x: any[][]) => { load = x.flat().map((j) => j.market); return fire(x); }; h.wants = () => h.pays; h.made = () => [];
   h.hand = async (_: unknown, _fee: number, _units: number, tries: number) => { sent.push(...load); if (down.includes(tries % nodes) || load.some((k) => by.get(k)!.no || by.get(k)!.closed)) return { ok: false, refused: true, index: -1, code: 908, why: "no", logs: [] }; for (const k of load) { const m = by.get(k)!; m.fees = 0n; if (same.includes(m)) made.add((await further(payer.publicKey, m.creator))[0].at.toBase58()); } return { ok: true, sig: "s" }; };
   /** one round: the markets that had a place in it, and how many requests it made */
@@ -150,4 +150,59 @@ test("a market that is refused alone goes behind the others, and one whose fees 
 test("a remembered market that gets no answer is not asked first again: the other one gets its look in the next round", async () => {
   const w = await world(3), [a, b, c] = w.l; for (const m of [a, b]) { m.fees = 9n * D; w.far.refuse.add(usual(m.creator)); } c.fees = 2n * D; await w.round(); assert.equal(w.h.odd.size, 2); w.far.refuse.clear(); c.fees = 2n * D;
   w.far.dead = 3; await w.round(); assert.ok(a.fees && b.fees); const [silent, other] = w.far.died.includes(usual(a.creator)) ? [a, b] : [b, a]; c.fees = 2n * D; w.far.dead = 4; await w.round(); assert.equal(other.fees, 0n); assert.ok(silent.fees);
+});
+
+for (const before of [false, true]) test(`60 markets wait and 25 new ones with more fees come in every round${before ? ", and the 60 were paid once before" : ""}: each of the 60 is paid within three rounds`, async () => {
+  const w = await world(135), old = w.l.slice(0, 60), more = w.l.slice(60);
+  if (before) { for (const m of old) m.fees = 2n * D; for (let r = 0; r < 3; r++) await w.round(); assert.ok(old.every((m) => !m.fees)); }
+  for (const m of old) m.fees = 2n * D;
+  for (let r = 0; r < 3; r++) { if (r) for (const m of more.slice((r - 1) * 25, r * 25)) m.fees = 9n * D; await w.round(); }
+  assert.deepEqual(old.filter((m) => m.fees).map((m) => m.k), []);
+});
+test("three places in a round and thirty large payouts that come again each time: a small one has its turn within eleven rounds", async () => {
+  const w = await world(31), [small, ...big] = w.l; small.fees = 2n * D; w.far.places = 3; let n = 0;
+  for (; n < 15 && small.fees; n++) { for (const m of big) m.fees ||= 9n * D; await w.round(); }
+  assert.ok(!small.fees && n <= 11, `${small.fees ? "not paid" : "paid"} after ${n} rounds`);
+});
+test("fewer places than there is to send: what else is due takes half of them, and the payouts that go are the first in their line", async () => {
+  const w = await world(40), pays = w.l.slice(0, 30), quiet = w.l.slice(30); for (const m of pays) m.fees = 9n * D; w.far.places = 6;
+  w.h.wants = () => [...w.h.pays, ...quiet.map((m) => ({ id: `claim:${m.k}`, kind: "claim", market: m.k, who: [], worth: 1n, ixs: () => [], text: m.k, sure: false }))];
+  const { sent } = await w.round();
+  assert.equal(quiet.filter((m) => sent.has(m.k)).length, 3, "what is not a payout");
+  assert.deepEqual(pays.filter((m) => sent.has(m.k)).map((m) => m.k), pays.slice(0, 3).map((m) => m.k));
+});
+test("a node that leaves the launcher's config out: each market that waits for it is said to, and takes no place", async () => {
+  const w = await world(3); for (const m of w.l) m.fees = 9n * D; w.far.noCfg = true; const { sent } = await w.round(); assert.equal(sent.size, 0); assert.equal(w.h.had.size, 0);
+  for (const m of w.l) assert.ok(w.logs.some((x) => x.includes(m.k) && x.includes("launcher's config")), w.logs.join("\n"));
+});
+test("a creator without a token account and under five dollars of fees: it is said, and paid from five dollars on", async () => {
+  const w = await world(2), [a] = w.l; a.bare = true; a.fees = 4n * D; const { sent } = await w.round(); assert.ok(!sent.has(a.k));
+  assert.ok(w.logs.some((x) => x.includes(a.k) && x.includes("from $5 on")), w.logs.join("\n"));
+  a.fees = 5n * D; assert.ok((await w.round()).sent.has(a.k));
+});
+for (const [perMin, slow, how] of [[30, 0, "a round has four looks"], [6_000, 3_500, "each refusal takes three and a half seconds"]] as const) test(`25 markets, the token account of the first one is refused, and ${how}: the other 24 are paid within five rounds`, async () => {
+  const w = await world(25); w.h.o.perMin = perMin; w.far.slow = slow; for (const m of w.l) m.fees = 9n * D; const bad = w.l[0]!; w.far.refuse.add(usual(bad.creator));
+  for (let n = 0; n < 5; n++) await w.round();
+  assert.deepEqual(w.l.filter((m) => m !== bad && m.fees).map((m) => m.k), []); assert.ok(bad.fees > 0n);
+});
+for (const code of REFUSALS) test(`at 10, 30 and 60 requests a minute, wherever the refused ones stand among 60 markets, every other one is paid (${code})`, async () => {
+  for (const perMin of [10, 30, 60]) for (const at of [[0], [24], [3, 40], [0, 1, 2]]) {
+    const w = await world(60); w.h.o.perMin = perMin; w.far.code = code; for (const m of w.l) m.fees = 9n * D; const bad = at.map((i) => w.l[i]!); for (const m of bad) w.far.refuse.add(usual(m.creator));
+    for (let n = 0; n < 30 && w.l.some((m) => m.fees && !bad.includes(m)); n++) await w.round();
+    assert.equal(w.l.filter((m) => m.fees && !bad.includes(m)).length, 0, `${perMin} a minute, refused ${at}`);
+  }
+});
+test("at 10 requests a minute a round still has four looks", async () => {
+  const w = await world(25); w.h.o.perMin = 10; for (const m of w.l) m.fees = 9n * D; w.far.refuse.add(usual(w.l[0]!.creator));
+  assert.equal((await w.round()).asked, 6); // the config, four looks, and the protocol's account by itself
+});
+test("a piece of a refused look that gets no answer is kept, behind the other pieces", async () => {
+  const w = await world(25); w.h.o.perMin = 30; for (const m of w.l) m.fees = 9n * D; w.far.refuse.add(usual(w.l[0]!.creator)); await w.round();
+  const kept = () => (w.h.parts as string[][]).map((g) => g.join()), had = kept(); assert.ok(had.length >= 2, `${had.length} pieces`);
+  w.far.dead = w.count() + 2; await assert.rejects(w.h.fees(), /no answer/); assert.deepEqual(kept(), [...had.slice(1), had[0]]);
+});
+test("further accounts that are refused with -32603 in a split are not waited for", async () => {
+  const w = await world(25); for (const m of w.l) m.fees = 9n * D; w.far.code = -32603; w.far.refuse.add(usual(w.l[0]!.creator)); const spoilt = w.l[20]!; spoilt.takes = false;
+  for (const x of await further(w.h.o.payer.publicKey, spoilt.creator)) if (x.at.toBase58() !== usual(spoilt.creator)) w.far.refuse.add(x.at.toBase58());
+  const { sent } = await w.round(); assert.equal(sent.size, 23); assert.equal(w.waited(), 1);
 });

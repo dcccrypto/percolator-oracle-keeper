@@ -46,6 +46,30 @@ test("HALT_23 halted relay, a side worth more than half of the pool's money: op 
   s.saver([s.node()]); const n = await s.run(100, () => ran(s, 23) > 0); await s.run(30); c.diagnostic(`after ${n} slots: longs ${had[0]} to ${sum(longs)}, shorts ${had[1]} to ${sum(shorts)}, op 23 ${ran(s, 23)}`); assert.ok(ran(s, 23) >= 1); assert.ok(sum(longs) < had[0]!); assert.ok(sum(shorts) < had[1]!); assert.equal(s.w.conserved(), 0n);
 });
 
+/** as `after`, but a refusal by the program is an answer too: he has what he had */
+const left = (s: Sim, ix: TransactionInstruction, x: Seat) => { const r = s.w.would([ix]); return r ? readPortfolio(x.pfl, r.get(x.pfl.toBase58())!).legs[0]?.rawBasis ?? 0n : units(s, x); };
+const pause = (s: Sim, p: Pool) => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on: true })], [s.w.pfAdmin]);
+test("HALT_PAUSED_22 halted relay and a paused feed: op 22 does nothing, whoever sends it, and the saver sends none", T, async () => {
+  const { s, p } = await stage(33, 50_000), a = s.sit(p, 1_000, true, 2_400); s.sit(p, 500, true, 9_000); await move(s, p, 0.856); halt(s, p);
+  const ix = ord.closeUnder(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, seats: [of(a)] }); assert.equal(left(s, ix, a), 0n, "the scene: without the pause op 22 closes him");
+  pause(s, p); assert.equal(left(s, ix, a), units(s, a)); s.saver([s.node()]); await s.run(100); assert.ok(s.open(a)); assert.equal(ran(s, 22), 0);
+});
+test("HALT_PAUSED_23 halted relay and a paused feed: op 23 does nothing, whoever sends it, and the saver sends none", T, async () => {
+  const { s, p } = await stage(34, 20_000), l = Array.from({ length: 8 }, () => [s.sit(p, 1_100, true, 9_000), s.sit(p, 1_100, false, 70_000)]), a = l[0]![0]!; await move(s, p, 3); halt(s, p);
+  const ix = ord.closeTwo(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, long: of(a), short: of(l[0]![1]!) }); assert.ok(left(s, ix, a) < units(s, a), "the scene: without the pause op 23 closes some of him");
+  pause(s, p); assert.equal(left(s, ix, a), units(s, a)); s.saver([s.node()]); await s.run(100); assert.equal(ran(s, 23), 0);
+});
+test("HALT_PAUSED_16 halted relay and a paused feed: op 16 does not fill a marked seat, whoever sends it, and the saver sends none", T, async () => {
+  const { s, p } = await stage(31, 50_000), x = await marked(s, p); x.mark(); halt(s, p);
+  const ix = ord.settleClose(p.keys, { ...of(x.a), relayCfg: p.l.relay, price: p.l.feed.key }); assert.ok(left(s, ix, x.a) < units(s, x.a), "the scene: without the pause op 16 fills him");
+  pause(s, p); assert.equal(left(s, ix, x.a), units(s, x.a)); s.saver([s.node()]); await s.run(145); assert.ok(s.open(x.a)); assert.equal(ran(s, 16), 0);
+});
+test("HALT_OUTSIDER halted relay and a side that stays above half of its pool's money: the outsider says 2 and names it", T, async () => {
+  const { s, p } = await stage(35, 20_000); for (let i = 0; i < 8; i++) { s.sit(p, 1_100, true, 9_000); s.sit(p, 1_100, false, 70_000); } await move(s, p, 3); halt(s, p);
+  const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(200); const v = o.verdict(); stop.abort(); await s.run(10);
+  assert.ok(v.reasons.some((r) => /a side of .* is worth more than .* of its pool .*relay is halted/.test(r)), v.reasons.join("; ")); assert.equal(v.code, 2);
+});
+
 /** the rows below are of due() alone: one market with three longs (a, b, c) and a short (z) against a pool past its stop, as read by an outsider, with one thing changed at a time */
 const read = async () => {
   const s = new Sim(2), p = await s.market("T0", 50_000), l = { a: s.sit(p, 3_100, true, 9_000), b: s.sit(p, 3_000, true, 9_000), c: s.sit(p, 2_900, true, 9_000), z: s.sit(p, 500, false, 5_000) }; prime(s, p, 0.3);
