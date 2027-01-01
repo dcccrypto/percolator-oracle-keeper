@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { createPrices, capOf, limitsOf, DEVNET_ROOM, REVIEWED } from "./index.ts";
 import { marketOf, toUnits, Volumes } from "./market.ts";
 import { Rooms } from "./room.ts";
+import { Clock } from "./corpus/clock.ts";
 import type { MarketCfg } from "./pools.ts";
 import { fileStore, readProviders, sleep } from "./settings.ts";
 import { fakeProvider, pumpPools } from "./testkit.ts";
@@ -72,14 +73,14 @@ test("the mean: none before three looks, nothing older than 23 s in it, none whe
   } finally { p.stop(); for (const n of nodes) n.close(); }
 });
 test("the depth is read again only when the last reading of it is done, and leaves calls for the prices: an outage of 15 minutes piles nothing up", { timeout: 90_000 }, async () => {
-  // the clock runs 40 times as fast
-  const SPEED = 40, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, mints = Array.from({ length: 24 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
+  // made-up time: with a real clock run 40 times as fast, a busy machine gave fewer readings (128 once in CI). Every timer is up to 5 ms late, as real ones are, and the same in each run
+  let x = 1; const late = () => 5 * ((x = (x * 48271) % 2147483647) / 2147483647), clock = new Clock(), now = () => clock.t, mints = Array.from({ length: 24 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
   let waiting = 0, most = 0, seen = 0; const slot = () => Math.floor(now() / 400), js = (a?: { owner: string; data: Buffer }) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null);
-  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: async (n: number) => { most = Math.max(most, ++waiting); await sleep(n / SPEED); waiting--; }, fetch: (async (u: string, o: { body: string }) => {
+  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: async (n: number) => { most = Math.max(most, ++waiting); await clock.sleep(n + late()); waiting--; }, fetch: (async (u: string, o: { body: string }) => {
     const j = JSON.parse(o.body); if (u.includes("two")) return new Response("", { status: 429 }); return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(pools.accounts.get(k))) } }); }) as unknown as typeof fetch };
   const p = createPrices(env, { providers: [{ url: "https://one/" }, { url: "https://two/" }, { url: "https://three/", maxAccounts: 10, callsPerSecond: 0.2 }], markets: ms, devnet: false });
   try {
-    await sleep((5 * 60_000) / SPEED); most = 0; p.onReading = () => { seen++; }; await sleep((10 * 60_000) / SPEED); console.log(`after 15 minutes ${most} waits at once, ${seen} readings in ten minutes`);
+    await clock.run(clock.t + 5 * 60_000); most = 0; p.onReading = () => { seen++; }; await clock.run(clock.t + 10 * 60_000); console.log(`after 15 minutes ${most} waits at once, ${seen} readings in ten minutes`);
     assert.ok(most < 25, `${most} waits at once`); /* 120 calls of two markets each, less what the depth takes */ assert.ok(seen > 130, `${seen} readings`); assert.ok(ms.some((m) => p.room(m.id) > 0), "and the depth is known");
   } finally { p.stop(); }
 });
