@@ -83,13 +83,18 @@ export class Reader {
   }
   /** when this worker's node showed the program that has the rule of a pool's last day; -Infinity: it has not, or showed another one since */ private shownMs = -Infinity; private askRuleMs = -Infinity; /** the program that was read whole last: the slot in which it was made live, and is it that one */ private build: { slot: bigint; is: boolean } | null = null;
   protected get ruled(): boolean { return this.now - this.shownMs < SHOWN_MS; }
-  /** One request for the header and no second try; the whole file is read only when it was made live in another slot than the one read last. Until the node has shown that program it is not counted among those that the looks are paced by: nothing else may go another way because of it */
+  /** Until the node has shown that program these requests are not counted among those that the looks are paced by: nothing else may go another way because of them */
   private async learnRule(): Promise<void> {
-    if (this.now < this.askRuleMs) return; this.askRuleMs = this.now + (this.ruled ? AGAIN_MS : ASK_MS); const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], { nodes } = this.o;
-    const ask = (length: number): Promise<Buffer | null> => { if (this.ruled) nodes.asked++; nodes.calls.rule = (nodes.calls.rule ?? 0) + 1; return Promise.race([Promise.resolve().then(() => nodes.list[0].getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } })).then((r) => r.value[0]?.data ?? null, () => null), nodes.clock.sleep(LOOK_MS).then(() => null)]); };
-    const head = await ask(HEADER); if (!head || head.length < HEADER) return; const slot = head.readBigUInt64LE(4);
-    if (this.build?.slot !== slot) { const all = await ask(HEADER + NEXT_SIZE); if (!all || all.length < HEADER || all.readBigUInt64LE(4) !== slot) return; this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER, HEADER + NEXT_SIZE)).digest("hex") === NEXT }; }
-    const { is } = this.build; if (is !== this.ruled) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.shownMs = is ? this.now : -Infinity; this.askRuleMs = this.now + (is ? RULE_MS : ASK_MS);
+    if (this.now < this.askRuleMs) return; const t = this.now; this.askRuleMs = Infinity; const is = await this.isNext().catch(() => null);
+    if (is !== null) { if (is !== this.ruled) this.o.log(`the RiskController ${is ? "closes" : "does not close"} every seat from a day after a pool's end on`); this.shownMs = is ? this.now : -Infinity; } this.askRuleMs = this.ruled ? this.now + (is === null ? AGAIN_MS : RULE_MS) : t + ASK_MS;
+  }
+  /** Is the program that this worker's node shows the one with the rule? Asked for is its header, and the whole file only when it was made live in another slot than the one read last. null: no answer, in three tries (a node that counts seconds refuses what comes with a look) */
+  private async isNext(): Promise<boolean | null> {
+    const key = PublicKey.findProgramAddressSync([this.o.pins.riskController.toBuffer()], LOADER)[0], { nodes } = this.o, ask = async (length: number): Promise<Buffer | null> => { for (let i = 0; i < 3; i++) { if (i) await nodes.clock.sleep(1_300); if (this.ruled) nodes.asked++; nodes.calls.rule = (nodes.calls.rule ?? 0) + 1;
+      const a = await Promise.race([Promise.resolve().then(() => nodes.list[0].getMultipleAccountsInfoAndContext([key], { commitment: "confirmed", dataSlice: { offset: 0, length } })).then((r) => r.value[0]?.data ?? null, () => null), nodes.clock.sleep(LOOK_MS).then(() => null)]); if (a && a.length >= HEADER) return a; } return null; };
+    const head = await ask(HEADER); if (!head) return null; const slot = head.readBigUInt64LE(4);
+    if (this.build?.slot !== slot) { const all = await ask(HEADER + NEXT_SIZE); if (!all || all.readBigUInt64LE(4) !== slot) return null; this.build = { slot, is: createHash("sha256").update(all.subarray(HEADER, HEADER + NEXT_SIZE)).digest("hex") === NEXT }; }
+    return this.build.is;
   }
   /** markets without a position, as last read */ protected readonly empty = new Map<string, Mkt>();
   /** markets without a position that we know of, to be looked at too (outsider) */ protected idle(): string[] { return []; }
