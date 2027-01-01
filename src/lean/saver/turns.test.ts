@@ -148,6 +148,10 @@ test("a market that is refused alone goes behind the others, and one whose fees 
   const w = await world(60), bad = w.l[0]; w.l.forEach((m, i) => { m.fees = BigInt(100 - i) * D; }); w.far.refuse.add(usual(bad.creator)); await w.round(); assert.ok(w.h.had.has(bad.k)); assert.ok(w.h.unpaid.has(bad.k)); assert.ok(w.h.odd.has(bad.k));
   bad.fees = 0n; await w.round(); assert.ok(!w.h.odd.has(bad.k));
 });
+test("how many markets have a token account that the node does not show stands in the log when it changes, and not in every round", async () => {
+  const w = await world(25), bad = [w.l[3], w.l[9]], said = () => w.logs.filter((x) => x.includes("does not show a token account of")).map((x) => x.match(/of (\d+) of (\d+) markets/)!.slice(1).join("/")); for (const m of w.l) m.fees = 9n * D; for (const m of bad) w.far.refuse.add(usual(m.creator));
+  for (let i = 0; i < 4; i++) await w.round(); assert.deepEqual(said(), ["2/25"]); for (const m of bad) m.fees = 0n; await w.round(); await w.round(); assert.deepEqual(said(), ["2/25", "0/25"]);
+});
 test("a remembered market that gets no answer is not asked first again: the other one gets the next look, a minute later", async () => {
   const w = await world(3), [a, b, c] = w.l; for (const m of [a, b]) { m.fees = 9n * D; w.far.refuse.add(usual(m.creator)); } c.fees = 2n * D; await w.round(); assert.equal(w.h.odd.size, 2); w.far.refuse.clear(); c.fees = 2n * D;
   w.far.dead = 3; await w.round(); assert.ok(a.fees && b.fees); const [silent, other] = w.far.died.includes(usual(a.creator)) ? [a, b] : [b, a]; w.far.dead = 0; for (let r = 0; r < 2; r++) { c.fees = 2n * D; await w.round(); assert.ok(a.fees && b.fees); } c.fees = 2n * D; w.far.dead = 4; await w.round(); assert.equal(other.fees, 0n); assert.ok(silent.fees);
