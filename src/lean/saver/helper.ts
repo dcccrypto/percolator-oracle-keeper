@@ -174,29 +174,31 @@ export class Helper extends Saver {
       return found;
     };
     // A look whose request the node refuses, or answers with -32603 to the end of its time, is split in two, each half looked at by itself, until one market is alone: that one waits behind all others, and from now on is asked for by itself (`odd`): one of them each ODD_MS, who was asked for longest ago, and the next at once when it is shown again. Inside a split, and for those, the first -32603 is a refusal: they must not wait four seconds each. Any other error is not split.
-    // The protocol's token account is in every look: when a look is refused before any was answered it is asked for by itself, and while the node does not show that one nobody can be paid and nothing is split.
+    // The protocol's token account is in every look: when a look is refused before any was answered it is asked for by itself, and while the node does not show that one nobody under that launcher config can be paid, and nothing of it is split.
     // And a round has no more than `most` looks. They are taken in this order: the first 25 of the line, the pieces of earlier rounds, the halves of this round, more of the line, then one of those that are asked for alone. What of the halves is not reached is kept (`parts`)
     type Piece = { due: typeof line; /** a half of a refused look */ split: boolean; /** asked for by itself */ alone?: boolean };
-    const plans: Awaited<ReturnType<typeof look>> = [], began = this.now, most = Math.max(4, Math.min(LOOKS, Math.floor(this.o.perMin / 7))), where = new Map(line.map((x) => [x[0], x])), held = new Set(this.parts.flat()); let looks = 0, /** does the node show the protocol's account? Any look that is answered says so */ common: Promise<boolean> | undefined;
-    const shared = async (): Promise<boolean> => { const l = [...cfgs.values()].flatMap((c) => (c ? [getAssociatedTokenAddressSync(c.quoteMint, c.protocolOwner, true)] : [])); try { await read(l, (e) => refused(e) || inner(e)); return true; } catch (e) { if (!refused(e) && !inner(e)) throw e; this.say("pays", "FEES wait: the node does not show the protocol's token account"); return false; } };
-    const queue: Piece[] = [], add = (i: number, between: Piece[] = []) => { const l = line.slice(i, i + 25).filter(([k]) => !held.has(k)); queue.push({ due: l, split: false }, ...between); };
+    const plans: Awaited<ReturnType<typeof look>> = [], began = this.now, most = Math.max(4, Math.min(LOOKS, Math.floor(this.o.perMin / 7))), where = new Map(line.map((x) => [x[0], x])), held = new Set(this.parts.flat()); let looks = 0; /** does the node show the protocol's account of this launcher config? Any look that is answered says so */ const common = new Map<string, Promise<boolean>>(), /** the configs of which it does not: their markets wait, the others are paid */ dark = new Set<string>(), under = (k: string) => this.records.get(k)!.cfg.toBase58();
+    const shared = async (key: string): Promise<boolean> => { const c = cfgs.get(key)!; try { await read([getAssociatedTokenAddressSync(c.quoteMint, c.protocolOwner, true)], (e) => refused(e) || inner(e)); return true; } catch (e) { if (!refused(e) && !inner(e)) throw e; this.say("pays", "FEES wait: the node does not show the protocol's token account"); return false; } };
+    const queue: Piece[] = [], /** halves of markets whose config is dark: for the next round */ later: Piece[] = [], add = (i: number, between: Piece[] = []) => { const l = line.slice(i, i + 25).filter(([k]) => !held.has(k)); queue.push({ due: l, split: false }, ...between); };
     add(0, this.parts.map((g) => ({ due: g.flatMap((k) => where.get(k) ? [where.get(k)!] : []), split: true }))); this.parts = [];
     try {
       for (let from = 0; ; ) {
         if (!queue.length) { from += 25; if (plans.length >= 25 || from >= line.length || this.unpaid.has(line[from]![0])) { if (!alone.length || this.now - this.oddMs < ODD_MS) break; queue.push({ due: [alone.shift()!], split: false, alone: true }); continue; } add(from); continue; }
         if (!queue[0]!.due.length) { queue.shift(); continue; }
+        if (dark.size && queue[0]!.due.some(([k]) => dark.has(under(k)))) { const q = queue.shift()!, waits = q.due.filter(([k]) => dark.has(under(k))); if (q.split) later.push({ due: waits, split: true }); queue.unshift({ ...q, due: q.due.filter(([k]) => !dark.has(under(k))) }); continue; }
         if (looks >= most || this.now - began >= LOOKS_MS) break;
         const p = queue.shift()!, { due } = p; looks++; let saw = false; if (p.alone) this.oddMs = this.now;
-        try { plans.push(...(await look(due, (e) => { saw ||= inner(e); return refused(e) || ((p.split || !!p.alone) && inner(e)); }))); common = Promise.resolve(true); if (p.alone) this.oddMs = -Infinity; } catch (e) {
+        try { plans.push(...(await look(due, (e) => { saw ||= inner(e); return refused(e) || ((p.split || !!p.alone) && inner(e)); }))); for (const [k] of due) common.set(under(k), Promise.resolve(true)); if (p.alone) this.oddMs = -Infinity; } catch (e) {
           if (!saw && !refused(e)) { // (no answer: the next round begins with another one)
             if (p.split) queue.push(p); else if (p.alone) this.place(due[0]![0]); if (!from && !plans.length) throw e; this.say("pays", `FEES: a further look got no answer: ${String((e as Error)?.message ?? e).slice(0, 120)}`); break;
           }
-          if (!(await (common ??= shared()))) { if (p.split) queue.unshift(p); break; }
+          for (const key of new Set(due.map(([k]) => under(k)))) { if (!common.has(key)) common.set(key, shared(key)); if (!(await common.get(key)!)) dark.add(key); }
+          if (due.some(([k]) => dark.has(under(k)))) { queue.unshift(p); if (line.every(([k]) => dark.has(under(k)))) break; continue; }
           if (due.length > 1) { const n = Math.ceil(due.length / 2); queue.push({ due: due.slice(0, n), split: true }, { due: due.slice(n), split: true }); continue; }
           const [k, { pool }] = due[0]!; this.odd.add(k); this.place(k); this.say(`pay:${k}`, `FEES of ${pool.name} wait: the node does not show one of its token accounts`);
         }
       }
-    } finally { this.parts = queue.filter((p) => p.split && p.due.length).map((p) => p.due.map(([k]) => k)); }
+    } finally { this.parts = [...queue, ...later].filter((p) => p.split && p.due.length).map((p) => p.due.map(([k]) => k)); }
     // (in the order of the line: who waits longest is sent first when places are few)
     plans.sort((a, b) => at.get(a.k)! - at.get(b.k)!); plans.splice(25);
     // a further account can be made only once: of the markets of one creator that would make it, the one does that was tried longest ago (so one that is refused for something else keeps no other waiting). Its first try goes through the node after those of the others (or one that turns all down would get each of them); they follow when it is there. They had their place all the same: they stand before nobody else
