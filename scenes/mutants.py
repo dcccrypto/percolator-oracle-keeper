@@ -7,6 +7,7 @@ M={
  "two-fee":("src/lean/saver/work.ts","[closeTwo(keys, { ...account, long: seatOf(a.s), short: seatOf(c.s) })])","[closeTwo(keys, { ...account, long: seatOf(a.s), short: seatOf(c.s) })], last ? { sure: false } : {})"),
  "waits":("src/lean/saver/work.ts","waits(s.p, m, price) && !last, then","waits(s.p, m, price), then"),
  "vain":("src/lean/saver/work.ts","...(tried >= VAIN_SLOTS ? { vain: true } : {})","...{}"),
+ "first":("src/lean/saver/work.ts","size !== 0n && !first)","size !== 0n)"),
  "half":("src/lean/saver/work.ts","far = behind(m, price) && !last","far = behind(m, price)"),
 }
 if len(sys.argv)<2: print(*M)
