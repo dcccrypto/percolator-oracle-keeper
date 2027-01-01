@@ -300,7 +300,8 @@ test("it does not start with two providers, two of one operator, a key in an add
   } finally { w.close(); }
 });
 /** the feed's `Date.now` is set back by so much when it is sent SIGUSR2, and by nothing else: what waits by a clock that does not go back is not moved by it */
-const BACK = 300_000, SET_BACK = ["--import", `data:text/javascript,const real = Date.now; let back = 0; Date.now = () => real() - back; process.on("SIGUSR2", () => { back = ${BACK}; process.stderr.write("clock set back\\n"); });`];
+const setBack = (ms: number) => ["--import", `data:text/javascript,const real = Date.now; let back = 0; Date.now = () => real() - back; process.on("SIGUSR2", () => { back = ${ms}; process.stderr.write("clock set back\\n"); });`];
+const BACK = 300_000, SET_BACK = setBack(BACK);
 test("the machine's clock is set back by 5 minutes: the feed's prices and orders go on, and no price is given a time from the future, also not one that was on its way", { timeout: 90_000 }, async () => {
   const w = await world(2), r = run({ ...w.env, OF_ROOM_SHARE: "0" }, SET_BACK); try {
     await r.listen(); assert.ok((await r.order(w.ids[0]!)).wait < 4_500, "before");
@@ -317,6 +318,21 @@ test("the machine's clock is set back by 5 minutes: the feed's prices and orders
     const from = Date.now() - BACK; await fetch(`http://127.0.0.1:${w.env.OF_PORT}/order?m=${w.ids[0]}`); await until("a price from after it", () => r.me.ticks.some((t) => t.m === w.ids[0] && t.at > from), 5_000);
     const more = r.me.ticks.length; await sleep(7_000); assert.ok(r.me.ticks.length >= more + 2 * w.ids.length, `${r.me.ticks.length - more} prices in 7 s`);
     const health = JSON.parse(await (await fetch(`http://127.0.0.1:${w.env.OF_PORT}/`)).text()) as { markets: Record<string, { ageMs: number }> }; for (const m of Object.values(health.markets)) assert.ok(m.ageMs >= 0 && m.ageMs < 10_000, `${m.ageMs}`);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
+});
+// a small step: the order servers take a time up to 5 s ahead of their own clock and count it as now (percolator-lean, orders-server/rules.ts `tickOf`), and fill an order with a price from after it arrived
+for (const back of [500, 1_000, 2_000]) test(`the machine's clock is set back by ${back} ms while an order waits: the price that is found for it is one that the order servers take for it`, { timeout: 90_000 }, async () => {
+  const w = await world(2), r = run({ ...w.env, OF_ROOM_SHARE: "0" }, setBack(back)); try {
+    await r.listen(); assert.ok((await r.order(w.ids[0]!)).wait < 4_500, "before");
+    for (const n of w.nodes) n.mode = "refuses"; await sleep(1_000); const a = Date.now(), had = r.me.ticks.length; await fetch(`http://127.0.0.1:${w.env.OF_PORT}/order?m=${w.ids[1]}`); await sleep(300); r.me.p.kill("SIGUSR2"); await until("set back", () => /clock set back/.test(r.me.out));
+    // the providers answer late enough that the order's price comes when the server's clock has passed the moment at which the order arrived
+    await sleep(Math.max(0, back - 1_500)); for (const n of w.nodes) n.mode = "ok";
+    // a look of the robots' kind says a time 3.6 s before it was asked for, by the clock after the step: none that says a time after `a` can be here before `a + back + 3600`. So this is the price that was asked for the order
+    const now = (t: Tick) => t.got - back, takes = (t: Tick) => t.m === w.ids[1] && t.got < a + back + 3_600 && t.at <= now(t) + 5_000 && Math.min(t.at, now(t)) > a;
+    await until("a price that the servers take for the order that waited", () => r.me.ticks.slice(had).some(takes), 6_000);
+    // a server that connects now is sent no time from the future
+    const again: Tick[] = [], anew = http.get(`http://127.0.0.1:${w.env.OF_PORT}/ticks`, (res) => { let rest = ""; res.on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop()!; for (const x of l) again.push({ ...JSON.parse(x), got: Date.now() }); }); res.on("error", () => {}); }).on("error", () => {});
+    await until("the lines sent again", () => again.length >= 2, 5_000); anew.destroy(); for (const t of again) assert.ok(t.at <= now(t) + 5, `sent again, from the future by ${t.at - now(t)} ms`);
   } finally { r.me.p.kill(); await r.over; w.close(); }
 });
 test("a time that is given out later is the one the machine's clock had, and after the clock is set back or forward it is never later than that moment was", () => {
