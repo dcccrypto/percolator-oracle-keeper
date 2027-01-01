@@ -56,7 +56,7 @@ export interface TickResult { skipped: Record<string, string>; notDue: string[];
 
 type Blockhash = Awaited<ReturnType<PusherConn["getLatestBlockhash"]>>;
 type PostRecLite = { price: bigint; pubTime: bigint; postSlot: bigint; gen: number };
-interface PendingPost { price: bigint; pubTime: bigint; sig: string; sentMs: number; sentSec: number; ctxSlot: number }
+interface PendingPost { price: bigint; pubTime: bigint; sig: string; sentMs: number; sentSec: number; ctxSlot: number; /** its transaction is counted as landed, with another entry of it */ counted?: true }
 
 export class PushFeedPusher {
   keyIdx = -1;
@@ -287,7 +287,7 @@ export class PushFeedPusher {
    */
   private async resolvePending(mineBy: Map<string, PostRecLite>, gen: number, nowMs: number, left: Set<string>) {
     if (!this.pending.size) return;
-    const landedSigs = new Set<string>(), status = new Map<string, Awaited<ReturnType<PusherConn["getSignatureStatuses"]>>["value"][0] | "error">();
+    const status = new Map<string, Awaited<ReturnType<PusherConn["getSignatureStatuses"]>>["value"][0] | "error">();
     for (const [market, p] of [...this.pending]) {
       if (left.has(market)) continue;
       const mine = mineBy.get(market), m = this.h.markets[market]!;
@@ -295,7 +295,7 @@ export class PushFeedPusher {
         this.pending.delete(market);
         this.lastPost.set(market, { price: p.price, atSec: p.sentSec, slot: Number(mine.postSlot) });
         m.lastLandedSlot = Number(mine.postSlot); m.consecutiveFailures = 0; m.lastReason = "posted";
-        if (!landedSigs.has(p.sig)) { landedSigs.add(p.sig); this.h.txLanded++; this.h.consecutiveTxFailures = 0; this.o.log(pfp("LAND", { sig: p.sig.slice(0, 12), slot: mine.postSlot, market })); }
+        if (!p.counted) { for (const q of this.pending.values()) if (q.sig === p.sig) q.counted = true; this.h.txLanded++; this.h.consecutiveTxFailures = 0; this.o.log(pfp("LAND", { sig: p.sig.slice(0, 12), slot: mine.postSlot, market })); }
         continue;
       }
       if (nowMs - p.sentMs < (this.o.landWaitMs ?? 10_000)) continue;

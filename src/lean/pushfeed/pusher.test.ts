@@ -328,13 +328,23 @@ test("a beat that a reading asks for is for that market: one that is new on the 
   }
 });
 test("one between the beats that is asked for while another beat runs is still one between the beats", async () => {
-  const r = await twoNew(() => undefined), one = r.pusher.tick("M0"), two = r.pusher.tick("M0"); await Promise.all([one, two]); assert.equal(r.conn.sent.length, 0); assert.equal(r.pusher.waits("M1"), false);
+  const r = await twoNew(() => undefined), one = r.pusher.tick("M0"), two = r.pusher.tick("M0"); await Promise.all([one, two]); assert.equal(r.conn.sent.length, 0); assert.equal(r.pusher.waits("M1"), false); assert.equal(r.pusher.health.markets.M1!.servable, false, "nobody has looked at it yet");
   const three = r.pusher.tick("M0"), beat = r.pusher.tick(); await Promise.all([three, beat]); assert.equal(r.conn.sent.length, 1);
 });
 test("a beat that a reading asks for leaves another feed without a price as it is, also what that one has sent", async () => {
   const r = await twoNew(() => undefined); await r.pusher.tick(); assert.equal(r.conn.sent.length, 1); assert.equal(r.pusher.waits("M1"), false, "sent");
   for (let i = 0; i < 6; i++) { r.now.ms += 2_000; await r.pusher.tick("M0"); assert.equal(r.pusher.waits("M1"), false, "not looked at"); assert.equal(r.pusher.health.markets.M1!.servable, true); } assert.equal(r.conn.sent.length, 1); assert.equal(r.conn.statusCalls, 0);
   assert.equal(r.pusher.health.markets.M1!.lastLandedSlot, null); await r.pusher.tick(); assert.ok(r.pusher.health.markets.M1!.lastLandedSlot! > 0, "the beat sees that it landed");
+});
+test("a beat that a reading asks for serves the feeds that have a price as any beat does", async () => {
+  const r = rig({ markets: 2, feedOver: (i) => (i ? { aggCount: 3n } : {}), prices: pricesOf((m) => (m === "M1" ? said(r.now.ms) : undefined), () => undefined) }), [a] = r.policies; r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.pusher.setPolicies(r.policies); assert.equal(r.conn.sent.length, 0);
+  await r.pusher.tick("M0"); assert.equal(r.conn.sent.length, 1); assert.equal(entry(r.conn.sent[0]!).price, 100_100_000n); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent");
+});
+test("a transaction counts once as landed, also when a beat for one market of it sees it first; two count as two", async () => {
+  for (const n of [1, 2]) {
+    const r = rig({ markets: 2, opts: { maxEntries: n === 1 ? 2 : 1 } }); await r.pusher.init(); await r.pusher.tick(); assert.equal(r.conn.sent.length, n);
+    r.now.ms += 2_000; await r.pusher.tick("M0"); assert.equal(r.pusher.health.txLanded, 1); r.now.ms += 2_000; await r.pusher.tick(); assert.equal(r.pusher.health.txLanded, n); assert.ok(r.pusher.health.markets.M1!.lastLandedSlot! > 0);
+  }
 });
 test("a market that leaves the list before its first price and comes back waits for the beat again", async () => {
   const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => undefined) }), [a] = r.policies; await r.pusher.init(); await r.pusher.tick(); assert.equal(r.pusher.waits("M1"), true);
