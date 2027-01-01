@@ -17,7 +17,7 @@ The **keeper** that watches positions and pools is on another branch, [`rw/longt
 
 ## Test it
 
-Needs Node 22, pnpm and git. No keys.
+Needs Node 25.6.1 (what CI and the image use), pnpm and git. No keys.
 
 ```bash
 git clone -b rw/feed-room-devnet https://github.com/dcccrypto/percolator-oracle-keeper && cd percolator-oracle-keeper
