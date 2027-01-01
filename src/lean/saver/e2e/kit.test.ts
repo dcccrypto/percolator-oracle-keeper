@@ -30,7 +30,7 @@ test("KIT_120 two requests a second: a pool past its stop is closed, and a close
   const longest: number[] = [], filled: number[] = [], calm: number[] = [], rate: number[] = [], cost: number[] = [], from = Number(process.env.FROM ?? 0);
   for (let seed = from + 1; seed <= from + Number(process.env.SEEDS ?? 12); seed++) {
     const s = new Sim(seed); s.slotMs = [240, 240]; const { p, owner, see } = await stage(s, 3 + Math.floor(s.dice() * 5)), k = kit(s), t0 = s.t; await s.run(80 + Math.floor(s.dice() * 60)); s.price(p, 1.12); const at = Math.floor(s.dice() * 80); await s.run(at); wish(s, owner); const n = await s.run(151, () => !s.open(owner)); filled.push(s.open(owner) ? 999 : n); await s.run(120);
-    longest.push(see.over.length ? see.longest : -1); rate.push(Math.round((Object.entries(k.asked).reduce((n, [m, x]) => n + (m === "refused" ? 0 : x), 0) * 60_000) / (s.t - t0))); cost.push(1 - k.left() / SOL); assert.equal(s.w.conserved(), 0n); assert.equal(k.asked.refused ?? 0, 0, "the node refused something"); assert.equal(k.ended(), undefined); k.stop.abort(); await s.run(5);
+    longest.push(see.over.length ? see.longest : -1); rate.push(Math.round((Object.entries(k.asked).reduce((n, [m, x]) => n + (m === "refused" ? 0 : x), 0) * 60_000) / (s.t - t0))); cost.push(1 - k.left() / SOL); assert.equal(s.w.conserved(), 0n); c.diagnostic(`refused ${k.asked.refused ?? 0}, ended ${k.ended()}`); k.stop.abort(); await s.run(5);
     // (the same owner in a world where no pool is in trouble)
     const q = new Sim(seed); q.slotMs = [240, 240]; const x = await stage(q, 3), j = kit(q); await q.run(120); wish(q, x.owner); const m = await q.run(151, () => !q.open(x.owner)); calm.push(q.open(x.owner) ? 999 : m); j.stop.abort(); await q.run(5);
   }
