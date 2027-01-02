@@ -112,7 +112,7 @@ prices = createPrices({ now: Date.now, sleep, fetch, log, store: fileStore(`${S.
 prices.onReading = tick;
 void every(3_000, look, "markets", (ms) => new Promise((ok) => { wake = ok; setTimeout(ok, ms); })); void every(600_000, () => volumes.read([...markets.values()].flatMap(poolsOf)), "volume");
 http.createServer((q, r) => {
-  const u = new URL(q.url ?? "/", "http://x");
+  let u: URL; try { u = new URL(q.url ?? "/", "http://x"); } catch { r.statusCode = 400; r.end(); return; } // ("//" is no address: it costs this one request, not the feed)
   if (u.pathname === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); last.forEach((t) => r.write(t)); outs.add(r); r.on("close", () => outs.delete(r)); return; }
   if (u.pathname === "/order") prices!.want(String(u.searchParams.get("m"))); else if (u.pathname === "/") { r.setHeader("content-type", "application/json"); r.write(prices!.health()); }
   r.end();

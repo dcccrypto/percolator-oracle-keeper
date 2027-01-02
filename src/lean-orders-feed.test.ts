@@ -235,6 +235,10 @@ test("what the feed remembers of the depth carries its chain and whether its mon
     const mark = (JSON.parse(fs.readFileSync(file, "utf8")) as { mark: string }).mark; assert.ok(mark.startsWith(`${DEVNET_GENESIS} true `), mark);
   } finally { r.me.p.kill(); await r.over; w.close(); }
 });
+test("a request whose address is none gets a 400, and the feed goes on with its prices", { timeout: 60_000 }, async () => {
+  const w = await world(1), r = run(w.env), get = (at: string) => new Promise<number | string>((ok) => http.get({ host: "127.0.0.1", port: w.env.OF_PORT, path: at }, (x) => { x.resume(); ok(x.statusCode!); }).on("error", (e) => ok(e.message)));
+  try { await r.listen(); for (const at of ["//", "http://", "//a:b", "http://[/"]) { assert.equal(await get(at), 400, `${at}: ${r.me.out}`); assert.equal(r.me.p.exitCode, null, r.me.out); } assert.equal(await get("/"), 200); assert.ok((await r.order(w.ids[0]!)).t); } finally { r.me.p.kill(); await r.over; w.close(); }
+});
 test("a setting that is no finite number in its range: it does not start", { timeout: 60_000 }, async () => {
   const bad: [Record<string, string>, RegExp][] = [[{ OF_ROOM_SHARE: "much" }, /OF_ROOM_SHARE is not a number/], [{ OF_ROOM_SHARE: "2" }, /OF_ROOM_SHARE is not/], [{ OF_ROOM_LEAST_USD: "Infinity" }, /OF_ROOM_LEAST_USD is not/], [{ OF_ROOM_MOST_USD: "Infinity" }, /OF_ROOM_MOST_USD is not/], [{ OF_ROOM_RISE: "-1" }, /OF_ROOM_RISE is not/], [{ OF_ROOM_MOST_USD: "100" }, /under the floor/]];
   await Promise.all(bad.map(async ([set, why]) => { const w = await world(1), r = run({ ...w.env, ...set }), end = setTimeout(() => r.me.p.kill(), 20_000); try { assert.equal(await r.over, 1, `${JSON.stringify(set)}: ${r.me.out}`); assert.match(r.me.out, why); } finally { clearTimeout(end); r.me.p.kill(); w.close(); } }));
