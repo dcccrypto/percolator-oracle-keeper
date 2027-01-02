@@ -17,16 +17,19 @@ import { jcs, type LoadedPolicy, type PoolLeg } from "../pushfeed/policy.ts";
 import { policyTagOf } from "../pushfeed/client.ts";
 import { SOL_MINT, USDC_MINT } from "../pushfeed/user-policy.ts";
 import type { Rule } from "./decide.ts";
-import { SOURCES, type SourceId } from "./sources.ts";
+import { DLMM } from "./dlmm.ts";
+import { byBlock, SOURCES, type PoolId, type SolLeg, type SourceCfg, type SourceId } from "./sources.ts";
 
-const leg = (dex: PoolLeg["dex"], pool: string): PoolLeg => ({ dex, pool, baseMint: SOL_MINT, quoteMint: USDC_MINT, baseDecimals: 9, quoteDecimals: 6 });
+const leg = <D extends string>(dex: D, pool: string): Omit<PoolLeg, "dex"> & { dex: D } => ({ dex, pool, baseMint: SOL_MINT, quoteMint: USDC_MINT, baseDecimals: 9, quoteDecimals: 6 });
 /** the two deepest SOL/USDC pools */
 export const POOLS: PoolLeg[] = [leg("orca-whirlpool", "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"), leg("raydium-clmm", "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv")];
+/** the same two and two checks, each a source of its own */
+export const ONE_POOL: Record<PoolId, SolLeg> = { orca: POOLS[0]!, raydium: POOLS[1]!, meteora: leg(DLMM, "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6"), pumpswap: leg("pumpswap", "Gf7sXMoP8iRw4iiXmJ1nq4vxcRycbGXy5RL8a8LnTd3v") };
 export const MARKET = "SOL-USD", APPROVES = "percolator SOL price robot";
 
-export interface SolPolicy extends Rule { market: string; unitExp: number; makers: SourceId[]; witnesses: SourceId[]; pools: { dex: PoolLeg["dex"]; pool: string }[]; moveBps: number; heartbeatSec: number }
+export interface SolPolicy extends Rule { market: string; unitExp: number; makers: SourceId[]; witnesses: SourceId[]; pools: { dex: string; pool: string }[]; moveBps: number; heartbeatSec: number }
 export interface Settings { cluster: "mainnet-beta" | "devnet" | "local"; genesis: string; program: string; set: string; feed: string; policy: SolPolicy; tickMs: number; robots: { name: string; key: string; home: string }[]; lowBalanceSol: number; fee: { units: number; microLamports: number; mostMicroLamports: number } }
-export interface HomeCfg { index: number; name: string; payer: Keypair; rpc: ProviderCfg[]; node?: ProviderCfg; keys: Partial<Record<SourceId, string>>; hosts: Partial<Record<SourceId, string>>; healthFile?: string; archiveDir?: string }
+export interface HomeCfg { index: number; name: string; payer: Keypair; rpc: ProviderCfg[]; node?: ProviderCfg; poolNodes?: Partial<Record<PoolId, ProviderCfg>>; keys: Partial<Record<SourceId, string>>; hosts: Partial<Record<SourceId, string>>; healthFile?: string; archiveDir?: string }
 
 type Obj = Record<string, unknown>;
 const no = (why: string): never => { throw new Error(why); };
@@ -56,7 +59,9 @@ export function parseSettings(x: unknown): Settings {
   if (cluster !== "local" ? genesis !== GENESIS_HASH[cluster === "devnet" ? "devnet" : "mainnet"] : genesis === GENESIS_HASH.mainnet || genesis === GENESIS_HASH.devnet) no(`settings: genesisHash is not of ${cluster}`);
   const p = fields(o.policy, "policy", ["market", "unitExp", "makers", "witnesses", "pools", "need", "maxSpreadBps", "maxAgeSec", "moveBps", "heartbeatSec"]), ids = (k: "makers" | "witnesses", n: [number, number]) => list(p[k], `policy.${k}`, n).map((s) => (typeof s === "string" && Object.hasOwn(SOURCES, s) ? (s as SourceId) : no(`policy.${k}: unknown source ${JSON.stringify(s)}`)));
   if (p.market !== MARKET) no(`policy.market must be ${MARKET}`); const makers = ids("makers", [2, 6]), witnesses = ids("witnesses", [0, 4]), all = [...makers, ...witnesses], groups = (l: SourceId[]) => new Set(l.map((s) => SOURCES[s].group)).size; once(all, "policy: a source is named twice");
-  const pools = list(p.pools, "policy.pools", all.includes("pools") ? [1, 3] : [0, 0]).map((l, i) => { const q = fields(l, `policy.pools[${i}]`, ["dex", "pool"]); return typeof q.dex === "string" && Object.hasOwn(PROGRAMS, q.dex) ? { dex: q.dex as PoolLeg["dex"], pool: address(q.pool, `policy.pools[${i}].pool`) } : no(`policy.pools[${i}]: unknown dex`); }); once(pools.map((l) => l.pool), "policy: a pool is named twice");
+  // a source of one pool: its pool stands in the list once, by its kind. Beside `pools` the same pool could have two voices
+  const ones = onePools(all), kinds = ones.map((s) => SOURCES[s].dex!); if (ones.length && all.includes("pools")) no("policy: the source pools and a source of one pool can not stand side by side"); for (const m of makers) if (SOURCES[m].checkOnly) no(`policy: ${m} can only be a witness`);
+  const pools = list(p.pools, "policy.pools", all.includes("pools") ? [1, 3] : [ones.length, ones.length]).map((l, i) => { const q = fields(l, `policy.pools[${i}]`, ["dex", "pool"]); return typeof q.dex === "string" && (ones.length ? kinds.includes(q.dex) : Object.hasOwn(PROGRAMS, q.dex)) ? { dex: q.dex, pool: address(q.pool, `policy.pools[${i}].pool`) } : no(`policy.pools[${i}]: unknown dex`); }); once(pools.map((l) => l.pool), "policy: a pool is named twice"); if (ones.length) once(pools.map((l) => l.dex), "policy: two pools for one source");
   const need = number(p.need, "policy.need", 3, 6); if (groups(makers) < 2) no("policy: the makers all stand on one root"); if (groups(all) <= need) no(`policy: ${groups(all)} independent sources for need ${need}: one that is away would stop the price`);
   const policy: SolPolicy = { market: MARKET, unitExp: number(p.unitExp, "policy.unitExp", -6, -6), makers, witnesses, pools, need, maxSpreadBps: number(p.maxSpreadBps, "policy.maxSpreadBps", 10, 100), maxAgeSec: number(p.maxAgeSec, "policy.maxAgeSec", 3, 15), moveBps: number(p.moveBps, "policy.moveBps", 1, 50), heartbeatSec: number(p.heartbeatSec, "policy.heartbeatSec", 2, 15) };
   const robots = list(o.robots, "robots", [3, 8]).map((r, i) => { const q = fields(r, `robots[${i}]`, ["name", "key", "home"]); return { name: text(q.name, `robots[${i}].name`, 32), key: address(q.key, `robots[${i}].key`), home: text(q.home, `robots[${i}].home`, 64) }; });
@@ -80,10 +85,21 @@ export function checkApproval(x: unknown, s: Settings, sha256: string, live: boo
   return { until };
 }
 
+/** the sources of one pool each among these */
+export const onePools = (ids: readonly SourceId[]): PoolId[] => ids.filter((s): s is PoolId => SOURCES[s].dex !== undefined);
+export const sourcesOf = (p: SolPolicy): SourceId[] => [...p.makers, ...p.witnesses];
+/** fewer than two of the sources write a time of their own: then somebody else has to say how good our clock is (clock.ts) */
+export const needsClock = (p: SolPolicy): boolean => sourcesOf(p).filter((s) => !byBlock(s)).length < 2;
+/** how a home asks one of them */
+export function sourceCfg(p: SolPolicy, h: Pick<HomeCfg, "node" | "poolNodes" | "keys" | "hosts">, id: SourceId): SourceCfg {
+  const pools = p.pools.map((l) => ({ ...POOLS[0]!, ...l })), dex = SOURCES[id].dex;
+  return { id, ...(id === "pools" ? { pools, maxSpreadBps: p.maxSpreadBps, node: h.node! } : dex ? { pools: pools.filter((l) => l.dex === dex), maxSpreadBps: p.maxSpreadBps, node: h.poolNodes![id as PoolId]! } : {}), ...(h.keys[id] ? { key: h.keys[id] } : {}), ...(h.hosts[id] ? { host: h.hosts[id] } : {}) };
+}
+
 const operator = (u: URL) => (u.hostname === "127.0.0.1" ? u.host : u.hostname.split(".").slice(-2).join("."));
 /** what every process of a home needs to ask for prices: its nodes and the keys of the services. `index`: which of the three robots lives here */
-interface Asks { index: number; name: string; rpc: ProviderCfg[]; node?: ProviderCfg; /** only for the orders of a pool on another chain than the price's own pools (a test chain): two nodes of THEIR chain, that say how old a block of it is */ slotNodes?: ProviderCfg[]; keys: HomeCfg["keys"]; hosts: HomeCfg["hosts"] }
-const ASKS = ["v", "robot", "home", "rpc", "poolsNode?", "keyFiles?", "hosts?"];
+interface Asks { index: number; name: string; rpc: ProviderCfg[]; node?: ProviderCfg; /** the node of each source of one pool */ poolNodes?: HomeCfg["poolNodes"]; /** only for a local test: who says what time it is, as 127.0.0.1:port */ timeHosts?: string[]; /** only for the orders of a pool on another chain than the price's own pools (a test chain): two nodes of THEIR chain, that say how old a block of it is */ slotNodes?: ProviderCfg[]; keys: HomeCfg["keys"]; hosts: HomeCfg["hosts"] }
+const ASKS = ["v", "robot", "home", "rpc", "poolsNode?", "poolNodes?", "timeHosts?", "keyFiles?", "hosts?"];
 function readAsks(o: Obj, file: string, s: Settings): Asks {
   const local = s.cluster === "local", secret = (f: unknown, what: string) => { const k = readSecretFile(path.resolve(path.dirname(file), text(f, what)), { cluster: "mainnet", what }).trim(); return /^((Bearer|Basic) )?[\x21-\x7e]+$/.test(k) ? k : no(`${what} is not one line of text`); }; if (o.v !== 1) no("home: v must be 1");
   const node = (n: unknown, what: string): ProviderCfg => {
@@ -95,8 +111,12 @@ function readAsks(o: Obj, file: string, s: Settings): Asks {
   if (o.slotNodes !== undefined && s.cluster === "mainnet-beta") no("home.slotNodes is for a pool on another chain than mainnet"); const slotNodes = o.slotNodes === undefined ? undefined : list(o.slotNodes, "home.slotNodes", [2, 4]).map((n, i) => node(n, `home.slotNodes[${i}]`)); if (slotNodes) once(slotNodes.map((r) => operator(new URL(r.url))), "home.slotNodes: two nodes of one operator are away together");
   const all = [...s.policy.makers, ...s.policy.witnesses], files = fields(o.keyFiles ?? {}, "home.keyFiles", ["jupiter?", "pyth?"]), keys: HomeCfg["keys"] = {}; if (files.jupiter !== undefined) keys.jupiter = secret(files.jupiter, "home.keyFiles.jupiter"); if (files.pyth !== undefined) keys.pyth = `Bearer ${secret(files.pyth, "home.keyFiles.pyth").replace(/^Bearer /, "")}`;
   if (all.includes("pyth") && !keys.pyth && !local) no("home.keyFiles.pyth is missing: Pyth answers nobody without a key"); if (all.includes("pools") !== (o.poolsNode !== undefined)) no("home.poolsNode is needed for the source pools, and only for it");
+  // two makers of one company are late, away or wrong together, and then they are one. And no company may hold as many voices as make a price
+  const ones = onePools(all); if (ones.length === 0 && o.poolNodes !== undefined) no("home.poolNodes is only for sources of one pool each"); const at = ones.length ? fields(o.poolNodes ?? {}, "home.poolNodes", ones) : {}, poolNodes = ones.length ? (Object.fromEntries(ones.map((k) => [k, node(at[k], `home.poolNodes.${k}`)])) as NonNullable<HomeCfg["poolNodes"]>) : undefined;
+  if (poolNodes) { const by = (k: PoolId) => operator(new URL(poolNodes[k]!.url)); once(onePools(s.policy.makers).map(by), "home.poolNodes: two makers are read at one operator"); for (const k of ones) if (ones.filter((x) => by(x) === by(k)).length >= s.policy.need) no("home.poolNodes: one operator holds enough voices for a price"); }
+  if (o.timeHosts !== undefined && !local) no("home.timeHosts is for a local test only"); const timeHosts = o.timeHosts === undefined ? undefined : list(o.timeHosts, "home.timeHosts", [1, 8]).map((h) => (/^127\.0\.0\.1:\d+$/.test(String(h)) ? String(h) : no("home.timeHosts must be on this machine")));
   if (o.hosts !== undefined && !local) no("home.hosts is for a local test only"); const hosts = fields(o.hosts ?? {}, "home.hosts", Object.keys(SOURCES).map((k) => `${k}?`)) as HomeCfg["hosts"]; for (const h of Object.values(hosts)) if (new URL(h!).hostname !== "127.0.0.1") no("home.hosts must be on this machine");
-  return { index, name: me.name, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), ...(slotNodes ? { slotNodes } : {}), keys, hosts };
+  return { index, name: me.name, rpc, ...(o.poolsNode === undefined ? {} : { node: node(o.poolsNode, "home.poolsNode") }), ...(poolNodes ? { poolNodes } : {}), ...(timeHosts ? { timeHosts } : {}), ...(slotNodes ? { slotNodes } : {}), keys, hosts };
 }
 const beside = (o: Obj, file: string, k: string, what = `home.${k}`): string => path.resolve(path.dirname(file), text(o[k], what));
 
@@ -117,6 +137,14 @@ export function readOrdersHome(x: unknown, file: string, s: Settings): OrdersHom
   // a block is dated by three voices: the two nodes of `rpc` (or `slotNodes`) and the pools' node. Two of one company are away together, and late together: then the good one is taken for the wrong one, and old words count as new (orders.ts, `Marks`)
   if (asks.node && (asks.slotNodes ?? asks.rpc).some((r) => of(r) === of(asks.node!))) no("home.poolsNode is of the operator of one of the nodes that date its blocks: it needs one of its own");
   return { ...asks, port: number(o.port, "home.port", s.cluster === "local" ? 0 : 1_024, 65_535), marketsFile: beside(o, file, "marketsFile"), minUsd: number(o.minUsd, "home.minUsd", 1, 1_000, false), pool };
+}
+/**
+ * Who dates the blocks (orders.ts, `Marks`). With `pools`: each node has a voice. With sources of one pool each there may be only two companies in a home, so each company has one voice, whatever number of its nodes are asked: two late nodes of one
+ * company are no majority. `of`: whose voice a node is, by the name that it is asked under
+ */
+export function datedBy(h: Pick<OrdersHome, "rpc" | "slotNodes" | "poolNodes">): { names: string[]; pools: string[]; of: (node: string) => string; joint: boolean } {
+  const own = (h.slotNodes ?? h.rpc).map((r, i) => [`${h.slotNodes ? "slots" : "node"} ${i + 1}`, r] as const); if (!h.poolNodes) return { names: [...own.map(([n]) => n), "pools"], pools: ["pools"], of: (n) => n, joint: false };
+  const by = new Map<string, string>([...own, ...Object.entries(h.poolNodes)].map(([n, r]) => [n, operator(new URL(r!.url))])); return { names: [...new Set(by.values())], pools: [...new Set(Object.keys(h.poolNodes).map((k) => by.get(k)!))], of: (n) => by.get(n) ?? n, joint: true };
 }
 /** No approval: it signs nothing, and one that ends must not stand in the way of a close. What binds it is the chain: the feed there carries the hash of these settings' policy (`checkMarket`) */
 export function startOrders(argv: string[]): { settings: Settings; home: OrdersHome; sha256: string } {

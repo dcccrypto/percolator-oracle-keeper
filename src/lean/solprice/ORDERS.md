@@ -18,6 +18,8 @@
 
 **How good is our own clock?** Nobody can write a word before he has made it, so a word that is ahead of our clock shows how far that is behind. The best one of the last minute counts, the second best host of the four that write a time (one with a wrong clock changes nothing), and 0.65 s on top, for the best words come 0.1 to 0.65 s after their time. More than 1 s: no openings, `PFP ALERT kind=clock`. More than 3 s, or not known (the first 20 s after a start, or fewer than two such hosts): no price.
 
+With sources that write no time (pools alone) four time servers say it instead: POOLS.md.
+
 **That estimate can be short.** It takes the best word of the last minute to be at most 0.65 s old when it comes. Pyth, Kraken and Bitstamp write whole seconds, so up to 1 s is cut off, and as they are asked at a steady pace it can stay so for minutes; and an answer is waited for 2 s. A late clock then counts as less late than it is: by under 1 s while answers are quick, by 2.25 s in a model where every answer of a minute takes 1.9 s. Openings go on with a clock that much more than 1 s late. A word still counts from no later than when it was asked for, so it counts for an order that came after it was made only as far as the service's word was already old when we asked (0.4 s at most in the model, not measured on the real services), and the 4 s and 4.6 s above are longer by up to that. With a clock that is right it changes nothing. Keep the clock by NTP.
 
 ## Whatever fails, opening stops before closing

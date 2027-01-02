@@ -5,6 +5,7 @@
  * before that moment may have the price. The rule is asked twice: of all that was said, as the robot does, and of the newest words alone. Both have to say yes, and the second one makes the number.
  */
 import { decide, type Rule, type Voice } from "./decide.ts";
+import { byBlock, ofPools } from "./sources.ts";
 
 /** ms: the oldest word in a price may be so old when a server signs (mn-freelook-root-1230/SIZE.md: nothing to win with 4 s, with 10 s there is). The servers hold to it (`maxAgeMs`) */
 export const MOST_AGE_MS = 4_000;
@@ -28,12 +29,14 @@ const FAR = 50, CHAIN = 500, SILENT_MS = 3_500;
  */
 export class Marks {
   private of: Map<string, { t: number; slot: number }[]>;
-  constructor(nodes: readonly string[], /** so many have to be left */ private least: 1 | 2 = 2) { this.of = new Map(nodes.map((n) => [n, []])); }
+  constructor(nodes: readonly string[], /** so many have to be left */ private least: 1 | 2 = 2, /** those that the pools are read from: they say which chain it is */ private pools: readonly string[] = ["pools"]) { this.of = new Map(nodes.map((n) => [n, []])); }
   /** the newest slot that counts, and when it was asked for */ newest(now: number): { t: number; slot: number } | undefined { const l = this.ones(now)[0]; return l && l.find((m) => m.slot === l.at(-1)!.slot); }
   note(node: string, asked: number, slot: number): void { this.of.set(node, [...(this.of.get(node) ?? []).filter((m) => m.t > asked - KEEP_MS), { t: asked, slot }].sort((a, b) => a.t - b.t)); }
+  /** the same for a company that is asked at several nodes and has one voice: what one of them says does not count while another one was further on a moment ago */
+  noteNewest(company: string, asked: number, slot: number): void { const l = this.of.get(company)?.at(-1); if (!l || slot >= l.slot || asked - l.t > SILENT_MS) this.note(company, asked, slot); }
   /** the nodes that count now, the newest slot first */
   private ones(now: number): { t: number; slot: number }[][] {
-    const pools = this.of.get("pools")?.at(-1), l = [...this.of.values()].filter((x) => x.length && now - x.at(-1)!.t <= SILENT_MS && x.at(-1)!.t - x.find((m) => m.slot === x.at(-1)!.slot)!.t <= SILENT_MS && (!pools || Math.abs(x.at(-1)!.slot - pools.slot) <= CHAIN)).sort((a, b) => b.at(-1)!.slot - a.at(-1)!.slot);
+    const pools = this.pools.flatMap((n) => this.of.get(n)?.at(-1) ?? []).sort((a, b) => b.slot - a.slot)[0], l = [...this.of.values()].filter((x) => x.length && now - x.at(-1)!.t <= SILENT_MS && x.at(-1)!.t - x.find((m) => m.slot === x.at(-1)!.slot)!.t <= SILENT_MS && (!pools || Math.abs(x.at(-1)!.slot - pools.slot) <= CHAIN)).sort((a, b) => b.at(-1)!.slot - a.at(-1)!.slot);
     while (l.length > 3 - this.least && l[0]!.at(-1)!.slot - l[1]!.at(-1)!.slot > FAR) l.shift(); return l.length < this.least ? [] : l;
   }
   /** the latest moment after which this block was surely made; undefined: nobody can say */
@@ -44,13 +47,13 @@ export class Marks {
 
 export interface Heard extends Voice { /** when it was asked for */ asked: number }
 /** The moment after which this word was surely made: never later than when it was asked for, for a time ahead of ours says nothing. `slow`: so far our clock may be behind (`SolPrices.slow`), and a time that others write counts as so much earlier. The pools' and Jupiter's time is that of their block and nothing else: the chain's clock may be ahead while a node stands still, and some seconds behind everywhere at once */
-export function madeAfter(v: Heard, marks: Marks, now: number, slow: number): number | undefined { const at = v.id !== "jupiter" && v.id !== "pools" ? v.at - slow : v.block === undefined ? undefined : marks.from(v.block, now); return at === undefined ? undefined : Math.min(at, v.asked); }
+export function madeAfter(v: Heard, marks: Marks, now: number, slow: number): number | undefined { const at = !byBlock(v.id) ? v.at - slow : v.block === undefined ? undefined : marks.from(v.block, now); return at === undefined ? undefined : Math.min(at, v.asked); }
 
 export interface OrderPrice { /** it is for every order that came before this */ at: number; px: number }
 export function priceFor(all: readonly Heard[], marks: Marks, rule: Rule, now: number, /** nobody knows how good our clock is: no price */ slow: number | undefined): OrderPrice | undefined {
   if (slow === undefined || slow > SLOWEST_MS) return;
   // (the pools are as old as their block here too: a late clock of the chain does not take them out, a node that stands still does)
-  if ("no" in decide(all.map((v) => (v.id === "pools" ? { ...v, at: madeAfter(v, marks, now, slow) ?? -Infinity } : v)), rule, now)) return;
+  if ("no" in decide(all.map((v) => (ofPools(v.id) ? { ...v, at: madeAfter(v, marks, now, slow) ?? -Infinity } : v)), rule, now)) return;
   const told = all.flatMap((v) => { const at = madeAfter(v, marks, now, slow); return at === undefined || now - at > SAID_BY_MS ? [] : [{ ...v, at }]; });
   for (const at of [...new Set(told.map((v) => v.at))].sort((a, b) => b - a)) { const v = decide(told.filter((x) => x.at >= at), rule, now); if (!("no" in v)) return { at, px: v.px }; }
   return;

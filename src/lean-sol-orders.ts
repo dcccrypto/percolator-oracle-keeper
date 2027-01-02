@@ -12,17 +12,18 @@ import { toUnits } from "./lean/price/market.ts";
 import { sleep } from "./lean/price/settings.ts";
 import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import { accountsOf, checkMarket } from "./lean/solprice/market.ts";
+import { Clock } from "./lean/solprice/clock.ts";
 import { Marks, priceFor, SAID_BY_MS, SLOW_MS, SLOWEST_MS, type OrderPrice } from "./lean/solprice/orders.ts";
 import { setBack, SolPrices } from "./lean/solprice/prices.ts";
-import { MARKET, policyOf, POOLS, startOrders } from "./lean/solprice/settings.ts";
-import { makeSource, type SourceId } from "./lean/solprice/sources.ts";
+import { datedBy, MARKET, needsClock, policyOf, sourceCfg, sourcesOf, startOrders } from "./lean/solprice/settings.ts";
+import { makeSource, ofPools, type SourceId } from "./lean/solprice/sources.ts";
 
 const log = (event: string, x: Record<string, unknown>) => console.log(`${new Date().toISOString()} ${pfp(event, x)}`);
 console.error = console.warn = () => log("FAIL", { stage: "library", err: "a library wrote a message" });
 process.on("unhandledRejection", (e) => log("FAIL", { stage: "unhandled", err: errText(e) })); process.on("uncaughtException", (e) => { log("STOP", { err: errText(e) }); process.exit(1); });
 
 /** an order waits for the slowest of three voices, so they are asked more often than for the robots. Jupiter and Kraken count calls: with the robot's own on the same key and address this stays under one a second */
-const EVERY_MS: Record<SourceId, number> = { pools: 1_000, jupiter: 2_000, pyth: 1_000, coinbase: 1_000, kraken: 2_000, bitstamp: 1_000 };
+const EVERY_MS: Record<SourceId, number> = { pools: 1_000, jupiter: 2_000, pyth: 1_000, coinbase: 1_000, kraken: 2_000, bitstamp: 1_000, orca: 1_000, raydium: 1_000, meteora: 1_000, pumpswap: 1_000 };
 const SLOT_MS = 1_000, LOOK_MS = 2_000, /** no node has shown the pool for so long: nothing opens */ BLIND_MS = 10_000; const /** slots: what a node shows that is so far behind the newest slot does not count */ BEHIND = 25, /** so long without a price for orders is told */ QUIET_MS = 10_000;
 
 async function main() {
@@ -30,7 +31,7 @@ async function main() {
   // a clock that is set back leaves times from before that are now ahead: of the nodes' slots, of words, of the last line. A new process has none of them
   const back = setBack(), still = () => { const ms = back(); if (ms) { log("STOP", { err: `the clock was set back by ${ms} ms: starting anew` }); process.exit(1); } }; setInterval(still, 100);
   const { settings, home } = s, { policy } = settings, id = home.pool.cfg; log("SETTINGS", { cluster: settings.cluster, robot: home.name, home: settings.robots[home.index]!.home, sha256: s.sha256, policyHash: policyOf(settings).hashHex, pool: id, minUsd: home.minUsd });
-  const env = { now: Date.now, sleep, fetch, log: (l: string) => log("PRICE", { said: l }), store: { get: () => undefined, set: () => {} } }, slotNodes = home.slotNodes?.map((r, i) => new Node(`slots ${i + 1}`, env, r)), /** how old a block of the price's own pools is */ marks = new Marks([...(slotNodes ?? home.rpc).map((_, i) => `${slotNodes ? "slots" : "node"} ${i + 1}`), "pools"]), /** which slot the chain of the pool that is served is in: one node is enough to say that it moves */ own = new Marks(home.rpc.map((_, i) => `node ${i + 1}`), 1);
+  const env = { now: Date.now, sleep, fetch, log: (l: string) => log("PRICE", { said: l }), store: { get: () => undefined, set: () => {} } }, slotNodes = home.slotNodes?.map((r, i) => new Node(`slots ${i + 1}`, env, r)), /** how old a block of the price's own pools is */ dated = datedBy(home), marks = new Marks(dated.names, 2, dated.pools), mark = (node: string, asked: number, slot: number) => (dated.joint ? marks.noteNewest(dated.of(node), asked, slot) : marks.note(node, asked, slot)), /** which slot the chain of the pool that is served is in: one node is enough to say that it moves */ own = new Marks(home.rpc.map((_, i) => `node ${i + 1}`), 1);
   const every = (ms: number, f: () => Promise<void>) => void (async () => { for (;;) { const t = Date.now(); try { await f(); } catch (e) { log("FAIL", { stage: "loop", err: errText(e) }); } await sleep(Math.max(200, ms - (Date.now() - t))); } })();
 
   // ---- the chain: is this the right pool, how much may be open, and which slot is it ----
@@ -47,23 +48,23 @@ async function main() {
     cap = bad ? 0n : good.map((m) => m.capUsd).reduce((a, x) => (x < a ? x : a)); if (good.length) last_ = { lastSlot: Math.max(...good.map((m) => m.lastSlot)), lastSec: Math.max(...good.map((m) => m.lastSec)) }; if ((bad ?? "") !== wrong) { wrong = bad ?? ""; log(bad ? "ALERT" : "OK", { kind: "market", say: bad ? `${bad}: no openings` : "fits again" }); }
   };
   for (let i = 0; ; i++) { await look(); if (cap !== undefined) break; if (i === 0) log("ALERT", { kind: "nodes", say: "none of this home's nodes shows the pool yet" }); await sleep(1_000); }
-  every(LOOK_MS, look); for (const n of nodes) every(SLOT_MS, async () => { const t = Date.now(); if (n.node.may()) try { const x = await n.node.slot(); if (n.shown) { own.note(n.node.name, t, x); if (!slotNodes) marks.note(n.node.name, t, x); } } catch { /* it is away; the others go on */ } });
-  for (const n of slotNodes ?? []) every(SLOT_MS, async () => { const t = Date.now(); if (n.may()) try { marks.note(n.name, t, await n.slot()); } catch { /* the same */ } });
+  every(LOOK_MS, look); for (const n of nodes) every(SLOT_MS, async () => { const t = Date.now(); if (n.node.may()) try { const x = await n.node.slot(); if (n.shown) { own.note(n.node.name, t, x); if (!slotNodes) mark(n.node.name, t, x); } } catch { /* it is away; the others go on */ } });
+  for (const n of slotNodes ?? []) every(SLOT_MS, async () => { const t = Date.now(); if (n.may()) try { mark(n.name, t, await n.slot()); } catch { /* the same */ } });
 
   // ---- the price ----
-  const outs = new Set<http.ServerResponse>(); let last: OrderPrice | undefined, line = "", saidAt = Date.now(), quiet = false, noted = 0, late = false;
+  const outs = new Set<http.ServerResponse>(); const noted = new Map<string, number>(), clock = needsClock(policy) ? new Clock(env, home.timeHosts) : undefined; let last: OrderPrice | undefined, line = "", saidAt = Date.now(), quiet = false, late = false;
   const tell = () => {
-    still(); const now = Date.now(), heard = prices.heard(), pools = heard.find((v) => v.id === "pools"); if (pools?.block !== undefined && pools.asked !== noted) marks.note("pools", (noted = pools.asked), pools.block); // the pools' node is the third that names a slot
+    still(); const now = Date.now(), heard = prices.heard(); for (const v of heard) if (ofPools(v.id) && v.block !== undefined && v.asked !== noted.get(v.id)) { noted.set(v.id, v.asked); mark(v.id, v.asked, v.block); } // the pools' nodes name slots too
     const slow = prices.slow(), p = priceFor(heard, marks, policy, now, slow), px = p && toUnits(p.px, policy.unitExp);
     if (p && px && (!last || p.at > last.at)) { last = p; line = `${JSON.stringify({ m: id, at: p.at, px: `${px}`, capUsd: `${capNow()}`, chain: chainOff(), ...(last_ ? { until: last_.lastSlot } : {}) })}\n`; for (const o of outs) o.write(line); saidAt = now; if (quiet) { quiet = false; log("OK", { kind: "order_price", say: "there is one again" }); } }
     else if (!quiet && now - saidAt > QUIET_MS) { quiet = true; log("ALERT", { kind: "order_price", say: "no price for orders for 10 s: this home fills none", ...(slow === undefined || slow > SLOWEST_MS ? { clock: slow === undefined ? "not measured" : `may be ${slow} ms behind: set it (chrony, timesyncd)` } : {}) }); }
     const bad = slow !== undefined && slow > SLOW_MS; if (bad !== late) { late = bad; log(bad ? "ALERT" : "OK", { kind: "clock", say: bad ? `this machine's clock may be ${slow} ms behind: no openings, set it (chrony, timesyncd)` : "the clock is good again" }); }
   };
-  const pools = policy.pools.map((l) => ({ ...POOLS[0]!, ...l })), prices = new SolPrices(env, MARKET, policy, [...policy.makers, ...policy.witnesses].map((x) => ({ maker: policy.makers.includes(x), source: makeSource(env, { id: x, ...(x === "pools" ? { pools, maxSpreadBps: policy.maxSpreadBps, node: home.node! } : {}), ...(home.keys[x] ? { key: home.keys[x] } : {}), ...(home.hosts[x] ? { host: home.hosts[x] } : {}) }) })), { everyMs: EVERY_MS, onAnswer: tell });
+  const prices = new SolPrices(env, MARKET, policy, sourcesOf(policy).map((x) => ({ maker: policy.makers.includes(x), source: makeSource(env, sourceCfg(policy, home, x)) })), { everyMs: EVERY_MS, onAnswer: tell, ...(clock ? { slow: () => clock.slow() } : {}) });
   const web = http.createServer((q, r) => {
     still(); const path = (q.url ?? "/").split("?")[0]; if (path === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); if (last && Date.now() - last.at <= SAID_BY_MS) r.write(line); outs.add(r); r.flushHeaders(); r.on("close", () => outs.delete(r)); return; }
     if (path === "/") { const now = Date.now(); r.setHeader("content-type", "application/json"); r.write(JSON.stringify({ order: last ? { px: last.px, ageMs: now - last.at, saidMsAgo: now - saidAt } : null, capUsd: `${capNow()}`, clockMayBeBehindMs: prices.slow() ?? null, chainClockMs: chainOff() ?? null, market: wrong || "fits", nodes: nodes.map((n) => ({ ok: n.node.ok, failed: n.node.failed, code: n.node.code, fits: n.fits })), all: JSON.parse(prices.health()) })); } r.end();
   });
-  web.on("error", (e) => { log("STOP", { err: errText(e) }); process.exit(1); }); web.listen(home.port, "127.0.0.1", () => { log("START", { port: (web.address() as { port: number }).port }); prices.start(); });
+  web.on("error", (e) => { log("STOP", { err: errText(e) }); process.exit(1); }); web.listen(home.port, "127.0.0.1", () => { log("START", { port: (web.address() as { port: number }).port }); clock?.start(); prices.start(); });
 }
 main().catch((e) => { log("STOP", { err: errText(e) }); process.exit(1); });

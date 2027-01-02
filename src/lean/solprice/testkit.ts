@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { GENESIS_HASH } from "../../rpc-failover.ts";
 import { APPROVES, parseSettings, policyOf, POOLS } from "./settings.ts";
-import { PYTH_SOL_USD, type SourceId } from "./sources.ts";
+import { PYTH_SOL_USD, type PoolId, type SourceId } from "./sources.ts";
 import { testDir } from "../../testkit/tmp.ts";
 
 const addr = () => Keypair.generate().publicKey.toBase58(), DAY = 86_400_000, day = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -40,8 +40,10 @@ export function files(o: Edits = {}) {
   return { dir, keys, put, args, settings, sha, homeDir: path.join(dir, HOMES[n]!) };
 }
 
+/** the sources that stood here before those of one pool each */
+export type Six = Exclude<SourceId, PoolId>;
 /** what a service answers for this price at this time; `block` for Jupiter */
-export function answer(id: Exclude<SourceId, "pools">, px: number, at: number, block = 1): unknown {
+export function answer(id: Exclude<SourceId, "pools" | PoolId>, px: number, at: number, block = 1): unknown {
   const bid = String(px * 0.9999), ask = String(px * 1.0001), s = Math.floor(at / 1_000);
   switch (id) {
     case "jupiter": return { So11111111111111111111111111111111111111112: { usdPrice: px, blockId: block, decimals: 9 } };

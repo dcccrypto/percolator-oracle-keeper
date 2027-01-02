@@ -10,9 +10,9 @@ import { checkMarket } from "./market.ts";
 import { GAP, LAND_MS, madeAfter, Marks, MOST_AGE_MS, priceFor, SAID_BY_MS, SLOWEST_MS, type Heard } from "./orders.ts";
 import { LATEST_MS, SolPrices } from "./prices.ts";
 import { POOLS, startOrders } from "./settings.ts";
-import { makeSource, SOURCES, type SourceId } from "./sources.ts";
+import { makeSource, SOURCES } from "./sources.ts";
 import type { Word } from "./decide.ts";
-import { answer, listen, NOW, ordersFiles, poolAccounts } from "./testkit.ts";
+import { answer, listen, NOW, ordersFiles, poolAccounts, type Six as SourceId } from "./testkit.ts";
 
 const RULE: Rule = { need: 3, maxSpreadBps: 100, maxAgeSec: 10 }, T = 1_800_000_000_000, MAKERS = ["pools", "jupiter", "pyth"], sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
 /** a chain of 215 ms a slot, whose node is asked every second */
