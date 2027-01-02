@@ -4,25 +4,37 @@
  */
 import { SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { Node, type Env, type ProviderCfg } from "../price/nodes.ts";
-import { More, Plan, says, type MarketCfg } from "../price/pools.ts";
+import { More, Plan, says, type At, type MarketCfg } from "../price/pools.ts";
 import type { PoolLeg } from "../pushfeed/policy.ts";
 import { SOL_MINT } from "../pushfeed/user-policy.ts";
 import type { Word } from "./decide.ts";
+import { DLMM, dlmmPrice } from "./dlmm.ts";
 
 export const PYTH_SOL_USD = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
-export type SourceId = "pools" | "jupiter" | "pyth" | "coinbase" | "kraken" | "bitstamp";
+/** one pool each, read by itself through a node of its own; `pools` is several in one picture */
+export type PoolId = "orca" | "raydium" | "meteora" | "pumpswap";
+export type SourceId = "pools" | "jupiter" | "pyth" | "coinbase" | "kraken" | "bitstamp" | PoolId;
 /**
  * `group`: Jupiter says that the price of SOL, unlike other tokens', comes from an oracle, and not from which one: so it and Pyth have one voice.
+ * `dex`: a source of one pool, and of which kind. Four programs and four pools, but one chain and one USDC: what stops or moves all of them at once no rule here can see (POOLS.md).
+ * `checkOnly`: too little money lies in it to make a price: it can only stop one.
  * `licence`: the exchange's terms forbid to publish a price that is made of its own without a licence. Without one it is a witness only.
  */
-export const SOURCES: Record<SourceId, { group: string; host: string; everyMs: number; licence?: true; keyHeader?: string }> = {
+export const SOURCES: Record<SourceId, { group: string; host: string; everyMs: number; licence?: true; keyHeader?: string; dex?: string; checkOnly?: true }> = {
   pools: { group: "pools", host: "", everyMs: 2_000 },
   jupiter: { group: "oracles", host: "https://api.jup.ag", everyMs: 3_000, keyHeader: "x-api-key" },
   pyth: { group: "oracles", host: "https://hermes.pyth.network", everyMs: 2_000, keyHeader: "authorization" },
   coinbase: { group: "coinbase", host: "https://api.exchange.coinbase.com", everyMs: 2_000, licence: true },
   kraken: { group: "kraken", host: "https://api.kraken.com", everyMs: 2_000, licence: true },
   bitstamp: { group: "bitstamp", host: "https://www.bitstamp.net", everyMs: 2_000, licence: true },
+  orca: { group: "orca", host: "", everyMs: 2_000, dex: "orca-whirlpool" },
+  raydium: { group: "raydium", host: "", everyMs: 2_000, dex: "raydium-clmm" },
+  meteora: { group: "meteora", host: "", everyMs: 2_000, dex: DLMM, checkOnly: true },
+  pumpswap: { group: "pumpswap", host: "", everyMs: 2_000, dex: "pumpswap", checkOnly: true },
 };
+/** its words are as old as a block: it writes no time of its own */
+export const byBlock = (id: string): boolean => id === "jupiter" || ofPools(id);
+export const ofPools = (id: string): boolean => id === "pools" || SOURCES[id as SourceId]?.dex !== undefined;
 /** no answer by then is none */
 export const ANSWER_MS = 2_000;
 const MOST_CHARS = 64_000;
@@ -56,7 +68,7 @@ async function get(env: Pick<Env, "fetch" | "sleep">, url: string, headers: Reco
 }
 
 /** what an answer says; exported for the tests */
-export const READ: Record<Exclude<SourceId, "pools" | "jupiter">, { path: string; word(j: any): Word }> = {
+export const READ: Record<Exclude<SourceId, "pools" | "jupiter" | PoolId>, { path: string; word(j: any): Word }> = {
   pyth: { path: `/v2/updates/price/latest?ids[]=${PYTH_SOL_USD}&parsed=true`, word: (j) => {
     const p = j?.parsed?.length === 1 ? j.parsed[0] : bad(); if (String(p?.id).replace(/^0x/, "") !== PYTH_SOL_USD) bad();
     const e = p.price?.expo, px = num(p.price?.price) * 10 ** (Number.isInteger(e) && e <= 0 && e >= -18 ? e : bad()), doubt = p.price?.conf, conf = (typeof doubt === "number" ? doubt : typeof doubt === "string" && /^\d+$/.test(doubt) ? Number(doubt) : bad()) * 10 ** e;
@@ -68,18 +80,20 @@ export const READ: Record<Exclude<SourceId, "pools" | "jupiter">, { path: string
   bitstamp: { path: "/api/v2/ticker/solusd/", word: (j) => ({ px: middle(num(j?.bid), num(j?.ask)), at: num(j?.timestamp) * 1_000 }) },
 };
 
-export interface SourceCfg { id: SourceId; /** of `pools` */ pools?: PoolLeg[]; maxSpreadBps?: number; node?: ProviderCfg; /** the line that goes into the key's header */ key?: string; /** a local chain's test only */ host?: string }
+/** a pool of SOL against USDC, of a kind that price/pools.ts reads, or dlmm.ts */
+export type SolLeg = Omit<PoolLeg, "dex"> & { dex: string };
+export interface SourceCfg { id: SourceId; /** of `pools`, or the one of a source with one */ pools?: SolLeg[]; maxSpreadBps?: number; node?: ProviderCfg; /** the line that goes into the key's header */ key?: string; /** a local chain's test only */ host?: string }
 export interface Source { id: SourceId; read(): Promise<Word> }
 
 export function makeSource(env: Env, c: SourceCfg): Source {
   const s = SOURCES[c.id], host = c.host ?? s.host, headers: Record<string, string> = c.key && s.keyHeader ? { [s.keyHeader]: c.key } : {};
-  if (c.id === "pools") {
+  if (c.id === "pools" || s.dex) {
     // the pools through one node, in one picture with the chain's own clock: a chain that stands still, or a node that is behind, gives an old time
-    const node = new Node("pools", env, c.node!), plan = new Plan(), m: MarketCfg = { id: "SOL-USD", pools: c.pools!, maxSpreadBps: c.maxSpreadBps!, dexVol24hUsd: 0 }, clock = SYSVAR_CLOCK_PUBKEY.toBase58();
+    const node = new Node(c.id, env, c.node!), plan = new Plan(), leg = c.pools![0]!, steps = s.dex === DLMM, m: MarketCfg = { id: "SOL-USD", pools: c.pools! as PoolLeg[], maxSpreadBps: c.maxSpreadBps!, dexVol24hUsd: 0 }, clock = SYSVAR_CLOCK_PUBKEY.toBase58();
     return { id: c.id, read: async () => {
       if (!node.may()) throw new Away(429);
-      const p = await node.picture([clock, ...plan.keys(m)]).catch(() => { throw new Away(node.code); }), t = p.at.get(clock)?.data; if (!t || t.length < 40) return bad();
-      let px: number | undefined; try { px = says(m, p.at, plan)?.px; } catch (e) { if (!(e instanceof More)) throw e; } // (a kind of pool that is priced by its vaults needs a second look)
+      const p = await node.picture([clock, ...(steps ? [leg.pool] : plan.keys(m))]).catch(() => { throw new Away(node.code); }), t = p.at.get(clock)?.data; if (!t || t.length < 40) return bad();
+      let px: number | undefined; try { px = steps ? dlmmPrice(leg, p.at as At) : says(m, p.at, plan)?.px; } catch (e) { if (!(e instanceof More)) throw e; } // (a kind of pool that is priced by its vaults needs a second look)
       if (px === undefined) return unsure(); const at = Number(t.readBigInt64LE(32)) * 1_000, now = env.now(); return { px, at: at > now && at - now <= CHAIN_AHEAD_MS ? now : at, block: p.slot };
     } };
   }
@@ -92,5 +106,5 @@ export function makeSource(env: Env, c: SourceCfg): Source {
       if (block && b - block > JUMP + (now - came) / BLOCK_MS) return bad(); if (b > block) { since = block ? now : undefined; block = b; came = now; } if (since === undefined || b < block) return bad(); return { px, at: since, block: b };
     } };
   }
-  const r = READ[c.id]; return { id: c.id, read: async () => { const j = await get(env, `${host}${r.path}`, headers); try { return r.word(j); } catch (e) { throw e instanceof Away ? e : new Away(2); } } };
+  const r = READ[c.id as keyof typeof READ]; return { id: c.id, read: async () => { const j = await get(env, `${host}${r.path}`, headers); try { return r.word(j); } catch (e) { throw e instanceof Away ? e : new Away(2); } } };
 }

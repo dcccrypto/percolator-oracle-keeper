@@ -20,6 +20,8 @@ npm run lean-sol-pusher -- --check settings.json
 ```
 says the chain and two hashes: `sha256` goes into the approval, `policyHash` onto the feed (InitFeed; later SetPolicy, which waits a day). A robot serves only a feed that carries the hash of its own policy, so all three have the same rule or do not post.
 
+For a price from pools alone start from `example/settings-pools.json` and `example/home-pools.json` (POOLS.md): no key of a price service, two operators in each home, and UDP to port 123 open.
+
 ## 4. Approval
 `example/approval.json`: the settings' sha256, the three keys, `mode` `dry` or `live`, whose yes and in which words, until when (92 days at most). One changed letter in the settings makes it void. It is not signed: it stops mistakes, not somebody who has got into the home.
 

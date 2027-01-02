@@ -12,8 +12,7 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, V
 import { FailedTransactionMetadata, LiteSVM, Clock } from "litesvm";
 import * as PF from "../rewrite/vendor/companions/pushfeed.js";
 import { parseSettings, policyOf } from "./settings.ts";
-import { answer, files, listen, NOW, poolAccounts } from "./testkit.ts";
-import type { SourceId } from "./sources.ts";
+import { answer, files, listen, NOW, poolAccounts, type Six as SourceId } from "./testkit.ts";
 
 /** PUSH_FEED_SO: another file of the program */
 const ELF = process.env.PUSH_FEED_SO || path.join(import.meta.dirname, "../rewrite/e2e/programs/push_feed.so"), LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111"), GENESIS = "LocaLchain1111111111111111111111111111111111", sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });

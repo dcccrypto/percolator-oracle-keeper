@@ -14,7 +14,7 @@ import { errText, pfp, Said } from "./lean/pushfeed/log.ts";
 import { LAMPORTS_PER_SOL, PushFeedPusher } from "./lean/pushfeed/pusher.ts";
 import { retryTransient } from "./lean/pushfeed/rpcfetch.ts";
 import { robotClock, SolPrices } from "./lean/solprice/prices.ts";
-import { check, checkSet, MARKET, policyOf, POOLS, start, type Start } from "./lean/solprice/settings.ts";
+import { check, checkSet, MARKET, policyOf, sourceCfg, sourcesOf, start, type Start } from "./lean/solprice/settings.ts";
 import { makeSource } from "./lean/solprice/sources.ts";
 
 const log = (l: string) => console.log(`${new Date().toISOString()} ${l}`);
@@ -36,7 +36,7 @@ async function main() {
   const p = parseRoot(r.data); try { const gone = checkSet(settings, parseSet(k.data), [p.admin, p.guardian, p.pauser0, p.pauser1].map((x) => x.toBase58())); if (gone.length) log(pfp("ALERT", { kind: "robot_without_key", robots: gone.join(",") })); } catch (e) { throw new Said(`refusing to start: ${(e as Error).message}`); }
 
   const env = { now: Date.now, sleep, fetch, log: (l: string) => log(pfp("PRICE", { said: l })), store: { get: () => undefined, set: () => {} } };
-  const pools = policy.pools.map((l) => ({ ...POOLS[0]!, ...l })), prices = new SolPrices(env, MARKET, policy, [...policy.makers, ...policy.witnesses].map((id) => ({ maker: policy.makers.includes(id), source: makeSource(env, { id, ...(id === "pools" ? { pools, maxSpreadBps: policy.maxSpreadBps, node: home.node! } : {}), ...(home.keys[id] ? { key: home.keys[id] } : {}), ...(home.hosts[id] ? { host: home.hosts[id] } : {}) }) })));
+  const prices = new SolPrices(env, MARKET, policy, sourcesOf(policy).map((id) => ({ maker: policy.makers.includes(id), source: makeSource(env, sourceCfg(policy, home, id)) })));
   const pusher = new PushFeedPusher({
     conn: ring, programId, set, payer: home.payer, policies: [policyOf(settings)], ...robotClock(prices), live, log, tickMs: settings.tickMs, tickPhaseMs: Math.floor((settings.tickMs * home.index) / settings.robots.length), landWaitMs: 5_000, keepYoung: true, fee: settings.fee, lut: null,
     lowBalanceLamports: Math.round(settings.lowBalanceSol * LAMPORTS_PER_SOL), ...(healthFile ? { healthFile } : {}), ...(home.archiveDir ? { archiveDir: home.archiveDir } : {}),

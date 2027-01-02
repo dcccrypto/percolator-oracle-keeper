@@ -4,7 +4,7 @@ import { decide, partBps, type Rule, type Voice, type Word } from "./decide.ts";
 import { SolPrices } from "./prices.ts";
 import { Away, SOURCES, Unsure, type SourceId } from "./sources.ts";
 
-const RULE: Rule = { need: 3, maxSpreadBps: 100, maxAgeSec: 10 }, T = 1_800_000_000_000, MAKERS = ["pools", "jupiter", "pyth"], IDS = Object.keys(SOURCES) as SourceId[];
+const RULE: Rule = { need: 3, maxSpreadBps: 100, maxAgeSec: 10 }, T = 1_800_000_000_000, MAKERS = ["pools", "jupiter", "pyth"], IDS = (Object.keys(SOURCES) as SourceId[]).filter((id) => !SOURCES[id].dex);
 /** [price, seconds old] or a price */
 type Px = number | [number, number];
 const voices = (px: Partial<Record<SourceId, Px>>): Voice[] => Object.entries(px).map(([id, v]) => {

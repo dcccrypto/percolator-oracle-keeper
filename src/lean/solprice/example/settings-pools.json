@@ -1,0 +1,67 @@
+{
+  "v": 1,
+  "cluster": "mainnet-beta",
+  "genesisHash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "program": "<PushFeed program>",
+  "set": "<set of the three keys>",
+  "feed": "<SOL feed>",
+  "policy": {
+    "market": "SOL-USD",
+    "unitExp": -6,
+    "makers": [
+      "orca",
+      "raydium"
+    ],
+    "witnesses": [
+      "meteora",
+      "pumpswap"
+    ],
+    "pools": [
+      {
+        "dex": "orca-whirlpool",
+        "pool": "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"
+      },
+      {
+        "dex": "raydium-clmm",
+        "pool": "3ucNos4NbumPLZNWztqGHNFFgkHeRMBQAVemeeomsUxv"
+      },
+      {
+        "dex": "meteora-dlmm",
+        "pool": "5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6"
+      },
+      {
+        "dex": "pumpswap",
+        "pool": "Gf7sXMoP8iRw4iiXmJ1nq4vxcRycbGXy5RL8a8LnTd3v"
+      }
+    ],
+    "need": 3,
+    "maxSpreadBps": 100,
+    "maxAgeSec": 10,
+    "moveBps": 5,
+    "heartbeatSec": 10
+  },
+  "tickMs": 2000,
+  "robots": [
+    {
+      "name": "robot-1",
+      "key": "<address of key 1>",
+      "home": "aws"
+    },
+    {
+      "name": "robot-2",
+      "key": "<address of key 2>",
+      "home": "railway"
+    },
+    {
+      "name": "robot-3",
+      "key": "<address of key 3>",
+      "home": "david"
+    }
+  ],
+  "lowBalanceSol": 0.2,
+  "fee": {
+    "units": 20000,
+    "microLamports": 20000,
+    "mostMicroLamports": 2000000
+  }
+}

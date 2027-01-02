@@ -4,7 +4,7 @@ import { onward } from "../price/settings.ts";
 import type { SourceRecord } from "../pushfeed/pusher-types.ts";
 import { AHEAD_MS, decide, fresh, partBps, type Rule, type Verdict, type Voice, type Word } from "./decide.ts";
 import type { Heard } from "./orders.ts";
-import { Away, SOURCES, Unsure, type Source, type SourceId } from "./sources.ts";
+import { Away, byBlock, SOURCES, Unsure, type Source, type SourceId } from "./sources.ts";
 
 /** how long ago the machine's clock went back since this was asked last, ms; 0: it did not, or by no more than `mostMs`. `passed` is a time that no one can set */
 export function setBack(wall: () => number = Date.now, passed: () => number = () => performance.now(), mostMs = 500): () => number {
@@ -27,7 +27,7 @@ interface State { source: Source; maker: boolean; word?: Word; /** when `word` w
 
 export class SolPrices {
   private of: Map<SourceId, State>; private on = true; private lastNo = "";
-  constructor(private env: Pick<Env, "now" | "sleep" | "log">, private market: string, private rule: Rule, sources: { source: Source; maker: boolean }[], /** for the orders (../../lean-sol-orders.ts): other times between two questions, and who hears of every answer */ private o: { everyMs?: Partial<Record<SourceId, number>>; onAnswer?: () => void } = {}) {
+  constructor(private env: Pick<Env, "now" | "sleep" | "log">, private market: string, private rule: Rule, sources: { source: Source; maker: boolean }[], /** for the orders (../../lean-sol-orders.ts): other times between two questions, and who hears of every answer */ private o: { everyMs?: Partial<Record<SourceId, number>>; onAnswer?: () => void; /** who says how good our clock is, where too few sources write a time (clock.ts) */ slow?: () => number | undefined } = {}) {
     this.of = new Map(sources.map((s) => [s.source.id, { ...s, asked: -Infinity, off: [], newest: -Infinity, ok: 0, failed: 0, code: 0, offSince: env.now(), told: false }]));
   }
   start(): void {
@@ -54,7 +54,7 @@ export class SolPrices {
    * undefined: fewer than two such hosts have been heard for 20 s, or lately
    */
   slow(): number | undefined {
-    const t = this.env.now(), best = [...this.of].flatMap(([id, s]) => { const l = id === "pools" || id === "jupiter" ? [] : s.off.filter((x) => t - x.t < 60_000); return l.length >= 5 && t - l[0]!.t >= 20_000 && t - l.at(-1)!.t < 10_000 ? [Math.max(...l.map((x) => x.ms))] : []; }).sort((a, b) => b - a);
+    if (this.o.slow) return this.o.slow(); const t = this.env.now(), best = [...this.of].flatMap(([id, s]) => { const l = byBlock(id) ? [] : s.off.filter((x) => t - x.t < 60_000); return l.length >= 5 && t - l[0]!.t >= 20_000 && t - l.at(-1)!.t < 10_000 ? [Math.max(...l.map((x) => x.ms))] : []; }).sort((a, b) => b - a);
     return best.length < 2 ? undefined : Math.max(0, best[1]! + LATEST_MS);
   }
   verdict(): Verdict { return decide(this.voices(), this.rule, this.env.now()); }

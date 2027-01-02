@@ -15,6 +15,7 @@ One feed, SOL in USD, posted by three robots with a key and a home each; two mus
 - The accounts that Pyth and Chainlink keep on the chain are not used: on 30 Dec 2026 they were up to 54 and 123 seconds old.
 - Jupiter gives a block and no time. A block counts from when it was first seen here, and on 30 Dec 2026 it was 1 to 27 slots old by then, up to 6 s.
 - The hosts are in the code. A settings file cannot point a name somewhere else.
+- **Another set, without oracles and exchanges:** two pools as two makers and two more as checks. POOLS.md says how, and what it can not see.
 
 ## The rule (`decide.ts`)
 The number is the middle one of the makers. It counts only if
@@ -36,4 +37,4 @@ Else there is **no price**, and the robot posts nothing. It never falls back on 
 **No price also when:** the chain stands still (the pools are read with the chain's clock), or this machine's clock is far off (a word more than 2 s ahead of it, or more than 10 s old by it, is not taken).
 
 ## Files
-`sources.ts` reads, `prices.ts` keeps the newest word of each, `settings.ts` decides whether it may start. `watch.ts` records what the sources say (no key, sends nothing), `replay.ts` plays a recording through three robots and the program's arithmetic with each source wrong in eight ways. `chain.test.ts` runs three real processes against the real program on a local chain; `PUSH_FEED_SO` takes another file of the program.
+`sources.ts` reads (`dlmm.ts` the pools of Meteora), `clock.ts` asks the time servers where too few sources write a time, `prices.ts` keeps the newest word of each, `settings.ts` decides whether it may start. `watch.ts` records what the sources say (no key, sends nothing), `replay.ts` plays a recording through three robots and the program's arithmetic with each source wrong in eight ways. `chain.test.ts` runs three real processes against the real program on a local chain; `PUSH_FEED_SO` takes another file of the program.

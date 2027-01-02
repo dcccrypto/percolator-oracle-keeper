@@ -1,0 +1,42 @@
+{
+  "v": 1,
+  "robot": "robot-1",
+  "home": "aws",
+  "keyFile": "key.json",
+  "rpc": [
+    {
+      "url": "https://<node of one operator>/",
+      "header": "x-api-key",
+      "keyFile": "node-1.key"
+    },
+    {
+      "url": "https://<node of another operator>/",
+      "header": "x-token",
+      "keyFile": "node-2.key"
+    }
+  ],
+  "poolNodes": {
+    "orca": {
+      "url": "https://<node of one operator>/",
+      "header": "x-api-key",
+      "keyFile": "node-1.key"
+    },
+    "raydium": {
+      "url": "https://<node of another operator>/",
+      "header": "x-token",
+      "keyFile": "node-2.key"
+    },
+    "meteora": {
+      "url": "https://<node of one operator>/",
+      "header": "x-api-key",
+      "keyFile": "node-1.key"
+    },
+    "pumpswap": {
+      "url": "https://<node of another operator>/",
+      "header": "x-token",
+      "keyFile": "node-2.key"
+    }
+  },
+  "healthFile": "health.json",
+  "archiveDir": "archive"
+}
