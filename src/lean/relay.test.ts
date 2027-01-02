@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import bs58 from "bs58";
@@ -13,6 +12,7 @@ import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, deriveRelayRoot, h
 import { RelayCranker, crankOrder } from "./relay.ts";
 import { loadLeanConfig } from "./config.ts";
 import { MOCK_PYTH, mockPythBytes } from "./mock-feed.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
@@ -70,7 +70,7 @@ function chain(init: { cfg?: Parameters<typeof relayCfgBytes>[0]; mkt?: Paramete
   return { conn, st, sent, setSim: (c: string | null) => { simErr = c; }, setLogs: (l: string[]) => { simLogs = l; }, onSend: (f: () => void) => { onSend = f; } };
 }
 function cranker(c: ReturnType<typeof chain>, o: Partial<ConstructorParameters<typeof RelayCranker>[0]> = {}, price = 100) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-")); const tf = path.join(dir, "t.json"); fs.writeFileSync(tf, JSON.stringify({ RLY: price }));
+  const dir = testDir("relay-"); const tf = path.join(dir, "t.json"); fs.writeFileSync(tf, JSON.stringify({ RLY: price }));
   const lines: string[] = []; let t = 1_000_000;
   const payer = Keypair.generate();
   const rc = new RelayCranker({ conn: c.conn, payer, feedKey: payer, percolator: PERC, markets: [{ name: "RLY", symbol: "RLY", relayProgram: RP, cfg: CFG, market: MKT }], priceSource: "mock", targetsFile: tf,

@@ -1,8 +1,6 @@
 /** What user feeds ask of the pusher: changing its markets while running, 200 of them in 8 concurrent Posts, and a lookup table that grows without stopping anyone. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { AddressLookupTableAccount, AddressLookupTableProgram, Keypair, PublicKey, VersionedTransaction, type AccountInfo, type TransactionInstruction } from "@solana/web3.js";
 import type { PusherConn } from "./endpoints.ts";
@@ -12,6 +10,7 @@ import { LUT_MAX, lutKeeper, type LutConn } from "./lut.ts";
 import { loadPolicy, type LoadedPolicy } from "./policy.ts";
 import { PushFeedPusher, SEND_CONCURRENCY } from "./pusher.ts";
 import { PROG, SET, feedAccount, pricesOf, setAccount } from "./testkit.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 const T0 = 1_800_000_000_000;
 const mk = (market: string): LoadedPolicy => loadPolicy({ market, feed: Keypair.generate().publicKey.toBase58(), class: "longtail", unitExp: -6, maxSpreadBps: 200, minSources: 2, moveBps: 0, heartbeatSec: 1,
@@ -122,7 +121,7 @@ function lutChain(authority: PublicKey) {
 }
 
 test("lutKeeper: returns at once, hands the table over only once its new addresses are active; full table = a new one; unreadable table = no second one", async () => {
-  const payer = Keypair.generate(), c = lutChain(payer.publicKey), dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), got: AddressLookupTableAccount[] = [], logs: string[] = [];
+  const payer = Keypair.generate(), c = lutChain(payer.publicKey), dir = testDir("pfp-lut-"), got: AddressLookupTableAccount[] = [], logs: string[] = [];
   const keys = (n: number) => Array.from({ length: n }, () => Keypair.generate().publicKey);
   let wake!: () => void; const held = new Promise<void>((r) => { wake = r; });
   const k = lutKeeper({ conn: c.conn, payer, file: path.join(dir, "lut.json"), live: true, log: (l) => logs.push(l), send: c.send, sleep: async () => { await held; } }, null, (l) => got.push(l));

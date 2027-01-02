@@ -12,7 +12,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -23,6 +22,7 @@ import { createMarkSmoother } from "./mark-smoother.ts";
 import { healthFileConfigFromEnv, writeHealthSnapshot } from "./health-file.ts";
 import { meteoraWsolPriceToUsdE12, meteoraWsolPriceToUsdE6 } from "./price-reader.ts";
 import { simInstructions } from "./sim-tx-test-helper.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = (n: string) => new Uint8Array(Buffer.from(fs.readFileSync(join(here, "__fixtures__", `${n}.b64`), "utf8").trim(), "base64"));
@@ -169,7 +169,7 @@ describe("/health file mirror", () => {
     assert.deepEqual(healthFileConfigFromEnv({ KEEPER_HEALTH_FILE: "/tmp/h.json" }), { file: "/tmp/h.json", intervalMs: 30_000 });
   });
   it("writes { writtenAt, source, health } atomically; a failed read keeps the previous file", async () => {
-    const dir = fs.mkdtempSync(join(os.tmpdir(), "khf-"));
+    const dir = testDir("khf-");
     const file = join(dir, "sub", "health.json");
     assert.equal(await writeHealthSnapshot(async () => JSON.stringify({ status: "ok", markets: { a: 1 } }), file, "test", () => new Date("2026-10-12T00:00:00Z")), true);
     const first = JSON.parse(fs.readFileSync(file, "utf8"));

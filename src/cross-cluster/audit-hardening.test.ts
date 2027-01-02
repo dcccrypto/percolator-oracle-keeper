@@ -15,9 +15,7 @@
  * Run with: node --import tsx/esm --test src/cross-cluster/audit-hardening.test.ts
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
-import { mkdtempSync } from "node:fs";
 import { existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { PublicKey, Keypair } from "@solana/web3.js";
@@ -29,6 +27,7 @@ import {
 } from "./price-reader.ts";
 import { pollOnce } from "./register-poll.ts";
 import type { Registry, MarketEntry } from "./registry.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 beforeEach(() => resetSlotWatermarksForTests());
 
@@ -184,7 +183,7 @@ describe("register-poll refuses a successful-but-empty DB result against 3+ loca
     stubFetchRows([]);
     const registry: Registry = { markets: [entry("A"), entry("B"), entry("C")] } as Registry;
     const before = registry.markets.map((m) => m.marketAddress);
-    const registryPath = join(mkdtempSync(join(tmpdir(), "wm-guard-")), "registry.json");
+    const registryPath = join(testDir("wm-guard-"), "registry.json");
     const cfg = {
       db: { url: "https://db.example", key: "k", network: "devnet" },
       registryPath,
@@ -208,7 +207,7 @@ describe("register-poll refuses a successful-but-empty DB result against 3+ loca
   it("2 local markets + 200 [] → normal retirement path still works (threshold applies)", async () => {
     stubFetchRows([]);
     const registry: Registry = { markets: [entry("A"), entry("B")] } as Registry;
-    const registryPath = join(mkdtempSync(join(tmpdir(), "wm-guard2-")), "registry.json");
+    const registryPath = join(testDir("wm-guard2-"), "registry.json");
     const cfg = {
       db: { url: "https://db.example", key: "k", network: "devnet" },
       registryPath,

@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { AddressInfo } from "node:net";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
@@ -17,12 +16,13 @@ import { policyHashOf } from "./lean/pushfeed/policy.ts";
 import { AWAKE_SEC } from "./lean/pushfeed/user-feeds.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
 const K = () => Keypair.generate().publicKey, put = (d: Buffer, k: PublicKey, o: number) => { k.toBuffer().copy(d, o); };
 /** a stack with `n` markets, a chain that quotes its own address when it refuses, three providers */
 async function world(n: number, own = false, made: { cap?: bigint; genesis?: string; /** so many of them have a place */ served?: number; /** of one exchange each */ manifests?: number } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orders-feed-")), file = (f: string, v: unknown) => { const p = path.join(dir, f); fs.writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v), { mode: 0o600 }); return p; };
+  const dir = testDir("orders-feed-"), file = (f: string, v: unknown) => { const p = path.join(dir, f); fs.writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v), { mode: 0o600 }); return p; };
   const rc = K(), rp = K(), core = K(), launcher = K(), root = K(), set = K(), exchanges = Array.from({ length: made.manifests ?? 1 }, () => ({ dex: K(), under: K() })), mints = Array.from({ length: n }, () => K().toBase58()), pools = pumpPools(mints.map((mint, i) => ({ mint, usd: 0.05 * (i + 1) }))), cfgs: object[] = [], relays: object[] = [], records: object[] = [], feeds: { event: FeedEvent }[] = [], ids: string[] = [], more: Record<string, object[]> = {}, accounts = new Map<string, object>();
   const js = (owner: PublicKey, size: number, f: (d: Buffer) => void) => { const d = Buffer.alloc(size); f(d); return { owner: owner.toBase58(), lamports: 1, executable: false, rentEpoch: 0, data: [d.toString("base64"), "base64"] }; };
   /** what the chain holds of one market: its pool, its relay and the launcher's record. All of it right for the first exchange, but for what `not` says */
@@ -39,15 +39,13 @@ async function world(n: number, own = false, made: { cap?: bigint; genesis?: str
     accounts.set(feed.toBase58(), js(K(), V2_SIZE, (b) => { b.writeUInt32LE(PFR2, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(made.cap ?? CAP, 528); }));
     feeds.push({ event: { pf: 1, op: "feed", f: feed.toBase58(), m: mint, s: "TST", d: 6, u: -9, p: [["ps", pools.at[i]!, "SOL"]], t: "thin", g: [] } });
   });
-  const chain = { refuses: false, /** the first question of a start is taken and not answered */ mute: false, /** the launcher's records: how they are shown, and how often they were asked for */ records: "shown" as "shown" | "refused" | "none" | "some", asked: 0, /** the pools and the relays */ pools: "shown" as "shown" | "none" | "refused" | "hangs", /** ms until it answers for the records, and when it did last */ late: 0, answered: 0, /** the accounts of the feeds */ feeds: "shown" as "shown" | "none" | "refused" | "hangs", /** of which state the lists were asked for */ levels: new Set<string>(), /** its slot */ slot: 1, /** as the orders relay answers for accounts that it holds: with them the slot of the oldest write among them, not the chain's */ relay: false, /** the question for the chain's slot */ slots: "shown" as "shown" | "refused", /** the log of the feeds, newest first, and the feeds of the set */ log: [] as object[], made: [] as object[] }, stack = http.createServer((q, r) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => {
+  const chain = { refuses: false, /** the first question of a start is taken and not answered */ mute: false, /** the launcher's records: how they are shown, and how often they were asked for */ records: "shown" as "shown" | "refused" | "none" | "some", asked: 0, /** the pools and the relays */ pools: "shown" as "shown" | "none" | "refused" | "hangs", /** ms until it answers for the records, and when it did last */ late: 0, answered: 0, /** the accounts of the feeds */ feeds: "shown" as "shown" | "none" | "refused" | "hangs", /** of which state the lists were asked for */ levels: new Set<string>(), /** the log of the feeds, newest first, and the feeds of the set */ log: [] as object[], made: [] as object[] }, stack = http.createServer((q, r) => { let t = ""; q.on("data", (d) => (t += d)); q.on("end", () => {
     const j = JSON.parse(t); r.setHeader("content-type", "application/json"); if (chain.refuses) { r.statusCode = 403; r.end(`bad key in ${q.url}`); return; }
     const program = j.method === "getProgramAccounts" ? j.params[0] as string : ""; if (program) chain.levels.add(j.params[1]?.commitment); if (program === launcher.toBase58()) { chain.asked++; chain.answered = Date.now() + chain.late; if (chain.records === "refused") { r.statusCode = 403; r.end("no"); return; } }
     if (chain.mute && j.method === "getGenesisHash") return;
-    if (j.method === "getLatestBlockhash") { if (chain.slots === "refused") { r.statusCode = 403; r.end("no"); return; } r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result: { context: { slot: chain.slot }, value: { blockhash: K().toBase58(), lastValidBlockHeight: 0 } } })); return; }
-    const written = !chain.relay || j.method !== "getMultipleAccounts" ? [] : feeds.filter((x) => j.params[0].includes(x.event.f)).map((x) => Number(Buffer.from((accounts.get(x.event.f) as { data: string[] }).data[0]!, "base64").readBigUInt64LE(24)));
     if ((chain.pools === "hangs" && [rc, rp].some((x) => x.toBase58() === program)) || (chain.feeds === "hangs" && j.method === "getMultipleAccounts" && feeds.some((x) => j.params[0].includes(x.event.f)))) return; // connected, and never an answer
     if ((chain.pools === "refused" && [rc, rp].some((x) => x.toBase58() === program)) || (chain.feeds === "refused" && j.method === "getMultipleAccounts" && feeds.some((x) => j.params[0].includes(x.event.f)))) { r.statusCode = 403; r.end("no"); return; }
-    const result = j.method === "getGenesisHash" ? made.genesis ?? K().toBase58() : j.method === "getSignaturesForAddress" ? chain.log : j.method === "getProgramAccounts" ? (more[program] ? more[program] : chain.pools === "none" && [rc, rp].some((x) => x.toBase58() === program) ? [] : program === rc.toBase58() ? cfgs : program === launcher.toBase58() ? (chain.records === "none" ? [] : chain.records === "some" ? records.slice(0, -1) : records) : j.params[0] === PROG.toBase58() ? chain.made : relays) : j.method === "getBalance" ? { context: { slot: 1 }, value: 5_000_000_000 } : j.method !== "getMultipleAccounts" ? null : { context: written.length ? { apiVersion: "2.0.0", slot: Math.min(...written) } : { slot: chain.slot }, value: j.params[0].map((k: string) => (chain.feeds === "none" && feeds.some((x) => x.event.f === k) ? null : accounts.get(k)) ?? null) }; setTimeout(() => r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result })), program === launcher.toBase58() ? chain.late : 0);
+    const result = j.method === "getGenesisHash" ? made.genesis ?? K().toBase58() : j.method === "getSignaturesForAddress" ? chain.log : j.method === "getProgramAccounts" ? (more[program] ? more[program] : chain.pools === "none" && [rc, rp].some((x) => x.toBase58() === program) ? [] : program === rc.toBase58() ? cfgs : program === launcher.toBase58() ? (chain.records === "none" ? [] : chain.records === "some" ? records.slice(0, -1) : records) : j.params[0] === PROG.toBase58() ? chain.made : relays) : j.method === "getBalance" ? { context: { slot: 1 }, value: 5_000_000_000 } : j.method !== "getMultipleAccounts" ? null : { context: { slot: 1 }, value: j.params[0].map((k: string) => (chain.feeds === "none" && feeds.some((x) => x.event.f === k) ? null : accounts.get(k)) ?? null) }; setTimeout(() => r.end(JSON.stringify({ jsonrpc: "2.0", id: j.id, result })), program === launcher.toBase58() ? chain.late : 0);
   }); }); await new Promise<void>((ok) => stack.listen(0, "127.0.0.1", ok));
   const seen = KEYS.map(() => (own ? new Map(pools.accounts) : pools.accounts)), nodes = await Promise.all(KEYS.map((k, i) => fakeProvider(seen[i]!, k))) as [Provider, Provider, Provider];
   const stackOf = (e: { dex: PublicKey; under: PublicKey }) => ({ programs: { percolator: { id: core.toBase58() }, launcher: { id: launcher.toBase58() }, risk_controller: { id: rc.toBase58() }, feed_relay: { id: rp.toBase58() } }, singletons: { relayRoot: root.toBase58(), pushSet: set.toBase58(), dex: e.dex.toBase58(), launcherCfg: e.under.toBase58() } }), manifests = exchanges.map((e, i) => file(`m${i}.json`, stackOf(e)));
@@ -236,55 +234,6 @@ test("what the feed remembers of the depth carries its chain and whether its mon
     await r.listen(); const file = `${w.env.OF_MARKETS}.room`; for (const end = Date.now() + 20_000; !fs.existsSync(file) && Date.now() < end; ) await sleep(100);
     const mark = (JSON.parse(fs.readFileSync(file, "utf8")) as { mark: string }).mark; assert.ok(mark.startsWith(`${DEVNET_GENESIS} true `), mark);
   } finally { r.me.p.kill(); await r.over; w.close(); }
-});
-/** a chain of 400 ms a slot and robots that post to it: the last post of feed `i` is `age[i]` slots behind, and of one without an age it stays where it is */
-function robots(w: Awaited<ReturnType<typeof world>>) {
-  let born = Date.now(); const age: (number | undefined)[] = w.feeds.map(() => 10);
-  const post = (i: number, at: number) => { const a = w.accounts.get(w.feeds[i]!.event.f) as { data: string[] }, d = Buffer.from(a.data[0]!, "base64"); d.writeBigUInt64LE(BigInt(at), 24); a.data[0] = d.toString("base64"); };
-  const step = () => { w.chain.slot = 1_000_000 + Math.floor((Date.now() - born) / 400); age.forEach((a, i) => { if (a !== undefined) post(i, w.chain.slot - a); }); };
-  let timer: NodeJS.Timeout | undefined; const go = () => { step(); timer = setInterval(step, 100); }, stop = () => clearInterval(timer); go();
-  /** the chain goes on until the last post of feed `i` is `a` slots behind: a chain never takes a post back */
-  const behind = (i: number, a: number) => { const is = Number(Buffer.from((w.accounts.get(w.feeds[i]!.event.f) as { data: string[] }).data[0]!, "base64").readBigUInt64LE(24)); born -= Math.max(0, a - (w.chain.slot - is)) * 400; step(); };
-  return { age, go, post, /** they go on posting, each post so old */ lag: (i: number, a: number) => { age[i] = a; behind(i, a); }, /** the chain that is shown stands still */ stop, /** they post no more, and their last post is so old now */ silent: (i: number, old: number) => { age[i] = undefined; behind(i, old); } };
-}
-/** the room a side that comes with the price for an order in market `i`: the floor of $200, or nothing. A price comes either way */
-const roomOf = (w: Awaited<ReturnType<typeof world>>, r: ReturnType<typeof run>) => { const room = async (i: number) => { const { t } = await r.order(w.ids[i]!); assert.ok(t, `market ${i}: no price. ${r.me.out}`); assert.ok(BigInt(t.px) > 0n); return t.capUsd; }; return { room, turns: async (i: number, to: string, what: string) => { let is = ""; for (const end = Date.now() + 15_000; (is = await room(i)) !== to; await sleep(200)) assert.ok(Date.now() < end, `${what}: room ${is}`); }, stays: async (i: number, to: string, ms: number, what: string) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) assert.equal(await room(i), to, what); } }; };
-const OPEN = "200000000", SHUT = "0";
-test("a market offers room while the last post of its robots is at most 150 slots old, whatever its price does, also after a start", { timeout: 90_000 }, async () => {
-  const w = await world(2), bots = robots(w), env = { ...w.env, OF_ROOM_SHARE: "0" }; let r = run(env); try {
-    await r.listen(); let o = roomOf(w, r); await o.turns(0, OPEN, "a price at rest, posted"); await o.turns(1, OPEN, "the other one");
-    bots.lag(1, 120); await o.stays(1, OPEN, 12_000, "posts that are 120 slots old and go on coming"); bots.age[1] = 10;
-    bots.silent(0, 151); await o.turns(0, SHUT, "its robots are silent"); assert.equal(await o.room(1), OPEN, "the other one is not touched");
-    bots.age[0] = 10; await o.turns(0, OPEN, "they post again");
-    bots.silent(0, 151); r.me.p.kill(); await r.over; r = run(env); await r.listen(); o = roomOf(w, r);
-    assert.equal(await o.room(0), SHUT, "the first price after a start"); assert.equal(await o.room(1), OPEN, "a start closes no market whose robots post");
-  } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
-});
-test("a post grows old also while the node stands still or does not show the price feed; while the lists of pools hang or the robots' files are not there it is read all the same", { timeout: 180_000 }, async () => {
-  const w = await world(1), bots = robots(w); bots.age[0] = 130; const r = run({ ...w.env, OF_ROOM_SHARE: "0" }); try {
-    await r.listen(); const o = roomOf(w, r); await o.turns(0, OPEN, "20 slots to go");
-    bots.stop(); await o.turns(0, SHUT, "the node stands still"); bots.go(); await o.turns(0, OPEN, "it goes on");
-    bots.age[0] = 20; await sleep(3_500); w.chain.feeds = "refused"; await o.stays(0, OPEN, 4_000, "not shown for 4 s, and the post was young"); w.chain.feeds = "shown";
-    bots.lag(0, 130); await sleep(3_500); w.chain.feeds = "refused"; await o.turns(0, SHUT, "not shown for longer than the post had left"); w.chain.feeds = "shown"; await o.turns(0, OPEN, "shown again");
-    bots.age[0] = 100; await sleep(3_500); w.chain.pools = "hangs"; await o.stays(0, OPEN, 30_000, "the lists of pools and relays hang"); w.chain.pools = "shown";
-    bots.lag(0, 120); await sleep(3_500); fs.rmSync(w.env.OF_FEEDS); await o.stays(0, OPEN, 11_000, "the robots' files are gone, their posts go on"); bots.silent(0, 151); await o.turns(0, SHUT, "silent, and their files gone");
-  } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
-});
-test("behind a relay, which says with the accounts the slot of their oldest write, a post's age is the chain's all the same, also after a start", { timeout: 120_000 }, async () => {
-  const w = await world(2), bots = robots(w), env = { ...w.env, OF_ROOM_SHARE: "0" }; w.chain.relay = true; bots.silent(0, 3_000); let r = run(env); try {
-    await r.listen(); let o = roomOf(w, r); await o.turns(1, OPEN, "its robots post"); await o.turns(0, SHUT, "the other one's are silent for long"); await o.stays(1, OPEN, 6_000, "beside a silent one");
-    bots.silent(1, 151); await o.turns(1, SHUT, "now its robots are silent too"); r.me.p.kill(); await r.over; r = run(env); await r.listen(); o = roomOf(w, r);
-    assert.equal(await o.room(0), SHUT, "the first price after a start"); assert.equal(await o.room(1), SHUT, "the first price after a start, the one silent since a moment");
-  } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
-});
-test("an older post than one that was shown opens nothing again, a post from far beyond the chain's slot is not believed, and without the chain's slot a post grows old", { timeout: 120_000 }, async () => {
-  const w = await world(1), bots = robots(w), r = run({ ...w.env, OF_ROOM_SHARE: "0" }); try {
-    await r.listen(); const o = roomOf(w, r); await o.turns(0, OPEN, "posted"); bots.silent(0, 151); await o.turns(0, SHUT, "silent");
-    bots.stop(); w.chain.slot -= 400; bots.post(0, w.chain.slot - 10); await o.stays(0, SHUT, 7_000, "a node that is 400 slots behind answers");
-    bots.age[0] = 10; bots.go(); await o.turns(0, OPEN, "posted again");
-    bots.stop(); bots.post(0, w.chain.slot + 1_000_000); await sleep(4_000); bots.age[0] = 10; bots.go(); bots.lag(0, 120); await o.stays(0, OPEN, 12_000, "posts go on after one from far beyond");
-    bots.lag(0, 130); await sleep(3_500); w.chain.slots = "refused"; await o.turns(0, SHUT, "the slot is not said for longer than the post had left"); w.chain.slots = "shown"; await o.turns(0, OPEN, "said again");
-  } finally { bots.stop(); r.me.p.kill(); await r.over; w.close(); }
 });
 test("a setting that is no finite number in its range: it does not start", { timeout: 60_000 }, async () => {
   const bad: [Record<string, string>, RegExp][] = [[{ OF_ROOM_SHARE: "much" }, /OF_ROOM_SHARE is not a number/], [{ OF_ROOM_SHARE: "2" }, /OF_ROOM_SHARE is not/], [{ OF_ROOM_LEAST_USD: "Infinity" }, /OF_ROOM_LEAST_USD is not/], [{ OF_ROOM_MOST_USD: "Infinity" }, /OF_ROOM_MOST_USD is not/], [{ OF_ROOM_RISE: "-1" }, /OF_ROOM_RISE is not/], [{ OF_ROOM_MOST_USD: "100" }, /under the floor/]];

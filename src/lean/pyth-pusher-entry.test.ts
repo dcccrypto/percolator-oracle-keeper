@@ -7,13 +7,13 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Keypair } from "@solana/web3.js";
 import { GENESIS_HASH } from "../rpc-failover.ts";
 import { derivePythPriceFeedAccount } from "./vendor/percolator-cli/lean/pyth.js";
+import { testDir } from "../testkit/tmp.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -22,7 +22,7 @@ test("pusher boot against a silent RPC node: refused at the time limit instead o
   const srv = net.createServer((s) => { sockets.add(s); s.resume(); s.on("error", () => {}); s.on("close", () => sockets.delete(s)); });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
   srv.unref();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pusher-entry-"));
+  const dir = testDir("pusher-entry-");
   const manifest = path.join(dir, "stack.json"), key = path.join(dir, "throwaway.json");
   fs.writeFileSync(manifest, JSON.stringify({ genesisHash: GENESIS_HASH.devnet, pythFeeds: {} }));
   fs.writeFileSync(key, JSON.stringify([...Keypair.generate().secretKey]), { mode: 0o600 });
@@ -49,7 +49,7 @@ test("pusher boot against an answering node: it gets past the genesis check, run
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
   srv.unref();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pusher-entry-"));
+  const dir = testDir("pusher-entry-");
   const manifest = path.join(dir, "stack.json"), key = path.join(dir, "throwaway.json");
   const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
   fs.writeFileSync(manifest, JSON.stringify({ genesisHash: GENESIS_HASH.devnet, pythFeeds: { BTC: { feedId: BTC, pda: derivePythPriceFeedAccount(0, BTC).toBase58() } } }));
@@ -77,7 +77,7 @@ test("pusher boot with user:password@ in HERMES_URL: refused at start, the passw
   });
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
   srv.unref();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pusher-entry-"));
+  const dir = testDir("pusher-entry-");
   const manifest = path.join(dir, "stack.json"), key = path.join(dir, "throwaway.json");
   const BTC = "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43";
   fs.writeFileSync(manifest, JSON.stringify({ genesisHash: GENESIS_HASH.devnet, pythFeeds: { BTC: { feedId: BTC, pda: derivePythPriceFeedAccount(0, BTC).toBase58() } } }));

@@ -2,13 +2,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
-import os from "os";
 import path from "path";
 import { registryRowProblems } from "./multi-asset.ts";
 import { reloadRegistryOnce } from "./registry-reload.ts";
 import type { MarketEntry, Registry } from "./registry.ts";
+import { testDir } from "../testkit/tmp.ts";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "reg-rows-"));
+const tmp = testDir("reg-rows-");
 const write = (name: string, markets: unknown[]): string => {
   const p = path.join(tmp, name);
   fs.writeFileSync(p, JSON.stringify({ version: 1, description: "d", markets }));

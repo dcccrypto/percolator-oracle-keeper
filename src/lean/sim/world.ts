@@ -9,11 +9,12 @@
  * Connections: the keeper's requests share a few sockets, and a request that gets no answer keeps its socket. How many there are, who shares them and when a request is ended is read from the
  * keepalive-fetch.ts of the revision that runs (`laneOf`); revisions without it have one pool of 3 for everything, first in first out, with a 30 s timeout.
  */
-import * as fs from "node:fs"; import * as os from "node:os"; import * as path from "node:path"; import { pathToFileURL } from "node:url";
+import * as fs from "node:fs"; import * as path from "node:path"; import { pathToFileURL } from "node:url";
 import bs58 from "bs58"; import { PublicKey, Transaction } from "@solana/web3.js"; import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { VClock } from "./clock.js";
 import { BANK, Chain, DEX, PAYER, PROG, ROW, SIDE, STATUS, encM, encP, exec, liqOf, newKey, payerKey, wants, type PflState, type State, type TxRec } from "./chain.js";
 import { evaluatePortfolio, planTakeoverSlice, type CoreRules } from "../vendor/percolator-cli/lean/index.js";
+import { testDir } from "../../testkit/tmp.ts";
 
 export type Method = "acct" | "read" | "sim" | "pre" | "status" | "gpa" | "blockhash" | "height";
 export interface Rev { name: string; LeanLiquidator: any; txDefaults: { pollMs: number; budgetMs: number }; /** the socket pool a JSON-RPC method uses */ laneOf?: (method: string) => Lane }
@@ -60,7 +61,7 @@ export class World {
   private ac: AbortController | null = null; private hashes = new Map<string, number>(); private ghosts = new Map<string, { from: number; to: number; err: boolean; level: string }>(); private nreq = 0; readonly dir: string | null; readonly buf0: bigint; private tick0 = 0;
   /** at-risk accounting, sampled from the chain every sampleMs */ readonly waits = new Map<string, Wait>(); readonly doneWaits: Wait[] = []; silentMs = 0; maxSilentMs = 0; private silentRun = 0; private unnamed = new Map<string, number>(); riskMs = 0; /** servable seconds by the keeper's own reason (revisions that name legs) */ readonly waitWhy: Record<string, number> = {};
   constructor(o: WorldOpt) {
-    this.o = o; this.net = o.net ?? {}; this.clk = o.on?.clk ?? new VClock(); this.c = o.on?.c ?? new Chain(o.st); if (!o.on) this.c.rules = o.rules ?? "leg-v1"; const land = this.c.onLand; if (o.on) o.on.shared = true; this.dir = o.journal === false ? null : fs.mkdtempSync(path.join(os.tmpdir(), "liqsim-")); this.buf0 = this.buffers();
+    this.o = o; this.net = o.net ?? {}; this.clk = o.on?.clk ?? new VClock(); this.c = o.on?.c ?? new Chain(o.st); if (!o.on) this.c.rules = o.rules ?? "leg-v1"; const land = this.c.onLand; if (o.on) o.on.shared = true; this.dir = o.journal === false ? null : testDir("liqsim-"); this.buf0 = this.buffers();
     this.c.onLand = (r, before) => { land(r, before); if (!r.liq || (this.multi && !this.mine.has(r.sig))) return; if (r.err) { this.cnt.landRefused++; this.why(`land: ${r.err}`); return; } const leg = before.p.get(r.liq.victim)!.legs.find((x) => x.market === r.liq!.market)!; this.served.push({ victim: r.liq.victim, market: r.liq.market, side: leg.side, ms: (r.slot! - this.c.slot0) * 400, mode: r.liq.mode, closed: r.closed, to: r.liq.to, sig: r.sig }); };
   }
   /** several processes on this chain: each counts its own transactions only */ private get multi() { return !!this.o.on || this.shared; } private shared = false; private readonly mine = new Set<string>();

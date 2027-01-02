@@ -2,7 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Connection, Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { MAGIC, MARKET_SIZE, MktOff, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
@@ -12,6 +11,7 @@ import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
 import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, NoList, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn, type UserFeedsOpts } from "./user-feeds.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -62,7 +62,7 @@ class Chain implements FeedConn {
     return { market: market.toBase58(), /** positions in it are opened or closed */ oi: (n: bigint) => { m.writeBigUInt64LE(n, MktOff.oiLong); } };
   }
 }
-function setup(stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-uf-")), "state.json"), chain = new Chain()) {
+function setup(stateFile = path.join(testDir("pfp-uf-"), "state.json"), chain = new Chain()) {
   const root = Buffer.alloc(ROOT_SIZE); ADMIN.toBuffer().copy(root, 8);
   chain.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
   const clock = { sec: T0 }, logs: string[] = [];

@@ -1,14 +1,14 @@
 /** What must hold when the node, the network or the keeper itself fails: no takeover twice, nothing left lying, exact books. */
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { U, World, core, test, type Launched, type Trader } from "./world.js";
 import type { Keeper } from "../keeper.js";
 import { check, inTrouble } from "../plan.js";
+import { testDir } from "../../../testkit/tmp.ts";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwkeeper-")); let files = 0; const journal = () => path.join(dir, `j${files++}.json`);
+const dir = testDir("rwkeeper-"); let files = 0; const journal = () => path.join(dir, `j${files++}.json`);
 const ops = (w: World, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op));
 const state = (w: World, t: Trader, l: Launched[]) => check(w.P(t), new Map(l.map((x) => [x.market.toBase58(), w.M(x.market)])), BigInt(w.slot));
 /** the takeovers in everything that was ever handed over, with their victim */

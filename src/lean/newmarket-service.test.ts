@@ -6,14 +6,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FakeChain, newIds, serveRpc } from "./fastpath-test-helpers.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "fastpath-svc-"));
+const tmp = () => testDir("fastpath-svc-");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (f: () => boolean, ms: number, step = 100) => { const end = Date.now() + ms; while (Date.now() < end) { if (f()) return true; await sleep(step); } return f(); };
 const served = (d: string): string[] => { try { return JSON.parse(fs.readFileSync(path.join(d, "relay.json"), "utf8")).markets.map((m: { market: string }) => m.market); } catch { return []; } };

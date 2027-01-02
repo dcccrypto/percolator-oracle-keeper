@@ -35,7 +35,7 @@ test("lean-service.sh LIQ_PORTFOLIO_FILE parsing: comments, blank lines, tabs, C
   const m = sh.match(/if \[ -n "\$\{LIQ_PORTFOLIO_FILE:-\}" \][\s\S]*?\n  fi\n/);
   assert.ok(m, "block present");
   const [a, b] = keys(2);
-  const f = path.join(fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "liqf-")), "pf.txt");
+  const f = path.join(testDir("liqf-"), "pf.txt");
   fs.writeFileSync(f, `# takeover portfolios\r\n\r\n  ${a}\t# first\r\n${b}\r\n\r\n`);
   const { execFileSync } = require_cp();
   const out = execFileSync("bash", ["-c", `set -u; extra=(); f() { local role=relay; ${m![0]} printf '%s\\n' "\${extra[@]}"; }; f`], { env: { ...process.env, LIQ_PORTFOLIO_FILE: f }, encoding: "utf8" }).trim().split("\n");
@@ -45,4 +45,5 @@ test("lean-service.sh LIQ_PORTFOLIO_FILE parsing: comments, blank lines, tabs, C
   assert.deepEqual(one, [`LIQ_PORTFOLIO=${a}`, `LIQ_PORTFOLIOS=${a}`], "old single-line file still works");
 });
 import { createRequire } from "node:module";
+import { testDir } from "../testkit/tmp.ts";
 function require_cp() { return createRequire(import.meta.url)("node:child_process"); }
