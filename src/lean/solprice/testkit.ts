@@ -2,13 +2,13 @@
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
-import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { GENESIS_HASH } from "../../rpc-failover.ts";
 import { APPROVES, parseSettings, policyOf, POOLS } from "./settings.ts";
 import { PYTH_SOL_USD, type SourceId } from "./sources.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 const addr = () => Keypair.generate().publicKey.toBase58(), DAY = 86_400_000, day = (t: number) => new Date(t).toISOString().slice(0, 10);
 export const NOW = Date.now(), HOMES = ["aws", "railway", "david"];
@@ -16,7 +16,7 @@ export interface Edits { settings?: (s: any) => void; approval?: (a: any) => voi
 
 /** settings, approval and one robot's home that fit together, but for the edits */
 export function files(o: Edits = {}) {
-  const dir = o.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "solprice-")), keys = o.keys ?? [0, 1, 2].map(() => Keypair.generate()), n = o.robot ?? 0;
+  const dir = o.dir ?? testDir("solprice-"), keys = o.keys ?? [0, 1, 2].map(() => Keypair.generate()), n = o.robot ?? 0;
   const put = (name: string, v: unknown, mode = 0o600) => {
     const f = path.join(dir, name); fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
     fs.writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v, null, 2), { mode }); fs.chmodSync(f, mode); return f;
