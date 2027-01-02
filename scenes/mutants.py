@@ -1,0 +1,40 @@
+import sys
+H,E,O="src/lean/saver/helper.ts","src/lean/saver/ended.ts","src/lean/saver/outsider.ts"
+M={
+"none":[],
+"closes":[(H,"private closeNext(): boolean {","private closeNext(): boolean { if (1) return false;")],
+"day":[(E,"const LAST_CALL = 86_400n","const LAST_CALL = 0n")],
+"program":[(H,"return this.rule.on && lastFor(","return lastFor(")],
+"price":[(H,"return !!lp && !!feed && m.status","return !!lp && m.status"),(H,"&& feed.age <= PUSH_LIFE && this.over(x)","&& this.over(x)"),(H,"feed!.price > m.markPrice, UNDER_MOST","(feed?.price ?? 0n) > m.markPrice, UNDER_MOST")],
+"again":[(H,"Math.min(slot, row.slot) < had.slot + Math.max(SEEN_SLOTS, n < VAIN ? 0 : Math.min(VAIN_SLOTS, 80 * 2 ** (n - VAIN)))","false")],
+"fee":[(H,"first: this.slot - step, sent: -Infinity, tries: least","first: null, sent: -Infinity, tries: least")],
+"rung":[(H,"this.rung?.step ?? this.probe++ % VAIN","least % VAIN")],
+"stays":[(H,"(open[rung.step]! > 0 || this.slot - rung.slot > VAIN_SLOTS)","false")],
+"proof":[(H,"won = Math.max(...net) < 0 ? -1 : net.indexOf(Math.max(...net))","won = gone.findIndex((n) => n > 0)")],
+"most":[(H,"won = Math.max(...net) < 0 ? -1 : net.indexOf(Math.max(...net))","won = net.findIndex((n) => n >= 0)")],
+"dead":[(H,"if (x.dark) x.n = 0","if (x.dark && 0) x.n = 0")],
+"soon":[(H,"const soon = this.closes(x)","const soon = false")],
+"kept":[(H,"stake: least < VAIN || worth < REAL / 2n ? worth : REAL / 2n","stake: worth")],
+"cent":[(H,"? LAST_FEES : DOLLAR","? DOLLAR : DOLLAR")],
+"clear":[(H,"|| (active && this.over(x))) for","|| false) for")],
+"alarm":[(O,"const LAST_WARN = 300, LAST_BAD = 3_600","const LAST_WARN = 9e9, LAST_BAD = 9e9")],
+"hour":[(O,"LAST_BAD = 3_600","LAST_BAD = 9e9")],
+"standing":[(O,"ended >= LAST_BAD && feed && feed.age <= PUSH_LIFE ? bad","ended >= LAST_BAD ? bad")],
+"dark":[(O,"(this.rule.on || !this.rule.known)","this.rule.on")],
+"today":[(O,"(this.rule.on || !this.rule.known)","true")],
+"side":[(E,"long = held === 0n ? up : held < 0n","long = true")],
+"holds":[(H,"await this.see(() => 2); this.last();","await this.see(() => 2); await this.rule.learn(); this.last();")],
+"every":[(E,"this.nextMs = at + RULE_MS","this.nextMs = clock.now() + (is ? RULE_MS : 1)")],
+"missing":[(E,"if (is === undefined) this.shownMs = -Infinity;","")],
+"gain":[(H,"if (!check(p, one, slot + 1n).after) continue;","if (!check(p, one, slot + 1n).after || (soon && (this.ends.get(p.key)?.n ?? 0) < VAIN)) continue;")],
+"books":[(H,"private bookNext(): boolean {","private bookNext(): boolean { if (1) return false;")],
+"turns":[(H,"if (this.bookedLast) return (this.bookedLast = false);","")],
+"ahead":[(E,"{ this.aheadMs ??= this.clock.now(); return; }","{ this.aheadMs ??= this.clock.now(); }")],
+"behind":[(E,"{ this.back = true; return; }","{ this.back = true; }")],
+"wrong-clock":[(O,"if (this.time.off && ","if (0 && ")],
+"counted":[(H,"if (this.odd.size !== this.oddSaid)","if (0)")],
+"shown":[(E,"SHOWN_MS = 60_000","SHOWN_MS = 6e9")],
+}
+if len(sys.argv)<2: print(" ".join(M)); sys.exit()
+for f,a,b in M[sys.argv[1]]:
+    t=open(f).read(); assert t.count(a)==1,(f,t.count(a),a); open(f,"w").write(t.replace(a,b))
