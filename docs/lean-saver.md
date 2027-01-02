@@ -106,12 +106,12 @@ The creator of a locked pool gives a public notice, and 7 days later the pool en
 | and the chain takes nothing under a fee of 20,000 or 300,000 | 429 (103 s) | 1,041 (250 s) |
 | eight seats have most of the gains, lowest fee | 426 (102 s) | 1,012 |
 | the same at 300,000 | 503 (121 s) | 1,220 (293 s) |
-| 400 seats, the worst of all these fees | 507 (122 s) | not measured |
+| 400 seats, the worst of all these fees | 507 (122 s) | 1,354 (325 s) |
 | 300 beside owners who ask for closes | 656 (157 s) | 1,144 |
 | 300 beside new markets | 706 (169 s) | 1,215 (292 s) |
-| 300 in two pools, and forty large ones leave both at one moment | 767 (184 s) | more than 1,300 |
-| 300, and a quarter of all that is sent is lost | 924 (222 s) | more than 1,300 |
-| 400 in two pools, and forty leave both | 929 (223 s) | more than 1,300 |
+| 300 in two pools, and forty large ones leave both at one moment | 767 (184 s) | 2,144 (515 s) |
+| 300, and a quarter of all that is sent is lost | 924 (222 s) | 2,879 (691 s) |
+| 400 in two pools, and forty leave both | 929 (223 s) | 2,808 (674 s) |
 
 Who is closed before the mark has followed a jump gets that much less of it, or loses that much less; nobody can open any more, so nobody can use it. **What it takes from the saver:** nothing that we could measure, with one key and one node (`ENDED_BESIDE`).
 
@@ -129,6 +129,8 @@ Who is closed before the mark has followed a jump gets that much less of it, or 
 
 The long ones come when the seats that stay have lost less than is owed: then bookings alone do not help, the mark has to go on, and that takes its time. Nobody loses anything meanwhile.
 
+**What it costs** the key that saver and helper share, for 300 seats at 120 requests a minute: 0.0043 SOL while the chain takes the lowest fee, 0.0097 when it takes nothing under 300,000. When forty large ones leave at one moment the bookings offer high fees: up to 0.032, with 400 seats 0.042, at 60 requests a minute 0.047.
+
 **What it takes from others who wait for the helper** while 300 such seats are closed, without the closes and with them:
 
 | who waits, slots | 120 requests a minute | 60 |
@@ -145,7 +147,7 @@ The long ones come when the seats that stay have lost less than is owed: then bo
 
 While somebody always waits each round ends with one such close, and that request moves the next round by half a second, at 60 by a second. The outsider sees the balance of the helper's key: 1 under 0.5 SOL, 2 under 0.1.
 
-**Two helpers**, each with its own key and node, on two machines (`ENDED_TWO`): the seats are closed as fast as by one. They choose the same seats, so both pay: 24 transactions for 80 seats instead of 12, 0.0047 SOL instead of 0.0035. Op 22 leaves out who is closed already, without an error and without a cost to him. When one is stopped in the middle, or sees the chain 35 slots late, the other goes on and nothing stands still. Payouts of fees can go out twice too, as before: the second is refused and costs one fee.
+**Two helpers**, each with its own key and node, on two machines (`ENDED_TWO`): the seats are closed as fast as by one. They choose the same seats, so both pay: 24 transactions for 80 seats instead of 12, 0.0047 SOL instead of 0.0035; when forty large ones leave at one moment up to 0.060 for both, with 400 seats 0.077, and nobody waits longer than beside one helper. Op 22 leaves out who is closed already, without an error and without a cost to him. When one is stopped in the middle, or sees the chain 35 slots late, the other goes on and nothing stands still. Payouts of fees can go out twice too, as before: the second is refused and costs one fee.
 
 **The outsider** says 1 when a seat is still open five minutes after that day is over and 2 from one hour to two, while the market is active and the program is the one that closes them; after that it is a 1 again (`ENDED_TOLD`): whoever can help was called for an hour, and when nobody can (a pool without the money for that seat) a 2 without an end would hide the next one. In a halt, a pause or without a young price nobody can close them: then it stays a 1, so it hides no 2 of another market (`ENDED_TOLD_HALT`). When its node does not show which program is live: 1 (`ENDED_TOLD_TODAY`).
 
