@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
+import { AddressLookupTableAccount, ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
 import type { PusherConn } from "./endpoints.ts";
 import { loadPolicy, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -336,5 +336,25 @@ test("a node that quotes the address it was asked at, with the key in it: no log
   for (const key of ["ab12", "k9x2short", "A".repeat(80), "SECRET-with.dots_and-dashes"]) for (const [i, said2] of [`401 bad key ${key}`, `${key}`, `Error: 429 ${key}: slow down`, `fetch https://x/?api-key=${key} failed`].entries()) {
     const r = rig(); await r.pusher.init(); r.conn.sendRawTransaction = async () => { throw Object.assign(new Error(said2), i === 1 ? { code: key, cause: { code: key } } : {}); }; await r.pusher.tick(); r.conn.getMultipleAccountsInfoAndContext = async () => { throw new Error(said2); }; await r.pusher.tick(); r.conn.getLatestBlockhash = async () => { throw new Error(said2); };
     const all = r.logs.join("\n") + fs.readFileSync(path.join(r.dir, "health.json"), "utf8"); assert.match(all, /stage=post/); assert.match(all, /stage=tick/); assert.ok(!all.includes(key), all);
+  }
+});
+test("`keepYoung`: a post goes out before its time when the feed itself is older than the set allows, and only then", async () => {
+  for (const [keepYoung, behind, posts] of [[true, 80, 2], [true, 70, 1], [false, 80, 1]] as const) {
+    const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, 1, 0)), opts: { keepYoung } }), feed = r.conn.accounts.get(r.policies[0]!.policy.feed)!; feed.data.writeBigUInt64LE(BigInt(r.conn.slot), 24); await r.pusher.init(); await r.pusher.tick();
+    r.now.ms += 2_000; feed.data.writeBigUInt64LE(BigInt(r.conn.slot - behind), 24); await r.pusher.tick(); assert.equal(r.conn.sent.length, posts, `${keepYoung} ${behind}`);
+  }
+});
+test("`fee`: a Post that did not land makes the next one offer twice as much for its place, up to the most", async () => {
+  const r = rig({ opts: { fee: { units: 200_000, microLamports: 10, mostMicroLamports: 30 } } }); r.conn.mode = "error"; await r.pusher.init(); for (let i = 0; i < 4; i++) { await r.pusher.tick(); r.now.ms += 11_000; /* past landWaitMs: it did not land */ }
+  const offered = r.conn.sent.map((raw) => { const m = VersionedTransaction.deserialize(raw).message, ix = m.compiledInstructions.find((x) => m.staticAccountKeys[x.programIdIndex]!.equals(ComputeBudgetProgram.programId) && x.data[0] === 3)!; return Number(Buffer.from(ix.data).readBigUInt64LE(1)); });
+  assert.deepEqual(offered, [10, 20, 30, 30]);
+});
+test("50,000 random clocks: a price of at most 10 s is never said to be from the chain's future, nor older than 10 s and a second, nor younger than it is by more than the chain is behind", () => {
+  let seed = 5; const r = () => ((seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647); let now = 1_800_000_000, chain = now, stored = 0n;
+  for (let n = 0; n < 50_000; n++) {
+    // the chain's clock never goes back; it stands still, runs, or catches up with ours
+    now += 1 + Math.floor(r() * 10); chain = r() < 0.2 ? chain : Math.max(chain, now + 2 - Math.floor(r() * r() * 60)); const age = Math.floor(r() * 11), behind = now - chain, was = stored, pub = postTime(now - age, behind, was);
+    if (pub < was) continue; // the robot skips it: the program takes none that goes back
+    assert.ok(pub <= BigInt(chain), `${n}: ${pub} at ${chain}`); assert.ok(BigInt(chain) - pub <= 11n); assert.ok(BigInt(chain) - pub >= BigInt(age - Math.max(0, behind)), `${n}`); stored = pub;
   }
 });

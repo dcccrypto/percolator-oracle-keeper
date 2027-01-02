@@ -14,6 +14,8 @@
     "cross-cluster:live": "tsx src/cross-cluster.ts",
     "lean-keeper": "tsx src/lean-keeper.ts",
     "lean-pushfeed-pusher": "tsx src/lean-pushfeed-pusher.ts",
+    "lean-sol-pusher": "tsx src/lean-sol-pusher.ts",
+    "lean-sol-orders": "tsx src/lean-sol-orders.ts",
     "lean-orders-feed": "tsx src/lean-orders-feed.ts",
     "lean:vendor-check": "node scripts/sync-lean-upstream.mjs --check",
     "pre-resolve": "tsx src/pre-resolve-drain.ts",

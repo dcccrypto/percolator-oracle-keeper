@@ -40,14 +40,20 @@ export class EndpointRing implements PusherConn {
     this.conns = urls.map((u) => this.make(u));
   }
   /** a wrong genesis is final; an unreachable / rate-limited endpoint is retried `attempts` times (free RPCs answer 429 when several pushers start together) */
-  private async genesisOk(i: number, attempts = 1): Promise<boolean> {
+  private async genesis(i: number, attempts = 1): Promise<"ok" | "wrong" | "away"> {
     for (let a = 1; ; a++) {
-      try { return (await this.getGenesis(this.urls[i]!)) === this.expected; } catch { if (a >= attempts) return false; await this.sleep(500 * 2 ** (a - 1)); }
+      try { return (await this.getGenesis(this.urls[i]!)) === this.expected ? "ok" : "wrong"; } catch { if (a >= attempts) return "away"; await this.sleep(500 * 2 ** (a - 1)); }
     }
   }
-  /** every endpoint must report the expected genesis (fail closed) */
-  async verifyAll(): Promise<void> {
-    for (let i = 0; i < this.urls.length; i++) if (!(await this.genesisOk(i, 6))) throw new Said(`refusing to run: rpc endpoint #${i} does not report the expected devnet genesis (or is unreachable)`);
+  private async genesisOk(i: number, attempts = 1): Promise<boolean> { return (await this.genesis(i, attempts)) === "ok"; }
+  /** every endpoint must report the expected genesis (fail closed). `oneIsEnough`: one that is away, or does not answer in `askMs`, may stay away (it does not take over before it has shown its genesis); one that answers with another chain's may not */
+  async verifyAll(oneIsEnough = false): Promise<void> {
+    if (oneIsEnough) {
+      const all = await Promise.all(this.urls.map((_, i) => this.inTime(`start ${i}`, () => this.genesis(i, 4), "away" as const))), wrong = all.indexOf("wrong"), first = all.indexOf("ok");
+      if (wrong >= 0) throw new Said(`refusing to run: rpc endpoint #${wrong} does not report the expected genesis`); if (first < 0) throw new Said("refusing to run: no rpc endpoint answers");
+      this.i = first; all.forEach((x, i) => { if (x === "away") this.log(`PFP RPC away endpoint=#${i}`); }); return;
+    }
+    for (let i = 0; i < this.urls.length; i++) if (!(await this.genesisOk(i, 6))) throw new Said(`refusing to run: rpc endpoint #${i} does not report the expected genesis (or is unreachable)`);
   }
   get index() { return this.i; }
   /** `none` when the answer does not come in `askMs`, or is an error. While one question is open, the same is not sent again: who asks then waits for that one */
@@ -68,7 +74,7 @@ export class EndpointRing implements PusherConn {
         const step = this.step, next = (used + step) % this.urls.length, shown = await this.shown(next);
         if (this.i === used) { // (calls can fail two at once: the same step for both, and one switch)
           if (shown) { this.i = next; this.fails = 0; this.step = 1; this.log(`PFP RPC switch endpoint=#${next}`); }
-          else { this.step = (step % (this.urls.length - 1)) + 1; this.log(`PFP RPC no-switch endpoint=#${next} (does not report the devnet genesis, or unreachable)`); } // the one after it is asked next time
+          else { this.step = (step % (this.urls.length - 1)) + 1; this.log(`PFP RPC no-switch endpoint=#${next} (does not report the expected genesis, or unreachable)`); } // the one after it is asked next time
         }
       }
       throw e;

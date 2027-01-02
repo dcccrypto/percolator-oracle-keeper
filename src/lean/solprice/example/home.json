@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "robot": "robot-1",
+  "home": "aws",
+  "keyFile": "key.json",
+  "rpc": [
+    {
+      "url": "https://<node of one operator>/",
+      "header": "x-api-key",
+      "keyFile": "node-1.key"
+    },
+    {
+      "url": "https://<node of another operator>/",
+      "header": "x-token",
+      "keyFile": "node-2.key"
+    }
+  ],
+  "poolsNode": {
+    "url": "https://<node of a third operator>/",
+    "header": "x-api-key",
+    "keyFile": "node-3.key"
+  },
+  "keyFiles": {
+    "jupiter": "jupiter.key",
+    "pyth": "pyth.key"
+  },
+  "healthFile": "health.json",
+  "archiveDir": "archive"
+}

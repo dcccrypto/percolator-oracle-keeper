@@ -35,7 +35,7 @@ export class Node {
   get limited(): boolean { return this.cfg.callsPerSecond !== undefined; }
   /** may it be asked `n` times now? Whoever asks looks here first: the limit holds for orders too */
   may(n = 1): boolean {
-    const t = this.env.now(), rate = this.cfg.callsPerSecond; if (t < this.restUntil) return false; if (rate === undefined) return true;
+    const t = this.env.now(), rate = this.cfg.callsPerSecond; if (this.restUntil - t > MOST_REST_MS) this.restUntil = -Infinity; /* (further off than any rest: the clock was set back) */ if (t < this.restUntil) return false; if (rate === undefined) return true;
     this.left = Math.min(BURST, this.left + (Math.max(0, t - this.filledAt) / 1_000) * rate); this.filledAt = t; this.full ||= this.left >= BURST; return this.full && this.left >= n;
   }
 
@@ -43,7 +43,7 @@ export class Node {
     const { env, cfg } = this, stop = new AbortController(); this.left--;
     try {
       const ask = (async () => {
-        const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal });
+        const r = await env.fetch(cfg.url, { method: "POST", headers: { "content-type": "application/json", ...cfg.headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: stop.signal, redirect: "error" /* a header with a key would go along */ });
         if (!r.ok) throw new Refused(r.status, 1_000 * (Number(r.headers.get("retry-after")) || 0));
         const j = JSON.parse(await text(r, most)) as { result?: unknown; error?: { code?: unknown } } | null;
         if (j?.error) throw new Refused(Number.isSafeInteger(j.error.code) ? (j.error.code as number) : 2);
