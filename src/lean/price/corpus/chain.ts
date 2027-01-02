@@ -106,7 +106,8 @@ export class Pool {
       for (const [t, sign] of [[p.lo, 1], [p.hi, -1]] as const) { net.set(t, (net.get(t) ?? 0) + sign * p.l); gross.set(t, (gross.get(t) ?? 0) + p.l); }
     }
     const d = bytes("orca_sol_usdc");
-    d.writeUInt16LE(this.spacing, 41); d.writeUInt16LE(this.o.feeBps * 100, 45);
+    d.writeUInt16LE(this.spacing, 41); d.writeUInt16LE(this.spacing, 43); // (43: the fee tier's number, the spacing again in a pool with a fixed fee)
+    d.writeUInt16LE(this.o.feeBps * 100, 45);
     u128(d, 49, big(active)); u128(d, 65, BigInt(Math.round(root * 2 ** 40)) << 24n); d.writeInt32LE(tick, 81);
     u64(d, 85, 0n); u64(d, 93, 0n);
     put(d, 101, this.o.base); put(d, 133, this.vaultBase); put(d, 181, this.o.quote); put(d, 213, this.vaultQuote);
@@ -162,7 +163,7 @@ export class Chain {
   pool(o: PoolOpts): Pool { const p = new Pool(o); this.pools.set(p.address, p); if (!this.mints.has(o.base)) this.mints.set(o.base, o.baseDecimals); return p; }
   account(key: string, slot: number): Account | null {
     if (key === CLOCK) {
-      const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(BigInt(Math.floor((this.now() - (this.slot() - slot) * this.slotMs) / 1000)), 32);
+      const d = Buffer.alloc(40); d.writeBigUInt64LE(BigInt(slot), 0); d.writeBigInt64LE(BigInt(Math.floor((this.now() - (this.slot() - slot) * (this.halted ? 400 : this.slotMs)) / 1000)), 32); // (a chain that stands has no length of slot)
       return { data: d, owner: "Sysvar1111111111111111111111111111111111111" };
     }
     const known = this.owner.get(key);
