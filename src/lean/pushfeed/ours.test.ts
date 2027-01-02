@@ -2,13 +2,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { LOOKS, Ours, SELDOM, type Named, type Stack } from "./ours.ts";
 import { account, keyOfAccount } from "../rewrite/fixtures/fixture.js";
+import { testDir } from "../../testkit/tmp.ts";
 
-const LAUNCHER = new PublicKey(account("record").owner), k = () => Keypair.generate().publicKey, tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ours-")), "ours.json");
+const LAUNCHER = new PublicKey(account("record").owner), k = () => Keypair.generate().publicKey, tmp = () => path.join(testDir("ours-"), "ours.json");
 interface Made extends Named { dex: string; relay: string; data: Buffer; under: PublicKey; at: number }
 /** two configs of our open exchange, one of a closed one, and one that is not ours */
 function world() {

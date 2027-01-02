@@ -58,6 +58,7 @@ import { detectLayout, engineSlotBase, assetSlotsOff } from "./market-layout.ts"
 import { fixedPushFor, landedPushes, multiAssetMarketHealth, newMarketStat, recordMultiAssetPushOutcome, makeHealthHandler } from "./keeper-loop.ts";
 import { DEFAULT_THRESHOLDS } from "./alerting.ts";
 import { createWalletBalanceState } from "./wallet-balance-guard.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = (n: string): Uint8Array => new Uint8Array(Buffer.from(readFileSync(join(here, "__fixtures__", `${n}.b64`), "utf8").trim(), "base64"));
@@ -577,10 +578,9 @@ describe("K-6 v2.2 delegate: a multi-asset market a window or more behind gets c
 
 describe("K-6 registry hot-reload", () => {
   it("a malformed multi-asset row on disk is refused; the in-memory registry is kept", async () => {
-    const { mkdtempSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
+    const { writeFileSync } = await import("node:fs");
     const { reloadRegistryOnce } = await import("./registry-reload.ts");
-    const dir = mkdtempSync(join(tmpdir(), "k6-reload-"));
+    const dir = testDir("k6-reload-");
     const path = join(dir, "registry.json");
     const registry = { version: 1, description: "t", markets: [SINGLE] };
     const bad = { ...row3vw8(), assets: [{ assetIndex: 0, source: "fixed", fixedPriceE6: "nope" }] };

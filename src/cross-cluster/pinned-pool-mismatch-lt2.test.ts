@@ -1,7 +1,6 @@
 // longtail LT-2: the keeper never pushes a mark priced from a pool other than the one pinned on chain (tag 123).
 import { test } from "node:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,6 +10,7 @@ import {
   pinnedPoolMismatch, lt2PushDecision, lt2PinCheckEnabled, DepthSourceCache, deriveDepthSource, DEPTH_SOURCE_ACCOUNT_LEN, readPinSnapshotFile, writePinSnapshotFile, type DexDepthPin,
 } from "./depth-source.ts";
 import { WRAPPER_PROGRAM_ID } from "./auth-mark-pusher.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const k = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 const pin = (pool: PublicKey, assetIndex = 0): DexDepthPin => ({
@@ -220,7 +220,7 @@ test("LT-2 cold start (RC27-5): a loaded snapshot decides before any live read; 
 });
 
 test("LT-2 (RC27-5): snapshot file round trip; malformed snapshot entries are ignored", () => {
-  const dir = mkdtempSync(join(tmpdir(), "lt2-pins-"));
+  const dir = testDir("lt2-pins-");
   const f = join(dir, "pins.json");
   assert.deepEqual(readPinSnapshotFile(f), {});
   const m = rk().toBase58(), pool = rk().toBase58();

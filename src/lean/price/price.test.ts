@@ -2,7 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { createPrices, capOf, limitsOf, DEVNET_ROOM, REVIEWED } from "./index.ts";
 import { marketOf, toUnits, Volumes } from "./market.ts";
@@ -13,8 +12,9 @@ import { fileStore, readProviders, sleep } from "./settings.ts";
 import { fakeProvider, pumpPools } from "./testkit.ts";
 import { expandUserPolicy, SOL_MINT, type FeedEvent } from "../pushfeed/user-policy.ts";
 import { Keypair } from "@solana/web3.js";
+import { testDir } from "../../testkit/tmp.ts";
 
-const K = () => Keypair.generate().publicKey.toBase58(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "price-")), file = (n: string, v: string) => { const f = path.join(dir, n); fs.writeFileSync(f, v, { mode: 0o600 }); return f; };
+const K = () => Keypair.generate().publicKey.toBase58(), dir = testDir("price-"), file = (n: string, v: string) => { const f = path.join(dir, n); fs.writeFileSync(f, v, { mode: 0o600 }); return f; };
 test("providers: three, a second one of an operator only when the file says so; a key only from its own file and only in a header", () => {
   const k = file("k", "s3cret-of-mine\n"), good = [{ url: "https://mainnet.helius-rpc.com/", header: "x-api-key", keyFile: k }, { url: "https://api.mainnet-beta.solana.com" }, { url: "https://solana-rpc.publicnode.com", maxAccounts: 10, callsPerSecond: 0.5 }], read = (x: unknown) => readProviders(file("p.json", JSON.stringify(x)));
   assert.deepEqual(read(good), [{ url: "https://mainnet.helius-rpc.com/", headers: { "x-api-key": "s3cret-of-mine" } }, { url: "https://api.mainnet-beta.solana.com/" }, { url: "https://solana-rpc.publicnode.com/", maxAccounts: 10, callsPerSecond: 0.5 }]);

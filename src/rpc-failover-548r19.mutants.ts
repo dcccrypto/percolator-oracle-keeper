@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { genTWorld, type FailoverImpl } from "./rpc-failover-548r18.timing.ts";
 import { loadSourceFile } from "./rpc-failover-548r18.mutants.ts";
 import { mutate, type Mutant } from "./rpc-failover-548r16.mutants.ts";
 import { checkT19, emptyT19, type T19Diff } from "./rpc-failover-548r19.timing.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 // 548r19: planted breaches of the hand-back rule (src/rpc-failover.ts, "D12 (r19)") that the r19 property (rpc-failover-548r19.timing.ts: T1 with
 // the web3.js caller loop in both worlds, T2, T3) must notice with NO witness seed (consecutive worlds from the base seed). R19b is the fix the
@@ -70,7 +70,7 @@ const SRC = new URL("./rpc-failover.ts", import.meta.url);
 export async function loadR19Mutant(name: string): Promise<FailoverImpl> {
   const m = R19_MUTANTS[name];
   if (!m) throw new Error(`unknown mutant ${name}`);
-  const dir = mkdtempSync(join(tmpdir(), `k548r19-${name.slice(0, 5)}-`));
+  const dir = testDir(`k548r19-${name.slice(0, 5)}-`);
   const file = join(dir, "rpc-failover.ts");
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(file, mutate(readFileSync(SRC, "utf8"), m));

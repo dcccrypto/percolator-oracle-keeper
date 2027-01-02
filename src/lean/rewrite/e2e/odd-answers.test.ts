@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Keypair, PublicKey, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
 import { loadRewriteConfig } from "../config.js";
@@ -14,6 +13,7 @@ import { runRewrite } from "../main.js";
 import { missingPush, USER_TERMS } from "./pushworld.js";
 import { SeatWorld, type Seat } from "./seatworld.js";
 import { FR, U, core, test } from "./world.js";
+import { testDir } from "../../../testkit/tmp.ts";
 
 const T = { skip: missingPush, timeout: 600_000 }, PER_MIN = { LEAN_RPC_PER_MIN: "600" };
 const open = (w: SeatWorld, s: Seat) => !!w.get(s.pfl) && w.P(s).legs.some((l) => l.rawBasis > 0n), ops = (w: SeatWorld, op: string) => w.landed.filter((x) => x.ok && x.ops.includes(op)).length;
@@ -57,7 +57,7 @@ async function started(w: SeatWorld, env: Record<string, string>, fault: (method
     const status = fault(j.method, j.params ?? []); if (status !== null) return say(status, { error: { code: -32005, message: "Too Many Requests" } });
     try { say(200, { result: await answer[j.method](j.params ?? []) }); } catch (e: any) { say(200, { error: { code: -32002, message: String(e?.message ?? e) } }); }
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keeper-")), key = path.join(dir, "key.json"); fs.writeFileSync(key, JSON.stringify([...w.keeperKey.secretKey]), { mode: 0o600 });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r)); const dir = testDir("keeper-"), key = path.join(dir, "key.json"); fs.writeFileSync(key, JSON.stringify([...w.keeperKey.secretKey]), { mode: 0o600 });
   const lines: string[] = [], before = process.listeners("SIGINT"), term = process.listeners("SIGTERM"), url = `http://127.0.0.1:${(server.address() as any).port}`;
   const run = runRewrite({ ...w.manifest(), network: "devnet" }, { LEAN_KEEPER: "launch", LEAN_CLUSTER: "devnet", LEAN_RPC_URL: url, LEAN_KEYPAIR: key, LEAN_WS_URL: "off", LEAN_RPC_FALLBACKS: "off", LEAN_RPC_PER_MIN: "600", LEAN_INFLIGHT_FILE: path.join(dir, "inflight.json"), ...env }, ["--live"], (l) => { lines.push(l); }, () => undefined);
   run.catch(() => undefined); try { await Promise.race([during(lines), run]); } finally {
@@ -74,7 +74,7 @@ test("W_429 the keeper as it is started is told of a node that is crowded: what 
 });
 
 test("W_DISK a health file that can not be written is said in the log, and nothing half written is left", T, async () => {
-  const w = new SeatWorld(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "health-")), file = path.join(dir, "health.json"); fs.mkdirSync(file);
+  const w = new SeatWorld(), dir = testDir("health-"), file = path.join(dir, "health.json"); fs.mkdirSync(file);
   try {
     await started(w, { LEAN_HEALTH_FILE: file, LEAN_HEALTH_MS: "200" }, () => null, async (lines) => { await until(() => lines.some((l) => /health file can not be written/.test(l)), 5_000); assert.ok(lines.some((l) => /health file can not be written/.test(l)), lines.slice(-5).join("\n")); });
     assert.deepEqual(fs.readdirSync(dir), ["health.json"]);

@@ -2,7 +2,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -10,9 +9,10 @@ import { Keypair } from "@solana/web3.js";
 import { Connection } from "@solana/web3.js";
 import { patient, watchUrl } from "./main.js";
 import { Watch } from "./watch.js";
+import { testDir } from "../../testkit/tmp.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../../.."), key = () => Keypair.generate().publicKey.toBase58();
-const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "lean-rewrite-")), manifest = (o: Record<string, unknown> = {}) => { const f = path.join(dir(), "manifest.json"); fs.writeFileSync(f, JSON.stringify({ network: "devnet", coreRules: "rewrite-v1", genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", dex: key(), programs: { percolator: { id: key() } }, markets: {}, ...o }, null, 1)); return f; };
+const dir = () => testDir("lean-rewrite-"), manifest = (o: Record<string, unknown> = {}) => { const f = path.join(dir(), "manifest.json"); fs.writeFileSync(f, JSON.stringify({ network: "devnet", coreRules: "rewrite-v1", genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", dex: key(), programs: { percolator: { id: key() } }, markets: {}, ...o }, null, 1)); return f; };
 // nothing of the caller's environment decides here; port 9 answers nobody
 const run = (cmd: string, args: string[], env: Record<string, string>) => { const r = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH!, HOME: process.env.HOME!, LEAN_RPC_URL: "http://127.0.0.1:9", LEAN_RPC_FALLBACKS: "off", LEAN_KEYPAIR: "/nowhere/key.json", ...env } }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
 const keeper = (env: Record<string, string>, ...args: string[]) => run("node", ["--import", "tsx/esm", "src/lean-keeper.ts", ...args], env), service = (env: Record<string, string>) => run("bash", ["scripts/lean-rewrite.sh"], { SVC_DIR: dir(), ...env });

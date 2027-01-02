@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -12,11 +11,12 @@ import { PayerBalanceWatch, balanceThresholds, LAMPORTS_PER_SOL } from "./payer-
 import { assertLeanCluster } from "./rpc.ts";
 import { deployedProgramId } from "./discover.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
 const mainnetManifest = (o: Record<string, unknown> = {}) => ({ ...structuredClone(FIX), cluster: "mainnet-beta", genesisHash: GENESIS_HASH.mainnet, ...o });
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lean-guard-"));
+const tmp = () => testDir("lean-guard-");
 const writeKey = (dir: string, mode: number, content?: string) => {
   const p = path.join(dir, `k${mode.toString(8)}.json`);
   fs.writeFileSync(p, content ?? JSON.stringify([...Keypair.generate().secretKey]), { mode });

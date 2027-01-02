@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { check, genFoundWorld, genWorld, type FailoverImpl } from "./rpc-failover-548r15.harness.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 // 548r16: planted D12 breaches ("mutants") of src/rpc-failover.ts. The differential property (rpc-failover-548r15.harness.ts) is the evidence that
 // D12 holds; this file is the evidence that the property would NOTICE a breach. Each mutant is a list of [exact old text, new text] edits to the
@@ -148,7 +148,7 @@ export function mutate(src: string, m: Mutant): string {
 export async function loadMutant(name: string, srcPath = new URL("./rpc-failover.ts", import.meta.url)): Promise<FailoverImpl> {
   const m = MUTANTS[name];
   if (!m) throw new Error(`unknown mutant ${name}`);
-  const dir = mkdtempSync(join(tmpdir(), "k548r16-mut-"));
+  const dir = testDir("k548r16-mut-");
   const file = join(dir, "rpc-failover.ts");
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(file, mutate(readFileSync(srcPath, "utf8"), m));

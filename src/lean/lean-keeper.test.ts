@@ -78,7 +78,7 @@ test("mockPythBytes parse back as a fully verified PriceUpdateV2 with the exact 
   assert.equal(b.length, 133);
 });
 test("targets file: source + exact E6 price; missing / unreadable / non-positive = null", async () => {
-  const f = path.join(fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "lk-")), "t.json");
+  const f = path.join(testDir("lk-"), "t.json");
   fs.writeFileSync(f, JSON.stringify({ BTC: 50123.45, ETH: -1, SOL: "x" }));
   assert.equal(targetPriceE6(f, "BTC"), 50_123_450_000n);
   assert.equal(targetPriceE6(f, "ETH"), null); assert.equal(targetPriceE6(f, "SOL"), null); assert.equal(targetPriceE6(f, "DOGE"), null);
@@ -280,6 +280,7 @@ test("sendIxs signs only with keys an instruction needs: an offered extra signer
 
 // ------------------------------------------------------------------ companion error map (keyed by the failing program)
 import { COMPANION_BANDS, describeCompanionError, failingProgramOf, registerCompanionPrograms } from "./tx.ts";
+import { testDir } from "../testkit/tmp.ts";
 test("companion errors 900-1135 are named per program: 980/981 differ between FeedRelay and PositionCustody", () => {
   assert.equal(describeCompanionError(980, "feedRelay")!.name, "notUpgradeAuth");
   assert.equal(describeCompanionError(981, "feedRelay")!.name, "notPinnable");

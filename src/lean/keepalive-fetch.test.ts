@@ -3,14 +3,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as https from "node:https";
-import * as os from "node:os";
-import * as path from "node:path";
 import { createKeepAliveFetch } from "./keepalive-fetch.ts";
 import { keeperSockets } from "./rpc.ts";
 import { GENESIS_HASH, RpcFailover } from "../rpc-failover.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 function selfSigned(): { key: string; cert: string } {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "ka-"));
+  const d = testDir("ka-");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${d}/k.pem`, "-out", `${d}/c.pem`, "-subj", "/CN=localhost", "-days", "1", "-addext", "subjectAltName=DNS:localhost"], { stdio: "ignore" });
   return { key: fs.readFileSync(`${d}/k.pem`, "utf8"), cert: fs.readFileSync(`${d}/c.pem`, "utf8") };
 }

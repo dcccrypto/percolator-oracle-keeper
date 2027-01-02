@@ -1,8 +1,6 @@
 /** Feeds of the second layout (rewritten Core): the pusher posts what it sees, the program limits it; user feeds are found through FeedRelay. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Keypair, PublicKey, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
 import type { PusherConn } from "./endpoints.ts";
@@ -18,6 +16,7 @@ import { AWAKE_SEC, MARKET_CHECK_MS, MISSES_ALLOWED, UserFeeds, feedLogAddress, 
 import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH, SOURCE_PYTH_V2, deriveRelayPda } from "../rewrite/vendor/companions/feedrelay.js";
 import { parseMarket } from "../rewrite/vendor/core2/index.js";
 import { account, keyOfAccount } from "../rewrite/fixtures/fixture.js";
+import { testDir } from "../../testkit/tmp.ts";
 
 const v2 = (o: FeedOpts, lim = 0n, cap = 0n): AccountInfo<Buffer> => {
   const a = feedAccount(o), b = Buffer.alloc(V2_SIZE); a.data.copy(b); b.writeUInt32LE(PFR2, 0); b.writeUInt32LE(0x41444650, 32); b.writeBigUInt64LE(lim, 512); b.writeBigUInt64LE(cap, 528); return { ...a, data: b };
@@ -44,7 +43,7 @@ function world(edit?: (relay: Buffer) => void, record: Buffer | null = Buffer.fr
     async getMultipleAccountsInfo(keys) { return keys.map((x) => { read.add(x.toBase58()); return accounts.get(x.toBase58()) ?? null; }); },
     async getProgramAccounts(p, o) { asked.push(p.toBase58()); if (p.equals(LAUNCHER)) { if (records.refused) throw new Error("no"); assert.deepEqual(o.filters, [{ dataSize: 272 }]); return records.list.map((data) => ({ pubkey: keyOfAccount("record"), account: { data } })); } assert.deepEqual(o.filters, [{ dataSize: RELAY_CFG_SIZE }]); return [...(records.relay ? [{ pubkey: keyOfAccount("relay"), account: { data: relay } }] : []), ...more]; },
   };
-  const stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-v2-")), "s.json"), make = () => new UserFeeds({ conn, programId: PROG, set: SET, adapterProgram: RELAY, coreProgram: CORE, relayProgram: RELAY, ours: new Ours({ core: CORE.toBase58(), launcher: LAUNCHER, controller: PROG, relay: RELAY, relayRoot: "", pushSet: SET.toBase58(), exchanges: new Map([[DEX.toBase58(), new Set([keyOfAccount("launcherCfg").toBase58()])], [DEX2.toBase58(), new Set([CFG2.toBase58()])]]) } satisfies Stack, (p, o) => conn.getProgramAccounts(p, o), (l) => logs.push(l), `${stateFile}.ours`), stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 }), uf = make();
+  const stateFile = path.join(testDir("pfp-v2-"), "s.json"), make = () => new UserFeeds({ conn, programId: PROG, set: SET, adapterProgram: RELAY, coreProgram: CORE, relayProgram: RELAY, ours: new Ours({ core: CORE.toBase58(), launcher: LAUNCHER, controller: PROG, relay: RELAY, relayRoot: "", pushSet: SET.toBase58(), exchanges: new Map([[DEX.toBase58(), new Set([keyOfAccount("launcherCfg").toBase58()])], [DEX2.toBase58(), new Set([CFG2.toBase58()])]]) } satisfies Stack, (p, o) => conn.getProgramAccounts(p, o), (l) => logs.push(l), `${stateFile}.ours`), stateFile, log: (l) => logs.push(l), now: () => clock.sec * 1000 }), uf = make();
   /** polls long after the feed was made: only a market keeps it awake */
   const later = async () => { await uf.poll(); clock.sec += AWAKE_SEC + 1; for (let i = 0; i <= MISSES_ALLOWED + 1; i++) { await uf.poll(); clock.sec += MARKET_CHECK_MS / 1000; } return uf.active().map((l) => l.policy.feed); };
   return { e, uf, make, relay, more, stateFile, later, asked, read, logs, accounts, records, clock };

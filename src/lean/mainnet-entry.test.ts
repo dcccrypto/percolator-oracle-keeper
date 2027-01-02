@@ -7,12 +7,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Keypair } from "@solana/web3.js";
 import { GENESIS_HASH } from "../rpc-failover.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "../..");
@@ -39,7 +39,7 @@ const run = (env: Record<string, string>, args: string[] = [], ms = 15_000) => n
   p.on("exit", (code) => { clearTimeout(t); resolve({ code, out }); });
 });
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lean-entry-"));
+const dir = testDir("lean-entry-");
 const manifestFile = (name: string, m: unknown) => { const p = path.join(dir, name); fs.writeFileSync(p, JSON.stringify(m)); return p; };
 const MAIN = (o: Record<string, unknown> = {}) => ({ ...structuredClone(FIX), cluster: "mainnet-beta", genesisHash: GENESIS_HASH.mainnet, ...o });
 const DEVM = (o: Record<string, unknown> = {}) => ({ ...structuredClone(FIX), cluster: "devnet", ...o });

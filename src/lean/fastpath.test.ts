@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { FastPath, readAdmittedStrict } from "./fastpath.ts";
 import { mergeFastEntries, relayEntry, type FastEntry } from "./discover.ts";
@@ -9,8 +8,9 @@ import { withDirLock } from "./runlock.ts";
 import { loadLeanConfig } from "./config.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
 import { FakeChain, key, launcherCfgBytes, newIds } from "./fastpath-test-helpers.ts";
+import { testDir } from "../testkit/tmp.ts";
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "fastpath-"));
+const tmp = () => testDir("fastpath-");
 const rd = <T>(d: string, f: string): T => JSON.parse(fs.readFileSync(path.join(d, f), "utf8"));
 const served = (d: string): string[] => rd<{ markets: { market: string }[] }>(d, "relay.json").markets.map((m) => m.market);
 
