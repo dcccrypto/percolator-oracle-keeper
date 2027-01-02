@@ -2,9 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
 import { MAGIC, MARKET_SIZE, MktOff, ADAPTER_CFG_SIZE, AdapterOff } from "../vendor/percolator-cli/lean/constants.js";
 import { deriveOracleAuth } from "../vendor/percolator-cli/lean/instructions.js";
 import { deriveRoot, ROOT_SIZE } from "./client.ts";
@@ -12,6 +11,7 @@ import { policyHashOf } from "./policy.ts";
 import { PROG, SET, feedAccount } from "./testkit.ts";
 import { expandUserPolicy, memoText, SOL_MINT, type FeedEvent } from "./user-policy.ts";
 import { AWAKE_SEC, MARKET_CHECK_MS, MARKETS_PER_CHECK, MISSES_ALLOWED, NoList, PENDING_MAX, REWALK_SEC, USER_FEEDS_MAX, UserFeeds, feedLogAddress, namedOnce, type FeedConn, type UserFeedsOpts } from "./user-feeds.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 const ADMIN = Keypair.generate().publicKey, ADAPTER = Keypair.generate().publicKey, CORE = Keypair.generate().publicKey;
 const T0 = 1_800_000_000;
@@ -28,7 +28,7 @@ class Chain implements FeedConn {
   accounts = new Map<string, AccountInfo<Buffer>>();
   signers = new Map<string, PublicKey[]>();
   adapters: { pubkey: PublicKey; account: { data: Buffer } }[] = [];
-  down = new Set<string>(); calls: { method: string; o?: any; n?: number }[] = []; private n = 0;
+  /** the version of a transaction that is not a legacy one */ versions = new Map<string, number>(); down = new Set<string>(); calls: { method: string; o?: any; n?: number }[] = []; private n = 0;
   private hit(method: string, o?: any, n?: number) { this.calls.push({ method, o, n }); if (this.down.has(method)) throw new Error(`${method}: 429`); }
   send(memo: string | null, blockTime = T0, signer: PublicKey = ADMIN, err: unknown = null) {
     const signature = `sig${++this.n}`;
@@ -43,8 +43,10 @@ class Chain implements FeedConn {
     let from = o.before ? this.log.findIndex((x) => x.signature === o.before) + 1 : 0, to = o.until ? this.log.findIndex((x) => x.signature === o.until) : -1;
     return this.log.slice(from, to < 0 ? this.log.length : to).slice(0, o.limit ?? 1000);
   }
-  async getTransaction(sig: string) {
-    this.hit("tx");
+  async getTransaction(sig: string, o?: { maxSupportedTransactionVersion: number }) {
+    this.hit("tx", { sig });
+    const v = this.versions.get(sig); // as a node answers who is asked for a lower one
+    if (v !== undefined && v > (o?.maxSupportedTransactionVersion ?? -1)) throw Object.assign(new Error(`failed to get transaction: Transaction version (${v}) is not supported by the requesting client`), { code: -32015 });
     const s = this.signers.get(sig);
     return s ? { meta: { err: null }, transaction: { message: { staticAccountKeys: [...s, Keypair.generate().publicKey], header: { numRequiredSignatures: s.length } } } } : null;
   }
@@ -60,7 +62,7 @@ class Chain implements FeedConn {
     return { market: market.toBase58(), /** positions in it are opened or closed */ oi: (n: bigint) => { m.writeBigUInt64LE(n, MktOff.oiLong); } };
   }
 }
-function setup(stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pfp-uf-")), "state.json"), chain = new Chain()) {
+function setup(stateFile = path.join(testDir("pfp-uf-"), "state.json"), chain = new Chain()) {
   const root = Buffer.alloc(ROOT_SIZE); ADMIN.toBuffer().copy(root, 8);
   chain.accounts.set(deriveRoot(PROG)[0].toBase58(), { data: root, owner: PROG, lamports: 1, executable: false });
   const clock = { sec: T0 }, logs: string[] = [];
@@ -582,4 +584,44 @@ test("the list: whatever a node leaves out, for however long: a robot without on
     for (let i = 0; i < 40; i++) { clock.sec += 15; await u.poll(); assert.ok(all.every((f) => on().has(f)), say(`look ${i}`)); } for (let i = 0; i < 20; i++) { clock.sec += 60; await u.poll(); } if (blind < Infinity || (kind !== 3 && kind !== 4)) assert.ok(people.every((f) => on().has(f)), say("later"));
   }
   console.log(`worlds ${from} to ${to}: ${n.started} started and served everybody; not started: ${n.short} the log and the feeds differ, ${n.half} it may be half full, ${n.node} the node refused; ${n.full} of the houses were half full or more`); assert.ok(n.started > (to - from) / 10 && n.short > (to - from) / 20 && n.half > (to - from) / 5);
+});
+
+/** a feed that sleeps, and what is then on the log for it */
+async function asleep() {
+  const s = setup(), e = s.chain.create(); await s.uf.poll(); s.clock.sec = T0 + AWAKE_SEC; await s.uf.poll(); assert.deepEqual(feeds(s.uf), []);
+  const wake = (signer: PublicKey = ADMIN, version?: number) => { const sig = s.chain.send(memoText({ pf: 1, op: "wake", f: e.f }), s.clock.sec++, signer); if (version !== undefined) s.chain.versions.set(sig, version); return sig; };
+  const asked = () => s.chain.calls.filter((c) => c.method === "tx").map((c) => c.o.sig as string);
+  return { ...s, e, wake, asked, stranger: (version?: number) => wake(Keypair.generate().publicKey, version) };
+}
+
+test("a wake of the root admin counts in the same poll, whatever versions its own and the others' transactions have", async () => {
+  for (const [mine, other] of [[undefined, 0], [0, 1], [1, 1], [undefined, 2]] as const) {
+    const s = await asleep(); s.wake(ADMIN, mine); s.stranger(other); await s.uf.poll();
+    assert.deepEqual(feeds(s.uf), [s.e.f], `${mine} ${other}`); assert.equal(s.logs.filter((l) => l.includes("stage=feedwake")).length, other === 2 ? 1 : 0);
+  }
+});
+
+test("a transaction that the node cannot give in any version that is read is let go, also over a restart, and however many there are the root admin's is reached", async () => {
+  const s = await asleep(); for (let i = 0; i < 60; i++) s.stranger(2); const mine = s.wake(); for (let i = 0; i < 60; i++) s.stranger(2);
+  let polls = 0; while (!feeds(s.uf).length && polls < 10) { polls++; await s.uf.poll(); }
+  assert.deepEqual(feeds(s.uf), [s.e.f]); assert.equal(polls, 7); assert.equal(new Set(s.asked()).size, s.asked().length, "none twice"); assert.ok(s.asked().includes(mine));
+  assert.equal(s.logs.filter((l) => l.includes("stage=feedwake")).length, 6, "one line for each round that had such ones");
+  const before = s.asked().length; await s.make().poll(); assert.equal(s.asked().length, before, "a start does not ask for them again");
+});
+
+test("any other failure ends the round at its first read and keeps the wakes, for a node that answers again", async () => {
+  const s = await asleep(); s.stranger(); s.wake(); s.stranger();
+  s.chain.down.add("tx"); await s.uf.poll(); assert.equal(s.asked().length, 1); await s.uf.poll(); assert.equal(s.asked().length, 2); assert.deepEqual(feeds(s.uf), []);
+  s.chain.down.clear(); await s.uf.poll(); assert.deepEqual(feeds(s.uf), [s.e.f]);
+});
+
+test("with web3.js itself: the node's error for a newer version lets that one go, and a version 1 transaction is read with its signers", async () => {
+  const s = await asleep(), mine = s.wake(), high = s.stranger(), seen: string[] = [], k = () => Keypair.generate().publicKey.toBase58();
+  const node = new Connection("http://node.invalid", { fetch: (async (_: unknown, init: { body: string }) => {
+    const j = JSON.parse(init.body), [sig, o] = j.params; seen.push(sig); assert.equal(o.maxSupportedTransactionVersion, 1);
+    const result = { slot: 9, blockTime: T0, version: 1, meta: { err: null, fee: 5_000, preBalances: [], postBalances: [] }, transaction: { signatures: [sig], message: { accountKeys: [ADMIN.toBase58(), k()], header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 1 }, instructions: [], recentBlockhash: k(), transactionConfig: { computeUnitLimit: null, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null } } } };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: j.id, ...(sig === high ? { error: { code: -32015, message: "Transaction version (2) is not supported by the requesting client" } } : { result }) }), { headers: { "content-type": "application/json" } });
+  }) as never });
+  s.chain.getTransaction = ((sig: string, o: { commitment: "confirmed"; maxSupportedTransactionVersion: number }) => node.getTransaction(sig, o)) as never;
+  await s.uf.poll(); assert.deepEqual(seen, [high, mine], s.logs.join()); assert.deepEqual(feeds(s.uf), [s.e.f], s.logs.join());
 });

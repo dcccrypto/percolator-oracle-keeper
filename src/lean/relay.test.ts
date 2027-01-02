@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import bs58 from "bs58";
@@ -13,6 +12,7 @@ import { RELAY_CFG_SIZE, RELAY_VERSION, RERR, deriveRelayPda, deriveRelayRoot, h
 import { RelayCranker, crankOrder } from "./relay.ts";
 import { loadLeanConfig } from "./config.ts";
 import { MOCK_PYTH, mockPythBytes } from "./mock-feed.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
@@ -70,7 +70,7 @@ function chain(init: { cfg?: Parameters<typeof relayCfgBytes>[0]; mkt?: Paramete
   return { conn, st, sent, setSim: (c: string | null) => { simErr = c; }, setLogs: (l: string[]) => { simLogs = l; }, onSend: (f: () => void) => { onSend = f; } };
 }
 function cranker(c: ReturnType<typeof chain>, o: Partial<ConstructorParameters<typeof RelayCranker>[0]> = {}, price = 100) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "relay-")); const tf = path.join(dir, "t.json"); fs.writeFileSync(tf, JSON.stringify({ RLY: price }));
+  const dir = testDir("relay-"); const tf = path.join(dir, "t.json"); fs.writeFileSync(tf, JSON.stringify({ RLY: price }));
   const lines: string[] = []; let t = 1_000_000;
   const payer = Keypair.generate();
   const rc = new RelayCranker({ conn: c.conn, payer, feedKey: payer, percolator: PERC, markets: [{ name: "RLY", symbol: "RLY", relayProgram: RP, cfg: CFG, market: MKT }], priceSource: "mock", targetsFile: tf,
@@ -364,4 +364,31 @@ test("relay health: a tick that is slow (running, no error) is code 1 'slow', a 
   h = rc.health(6000); assert.equal(h.code, 2);
   rc.stats.lastOkMs = now(); rc.stats.consecutiveErrors = 3;
   h = rc.health(6000); assert.equal(h.code, 2); assert.match(h.reasons[0], /ticks failing \(3 in a row\)/);
+});
+
+test("relay: an alarm, a hold and a refusal whose numbers move with every tick are written once in their time, not at every tick; health keeps the numbers of now; another error, or one that is back, is said at once", async () => {
+  const ticks = async (rc: RelayCranker, c: ReturnType<typeof chain>, n: number) => { for (let i = 0; i < n; i++) { c.st.slot += 3; await rc.safeTick(); } };
+  const count = (lines: string[], re: RegExp) => lines.filter((l) => re.test(l)).length;
+  // the source and the oracle grow old together (31 Dec: 12,881 lines in 18 minutes from 20 relays)
+  const c = chain({ mkt: { lastOracleSlot: 100n } }); let t = 1_000_000, posted = 1_800_000_000n - 100n;
+  const src = () => ({ data: Buffer.concat([mockPythBytes({ authority: SRC, feedId: FEED_ID.toString("hex"), priceE6: 100_000_000n, confE6: 40_000n, publishTime: posted, postedSlot: 1n }), Buffer.alloc(1)]), owner: MOCK_PYTH, lamports: 1, executable: false }), orig = c.conn.getMultipleAccountsInfoAndContext;
+  c.conn.getMultipleAccountsInfoAndContext = async (ks: PublicKey[]) => { const r = await orig(ks); r.value = r.value.map((v: any, i: number) => (ks[i].equals(SRC) ? src() : v)); return r; };
+  c.conn.getAccountInfo = async () => src();
+  const { rc, lines } = cranker(c, { priceSource: "external", now: () => t }, 100), second = async () => { t += 1_000; posted -= 1n; await ticks(rc, c, 1); }; // (the cluster's clock is this machine's: the price grows old instead)
+  for (let i = 0; i < 110; i++) await second();
+  assert.equal(count(lines, /ALARM RELAY RLY: source price is/), 1); assert.equal(count(lines, /ALARM RELAY RLY: oracle STALE/), 1); const seen = rc.alarms.get("RLY:source"); await second(); assert.notEqual(rc.alarms.get("RLY:source"), seen, "health says the age of now");
+  for (let i = 0; i < 100; i++) await second();
+  assert.equal(count(lines, /source price is/), 2, "again after two minutes"); assert.equal(count(lines, /oracle STALE/), 2);
+  // it comes back for a moment: cleared, and the next time it is said again at once
+  posted = 1_800_000_000n; await second(); assert.equal(count(lines, /source alarm cleared/), 1); posted -= 200n; await second(); assert.equal(count(lines, /source price is/), 3);
+  // taken off and served again within two minutes: said for the new one
+  const m = { name: "RLY", symbol: "RLY", relayProgram: RP, cfg: CFG, market: MKT }; rc.setMarkets([]); rc.setMarkets([m]); await second(); assert.equal(count(lines, /source price is/), 4);
+
+  const h = chain({ mkt: { lastOracleSlot: 1090n } }), held = cranker(h, { now: () => 5_000_000 }, 100.5);
+  for (let i = 0; i < 5; i++) { h.setLogs(evt(127, 100_500_000 + i, 3 + i, 5, 0)); h.st.mkt.writeBigUInt64LE(100_000_000n + BigInt(i), MktOff.markPrice); await ticks(held.rc, h, 1); }
+  assert.equal(count(held.lines, /^HOLD/), 1); assert.equal(held.rc.stats.holds, 5);
+  h.setLogs([]); h.setSim("300"); await ticks(held.rc, h, 3); h.setSim("965"); await ticks(held.rc, h, 3);
+  assert.equal(count(held.lines, /ALARM RELAY RLY: crank fails/), 2, "one for each error"); assert.match(held.rc.alarms.get("RLY:crank")!, /965/);
+  h.setSim(String(RERR.tooSoon)); for (let i = 0; i < 4; i++) { h.st.mkt.writeBigUInt64LE(100_000_000n + BigInt(i), MktOff.markPrice); await ticks(held.rc, h, 1); }
+  assert.equal(count(held.lines, /refused tooSoon/), 1);
 });

@@ -1,3 +1,60 @@
+# Percolator price robots
+
+The off-chain robots of [Percolator](https://devnet.percolator.trade), an exchange for perpetual futures on Solana, written in [Lean](https://lean-lang.org) around [Toly's Percolator engine](https://github.com/aeyakovenko/percolator-lean). The [programs](https://github.com/dcccrypto/percolator-lean/tree/rw/launch) enforce their own rules on every transaction; these robots send them the transactions that somebody has to send. For a token's price they rely on enough robots agreeing.
+
+**Not audited. It runs on devnet with test money only.**
+
+Program ids: [devnet.percolator.trade/developers](https://devnet.percolator.trade/developers).
+
+## What devnet runs from this branch (`rw/feed-room-devnet`)
+
+| Process | What it does | Code |
+|---|---|---|
+| price robot | Reads a token's price from its pools on Solana and posts it to that market's price feed. A price counts when enough robots agree | [`src/lean/pushfeed/`](src/lean/pushfeed) ([how it works](src/lean/pushfeed/README.md)), [`src/lean/price/`](src/lean/price) |
+| orders feed | Tells the price server beside it what it needs to fill orders (the server is in percolator-lean, [`companions/orders-server`](https://github.com/dcccrypto/percolator-lean/tree/rw/launch/companions/orders-server)) | [`src/lean-orders-feed.ts`](src/lean-orders-feed.ts) |
+
+The **keeper** that watches positions and pools is on another branch, [`rw/longtail-keeper`](https://github.com/dcccrypto/percolator-oracle-keeper/tree/rw/longtail-keeper). The programs that take the prices are in [percolator-lean](https://github.com/dcccrypto/percolator-lean/tree/rw/launch).
+
+## Test it
+
+Needs Node 25.6.1 (what CI and the image use), pnpm and git. No keys.
+
+```bash
+git clone -b rw/feed-room-devnet https://github.com/dcccrypto/percolator-oracle-keeper && cd percolator-oracle-keeper
+pnpm install --frozen-lockfile
+pnpm build && pnpm test   # type check, then the whole suite; it takes several minutes
+```
+
+The robot itself is `pnpm lean-pushfeed-pusher`. It is a dry run unless started with `--live`, refuses mainnet, expects devnet unless told otherwise, and needs settings of its own: see [its README](src/lean/pushfeed/README.md).
+
+## The other repositories
+
+| Repository | What it is | Branch devnet runs |
+|---|---|---|
+| [percolator-lean](https://github.com/dcccrypto/percolator-lean/tree/rw/launch) | Programs and proofs | `rw/launch` |
+| [percolator-launch](https://github.com/dcccrypto/percolator-launch/tree/longtail/ux-1226) | The website | `longtail/ux-1226` |
+| [percolator-sdk](https://github.com/dcccrypto/percolator-sdk/tree/rw/core-rewrite/lean) | TypeScript client (`lean/`) | `rw/core-rewrite` |
+| **percolator-oracle-keeper** (here) | Keeper and price robots | `rw/longtail-keeper`, `rw/feed-room-devnet` |
+| [percolator-indexer](https://github.com/dcccrypto/percolator-indexer/tree/idx/pool-closes) | Trade history and public data | `idx/pool-closes` |
+| [percolator-infra](https://github.com/dcccrypto/percolator-infra) | Hosting | `main` |
+
+Devnet's servers run pinned commits of these branches (named in percolator-infra's [`images.yml`](https://github.com/dcccrypto/percolator-infra/blob/main/.github/workflows/images.yml)), so a branch can be ahead of what runs.
+
+## Found a bug?
+
+Thank you, please tell us. [Open an issue](https://github.com/dcccrypto/percolator-oracle-keeper/issues) with what you did, what you expected and what you saw; a transaction signature helps a lot.
+
+If it could lose someone money, or let someone do what they should not, please **report it privately** instead: [report a vulnerability](https://github.com/dcccrypto/percolator-launch/security/advisories/new). That one form covers the website, the programs and the servers.
+
+## Licence
+
+This repository has no licence file yet.
+
+---
+
+<details>
+<summary>Reference for the earlier keeper (<code>src/cross-cluster.ts</code>, for the programs before Lean; not what devnet.percolator.trade uses)</summary>
+
 # percolator-oracle-keeper
 
 Production-grade oracle keeper for [Percolator](https://github.com/dcccrypto/percolator-launch) — pushes price feeds to Percolator devnet markets via `PushOraclePrice` + `KeeperCrank`.
@@ -310,3 +367,5 @@ Holder filtering errs on dropping: an owner that is off-curve (a PDA, including 
 SDK: tag-124 comes from the main `@percolatorct/sdk` pin (percolator-sdk `feat/v22-sdk-growth` @ 7aeb7a13). The keeper keeps its own `keyTagOf` (tested equal to the SDK's fixed `levKeyTagV22`).
 
 Guard length: the guard PDA is accepted at 4,456 B or the burst-memory 4,472 B; any other length on a program-owned kind-17 account at the PDA raises a `[lev-guard][ALERT]` log and `levGuard.stats.guardBadLength`. Both lengths decode through the SDK (0a6ac576).
+
+</details>

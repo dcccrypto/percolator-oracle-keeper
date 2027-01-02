@@ -3,14 +3,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as https from "node:https";
-import * as os from "node:os";
-import * as path from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { EndpointRing } from "./endpoints.ts";
 import { makeConnectionFactory } from "./rpcfetch.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 function selfSigned(): { key: string; cert: string } {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-ka-"));
+  const d = testDir("pfp-ka-");
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${d}/k.pem`, "-out", `${d}/c.pem`, "-subj", "/CN=localhost", "-days", "1", "-addext", "subjectAltName=DNS:localhost"], { stdio: "ignore" });
   return { key: fs.readFileSync(`${d}/k.pem`, "utf8"), cert: fs.readFileSync(`${d}/c.pem`, "utf8") };
 }

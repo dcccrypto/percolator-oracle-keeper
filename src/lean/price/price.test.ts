@@ -2,18 +2,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { createPrices, capOf } from "./index.ts";
+import { createPrices, capOf, limitsOf, DEVNET_ROOM, REVIEWED } from "./index.ts";
 import { marketOf, toUnits, Volumes } from "./market.ts";
 import { Rooms } from "./room.ts";
+import { Clock } from "./corpus/clock.ts";
 import type { MarketCfg } from "./pools.ts";
 import { fileStore, readProviders, sleep } from "./settings.ts";
 import { fakeProvider, pumpPools } from "./testkit.ts";
 import { expandUserPolicy, SOL_MINT, type FeedEvent } from "../pushfeed/user-policy.ts";
 import { Keypair } from "@solana/web3.js";
+import { testDir } from "../../testkit/tmp.ts";
 
-const K = () => Keypair.generate().publicKey.toBase58(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "price-")), file = (n: string, v: string) => { const f = path.join(dir, n); fs.writeFileSync(f, v, { mode: 0o600 }); return f; };
+const K = () => Keypair.generate().publicKey.toBase58(), dir = testDir("price-"), file = (n: string, v: string) => { const f = path.join(dir, n); fs.writeFileSync(f, v, { mode: 0o600 }); return f; };
 test("providers: three, a second one of an operator only when the file says so; a key only from its own file and only in a header", () => {
   const k = file("k", "s3cret-of-mine\n"), good = [{ url: "https://mainnet.helius-rpc.com/", header: "x-api-key", keyFile: k }, { url: "https://api.mainnet-beta.solana.com" }, { url: "https://solana-rpc.publicnode.com", maxAccounts: 10, callsPerSecond: 0.5 }], read = (x: unknown) => readProviders(file("p.json", JSON.stringify(x)));
   assert.deepEqual(read(good), [{ url: "https://mainnet.helius-rpc.com/", headers: { "x-api-key": "s3cret-of-mine" } }, { url: "https://api.mainnet-beta.solana.com/" }, { url: "https://solana-rpc.publicnode.com/", maxAccounts: 10, callsPerSecond: 0.5 }]);
@@ -72,14 +73,14 @@ test("the mean: none before three looks, nothing older than 23 s in it, none whe
   } finally { p.stop(); for (const n of nodes) n.close(); }
 });
 test("the depth is read again only when the last reading of it is done, and leaves calls for the prices: an outage of 15 minutes piles nothing up", { timeout: 90_000 }, async () => {
-  // the clock runs 40 times as fast
-  const SPEED = 40, t0 = Date.now(), now = () => t0 + (Date.now() - t0) * SPEED, mints = Array.from({ length: 24 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
+  // made-up time: with a real clock run 40 times as fast, a busy machine gave fewer readings (128 once in CI). Every timer is up to 5 ms late, as real ones are, and the same in each run
+  let x = 1; const late = () => 5 * ((x = (x * 48271) % 2147483647) / 2147483647), clock = new Clock(), now = () => clock.t, mints = Array.from({ length: 24 }, K), pools = pumpPools(mints.map((mint) => ({ mint, usd: 1 }))), ms = mints.map((mint, i) => marketOf(`m${i}`, expandUserPolicy({ ...event([["ps", pools.at[i]!, "SOL"]]), m: mint }))!);
   let waiting = 0, most = 0, seen = 0; const slot = () => Math.floor(now() / 400), js = (a?: { owner: string; data: Buffer }) => (a ? { owner: a.owner, data: [a.data.toString("base64"), "base64"] } : null);
-  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: async (n: number) => { most = Math.max(most, ++waiting); await sleep(n / SPEED); waiting--; }, fetch: (async (u: string, o: { body: string }) => {
+  const env = { now, log: () => {}, store: { get: () => undefined, set: () => {} }, sleep: async (n: number) => { most = Math.max(most, ++waiting); await clock.sleep(n + late()); waiting--; }, fetch: (async (u: string, o: { body: string }) => {
     const j = JSON.parse(o.body); if (u.includes("two")) return new Response("", { status: 429 }); return Response.json({ result: j.method === "getSlot" ? slot() : { context: { slot: slot() }, value: j.params[0].map((k: string) => js(pools.accounts.get(k))) } }); }) as unknown as typeof fetch };
   const p = createPrices(env, { providers: [{ url: "https://one/" }, { url: "https://two/" }, { url: "https://three/", maxAccounts: 10, callsPerSecond: 0.2 }], markets: ms, devnet: false });
   try {
-    await sleep((5 * 60_000) / SPEED); most = 0; p.onReading = () => { seen++; }; await sleep((10 * 60_000) / SPEED); console.log(`after 15 minutes ${most} waits at once, ${seen} readings in ten minutes`);
+    await clock.run(clock.t + 5 * 60_000); most = 0; p.onReading = () => { seen++; }; await clock.run(clock.t + 10 * 60_000); console.log(`after 15 minutes ${most} waits at once, ${seen} readings in ten minutes`);
     assert.ok(most < 25, `${most} waits at once`); /* 120 calls of two markets each, less what the depth takes */ assert.ok(seen > 130, `${seen} readings`); assert.ok(ms.some((m) => p.room(m.id) > 0), "and the depth is known");
   } finally { p.stop(); }
 });
@@ -92,3 +93,25 @@ test("one provider is away and another refuses every second question for its slo
   try { const got: (object | null)[] = []; for (let i = 0; i < 25; i++) got.push(await p.order("x", i % 2 ? "long" : "short")); assert.equal(got.filter((x) => !x).length, 0, `${got.filter((x) => !x).length} of 25 orders have no price`); } finally { p.stop(); }
 });
 test.after(() => fs.rmSync(dir, { recursive: true }));
+test("limits that are set otherwise count only where the money is not real: on mainnet the reviewed room, whatever is set", () => {
+  let t = 1_800_000_000_000; const env = () => { let disk: string | undefined; return { now: () => t, sleep: async () => {}, fetch, log: () => {}, store: { get: () => disk, set: (v: string) => { disk = v; } } }; };
+  const loose = { share: 100, most: Infinity, least: 1_000_000, rise: Infinity, fullFeeBp: 0 }, m: MarketCfg = { id: "x", pools: [], maxSpreadBps: 200, dexVol24hUsd: 2_000_000 }, says = { depth: 1_000_000, feeBp: 4, share: 1 } as never;
+  const rooms = [new Rooms(env(), false), new Rooms(env(), false, loose), new Rooms(env(), true), new Rooms(env(), true, loose)], seen: number[][] = [];
+  for (let i = 0; i < 540; i++) { t += 60_000; for (const r of rooms) { for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); } if (i % 50 === 0) seen.push(rooms.map((r) => r.room("x"))); }
+  for (const [reviewed, set, devnet, today] of seen) { assert.equal(set, reviewed, "mainnet: a setting changed the room"); assert.equal(devnet, Math.max(200, reviewed!), "devnet with nothing set: as before"); assert.equal(today, 100 * 1_000_000 + 1_000, "devnet as set: the share of the depth and the volume's part, at once"); }
+  assert.ok(seen[0]![0]! < 200 && seen.at(-1)![0]! > 200, `the reviewed room warms up: ${seen.map((x) => Math.round(x[0]!))}`); assert.equal(limitsOf(false, loose), REVIEWED);
+  assert.equal(capOf(1_000_000, 4, 0, DEVNET_ROOM), 100_000, "devnet with nothing set: a pool with a low fee counts in full");
+  const set = rooms[3]!; for (const d of [500_000, 1_000_000]) { t += 60_000; for (const k of [0, 1]) set.say(m, k, { depth: d, feeBp: 4, share: 1 } as never); if (d < 1_000_000) set.minute(["x"]); }
+  assert.equal(set.room("x"), 100 * 1_000_000 + 1_000, "devnet without a warm-up: what is there now, not the least of the hour");
+});
+test("what is remembered of the depth belongs to one chain and one set of limits: under another, or without a mark, the room starts from nothing", () => {
+  let t = 1_800_000_000_000, disk: string | undefined; const env = { now: () => t, sleep: async () => {}, fetch, log: () => {}, store: { get: () => disk, set: (v: string) => { disk = v; } } };
+  const m: MarketCfg = { id: "x", pools: [], maxSpreadBps: 200, dexVol24hUsd: 0 }, says = { depth: 1_000_000, feeBp: 25, share: 1 } as never, loose = { share: 0.1, most: Infinity, rise: Infinity, fullFeeBp: 0 };
+  const r = new Rooms(env, true, loose, "A"); t += 60_000; for (const k of [0, 1]) r.say(m, k, says); r.minute(["x"]); assert.equal(r.room("x"), 100_000);
+  assert.equal(new Rooms(env, true, loose, "A").room("x"), 100_000, "the same chain and limits: it is taken");
+  assert.equal(new Rooms(env, false, undefined, "M").room("x"), 0, "real money reads what was made where it is not");
+  assert.equal(new Rooms(env, false, undefined, "A").room("x"), 0, "the same chain, real money");
+  assert.equal(new Rooms(env, true, loose, "B").room("x"), 200, "another chain");
+  assert.equal(new Rooms(env, true, { ...loose, share: 0.2 }, "A").room("x"), 200, "other limits");
+  disk = JSON.stringify(JSON.parse(disk!).rooms); assert.equal(new Rooms(env, true, loose, "A").room("x"), 200, "no mark");
+});

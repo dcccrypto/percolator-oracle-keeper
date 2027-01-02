@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { alertText, readHealth, recordLaunch, restartConfig, restartHealth } from "./restart-escalation.ts";
+import { testDir } from "./testkit/tmp.ts";
 
-const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rs-")), "r.json");
+const tmp = () => path.join(testDir("rs-"), "r.json");
 const MIN = 60_000;
 
 test("N launches within the window escalate; the alert is due once per window", () => {

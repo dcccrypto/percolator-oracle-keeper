@@ -5,12 +5,12 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
-import os from "os";
 import path from "path";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { reloadRegistryOnce, startRegistryReloadLoop } from "./registry-reload.ts";
 import { classifyNewRow, reloadRegistryGated, resetStablecoinReloadLogState, warnBootStablecoinRows } from "./stablecoin-reload-gate.ts";
 import type { MarketEntry, Registry } from "./registry.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const PUMPSWAP_OWNER = new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 const USDC = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
@@ -46,7 +46,7 @@ const kp = () => Keypair.generate().publicKey.toBase58();
 const row = (label: string, pool: string, extra: Partial<MarketEntry> = {}): MarketEntry =>
   ({ label, marketAddress: kp(), poolAddress: pool, dexType: "pumpswap", assetIndex: 0, ...extra }) as MarketEntry;
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "stable-reload-"));
+const tmp = testDir("stable-reload-");
 let n = 0;
 const write = (markets: unknown[]): string => {
   const p = path.join(tmp, `r${n++}.json`);

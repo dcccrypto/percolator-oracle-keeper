@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
@@ -12,6 +11,7 @@ import { sha256 } from "./batch.ts";
 import { clockAccount, feedAccount, pricesOf, setAccount, type FeedOpts, type Mean } from "./testkit.ts";
 
 import { PROG, SET } from "./testkit.ts";
+import { testDir } from "../../testkit/tmp.ts";
 const T0 = 1_800_000_000_000; // ms
 const mkPolicy = (market: string, over: Partial<Policy> = {}): LoadedPolicy => loadPolicy({
   market, feed: Keypair.generate().publicKey.toBase58(), class: "major", unitExp: -6, maxSpreadBps: 100, minSources: 2, moveBps: 10, heartbeatSec: 8,
@@ -53,7 +53,7 @@ const said = (ms: number, px = 100.1, ageSec = 1, half = 0.1): Mean => ({ px, at
 
 interface Rig { pusher: PushFeedPusher; conn: FakeConn; logs: string[]; kp: Keypair; now: { ms: number }; policies: LoadedPolicy[]; dir: string }
 function rig(o: { markets?: number; live?: boolean; prices?: PusherOpts["prices"]; keyLive?: boolean; hashOverride?: (i: number, h: Buffer) => Buffer; setOver?: Parameters<typeof setAccount>[0]["confCapBps"]; opts?: Partial<PusherOpts>; feedOver?: (i: number) => Partial<FeedOpts> } = {}): Rig {
-  const kp = Keypair.generate(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-"));
+  const kp = Keypair.generate(), dir = testDir("pfp-");
   const policies = Array.from({ length: o.markets ?? 1 }, (_, i) => mkPolicy(`M${i}`));
   const conn = new FakeConn(), logs: string[] = [], now = { ms: T0 }; conn.chain = () => now.ms / 1000;
   const others = [Keypair.generate().publicKey, Keypair.generate().publicKey];
@@ -307,6 +307,12 @@ test("a feed that never had a price takes the first single reading; one that had
   const of = (aggCount: bigint) => { const r = rig({ feedOver: () => ({ aggCount }), prices: pricesOf(() => undefined, () => ({ px: 7, at: r.now.ms - 500 })) }); return r; };
   const young = of(0n); await young.pusher.init(); assert.equal(young.pusher.waits("M0"), false, "nothing is read yet"); await young.pusher.tick(); assert.equal(entry(young.conn.sent[0]!).price, 7_000_000n); assert.equal(young.pusher.waits("M0"), false, "sent, not landed: no second one");
   const old = of(1n); await old.pusher.init(); assert.equal((await old.pusher.tick()).skipped.M0, "no_price"); assert.equal(old.pusher.waits("M0"), false);
+});
+test("a market that a running robot is newly given waits for the beat with its first price: its first reading starts none", async () => {
+  const r = rig({ markets: 2, prices: pricesOf(() => undefined, () => ({ px: 7, at: r.now.ms - 500 })) }), [a] = r.policies;
+  r.pusher.setPolicies([a!]); await r.pusher.init(); await r.pusher.tick(); r.now.ms += 2_000; r.conn.sent.length = 0;
+  r.pusher.setPolicies(r.policies); assert.equal(r.pusher.waits("M1"), false); assert.equal(r.conn.sent.length, 0);
+  await r.pusher.tick(); assert.equal(r.conn.sent.length, 1); assert.equal(entry(r.conn.sent[0]!).price, 7_000_000n); assert.equal(r.pusher.health.markets.M1!.lastReason, "sent");
 });
 test("a price of 28 s ago would be too old when it lands (30 s): it is not posted", async () => { for (const [age, want] of [[26, undefined], [28, "too_old"]] as const) { const r = rig({ prices: pricesOf(() => said(r.now.ms, 100, age)) }); await r.pusher.init(); assert.equal((await r.pusher.tick()).skipped.M0, want, `${age} s`); } });
 test("the chain's clock is behind ours or ahead: a post is as old as its price by the chain's clock, never from its future, and never before our last one", async () => {

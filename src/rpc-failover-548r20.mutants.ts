@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FailoverImpl } from "./rpc-failover-548r18.timing.ts";
 import { loadSourceFile } from "./rpc-failover-548r18.mutants.ts";
 import { mutate, type Mutant } from "./rpc-failover-548r16.mutants.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 // 548r20: breaches that work by COOLING #0 or by asking #0 when a lone #0 is not asked (council keeper548-r19 #2 / #4: plants RK4 and AT3 survived
 // the r19 property and every named test), the council's other r19 plants, and one mutant per r20 fix. The r19 property with the r20 checks
@@ -92,7 +92,7 @@ export function r20MutantSource(name: string): string {
   return mutate(readFileSync(SRC, "utf8"), m);
 }
 export async function loadR20Mutant(name: string): Promise<FailoverImpl> {
-  const dir = mkdtempSync(join(tmpdir(), `k548r20-${name.slice(0, 5)}-`));
+  const dir = testDir(`k548r20-${name.slice(0, 5)}-`);
   const file = join(dir, "rpc-failover.ts");
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(file, r20MutantSource(name));

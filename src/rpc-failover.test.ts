@@ -4,9 +4,9 @@ import http from "node:http";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { isTransientRpcError, parseFallbackUrls, preflightOutageDecision, preflightStampSha, GENESIS_HASH, redactText } from "./rpc-failover.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 test("status and error classification", () => {
   assert.ok(isTransientRpcError(new Error("rpc-degraded: all devnet RPC endpoints are down")));
@@ -35,7 +35,7 @@ function runPreflight(stamp: "match" | "stale" | "none" | "otherwrapper") {
     const srv = http.createServer((_q, r) => { r.statusCode = 429; r.end("max usage reached"); });
     srv.listen(0, "127.0.0.1", () => {
       const port = (srv.address() as { port: number }).port;
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-"));
+      const dir = testDir("pf-");
       const reg = path.join(dir, "registry.json");
       const M = "11111111111111111111111111111111";
       fs.writeFileSync(reg, JSON.stringify({ markets: [{ label: "t", marketAddress: M, poolAddress: M, dexType: "pumpswap" }] }));

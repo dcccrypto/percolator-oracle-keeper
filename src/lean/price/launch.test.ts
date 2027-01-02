@@ -54,7 +54,7 @@ for (const id of ["PENGU", "ZEC", "RAY"]) test(`${id}, two pools: one 3 % off, a
   }
 });
 
-test("three pools: the room counts the two smallest, whose middle price it is, and the volume in the same part: who owns two and empties them sets a price at which nearly nothing can be opened", () => {
+test("three pools: the room counts the two smallest, whose middle price it is, and no volume: who owns two and empties them sets a price at which nearly nothing can be opened", () => {
   const w = chain(), m = { ...F.markets.find((x) => x.id === "Fartcoin")!, maxSpreadBps: 200, dexVol24hUsd: 10_000_000 }, real = m.pools[0]!, one = ask(m, w, true)!;
   /** a copy of the pool with vaults of its own that hold `part` of the money, the quote side `push` times that */
   const copy = (part: number, push = 1): PoolLeg => {
@@ -63,9 +63,9 @@ test("three pools: the room counts the two smallest, whose middle price it is, a
     w.set(at, { ...w.get(real.pool)!, data: d }); return { ...real, pool: at };
   };
   const say = (...pools: PoolLeg[]) => ask({ ...m, pools }, w, true)!, near = (x: number, y: number) => assert.ok(Math.abs(x / y - 1) < 0.01, `${x}, not ${y}`), two = say(real, copy(0.3)), full = say(real, copy(0.3), copy(0.4)), dust = say(real, copy(1e-5, 2), copy(1e-5, 2.2));
-  near(one.share, 1); near(two.depth, 1.3 * one.depth); near(two.share, 1); near(full.px!, one.px!); near(full.depth, 0.7 * one.depth); near(full.share, 0.7 / 1.7); near(dust.px!, 2 * one.px!); assert.ok(dust.depth < 200 && dust.share < 1e-4, `$${dust.depth}`);
+  near(one.share, 1); near(two.depth, 1.3 * one.depth); near(two.share, 1); near(full.px!, one.px!); near(full.depth, 0.7 * one.depth); assert.equal(full.share, 0); near(dust.px!, 2 * one.px!); assert.ok(dust.depth < 200 && dust.share === 0, `$${dust.depth}`);
   let t = 1_800_000_000_000; const rooms = new Rooms({ now: () => t, store: { get: () => undefined, set: () => {} }, log: () => {} } as never, false), minute = (s: Says) => { for (const i of [0, 1, 2]) rooms.say(m, i, s); rooms.minute([m.id]); t += 60_000; };
-  for (let i = 0; i < 12 * 60; i++) minute(full); assert.ok(rooms.room(m.id) > 4_000, `$${rooms.room(m.id)} while they are full`); minute(dust); assert.ok(rooms.room(m.id) < 1, `$${rooms.room(m.id)} once they are empty`);
+  for (let i = 0; i < 12 * 60; i++) minute(full); assert.ok(Math.abs(rooms.room(m.id) / capOf(full.depth, full.feeBp, 0) - 1) < 1e-9, `$${rooms.room(m.id)} while they are full, the depth of the two smallest gives ${capOf(full.depth, full.feeBp, 0)}`); minute(dust); assert.ok(rooms.room(m.id) < 1, `$${rooms.room(m.id)} once they are empty`);
 });
 
 /** what one provider can say of all pools at once */

@@ -4,13 +4,12 @@
 // (b) without any state, only a pinnable venue is withheld; a non-pinnable venue is not (never "withhold every market").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair, PublicKey } from "@solana/web3.js";
 const rk = () => Keypair.generate().publicKey;
 const PINNED_M = rk().toBase58(), NONE_M = rk().toBase58(), PIN_POOL = rk().toBase58();
-const dir = mkdtempSync(join(tmpdir(), "lt2-cold-"));
+const dir = testDir("lt2-cold-");
 const FILE = join(dir, "pins.json");
 writeFileSync(FILE, JSON.stringify({ [PINNED_M]: { pool: PIN_POOL, assetIndex: 0 }, [NONE_M]: null }));
 process.env.KEEPER_LT2_PIN_STATE_FILE = FILE;
@@ -18,6 +17,7 @@ process.env.KEEPER_LT2_PIN_STATE_FILE = FILE;
 const { runCycle } = await import("./keeper-loop.ts");
 import type { LoopState, LoopConfig } from "./keeper-loop.ts";
 import type { MarketEntry } from "./registry.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 /** devnet: every getMultipleAccountsInfo throws (depth_src read down); slot/blockhash/balance answer. */
 const devnetDown = {

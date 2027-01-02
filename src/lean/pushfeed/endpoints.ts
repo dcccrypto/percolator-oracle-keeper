@@ -1,6 +1,6 @@
 /** RPC endpoints with the genesis fail-closed rule of lean-pyth-pusher.ts: every endpoint (primary and fallbacks, at start and before each switch) must report the expected devnet genesis; mainnet is refused outright. */
 import { Said } from "./log.ts";
-import { Connection, type AccountInfo, type Commitment, type PublicKey, type SignatureStatus } from "@solana/web3.js";
+import { Connection, SYSVAR_CLOCK_PUBKEY, type AccountInfo, type Commitment, type PublicKey, type SignatureStatus } from "@solana/web3.js";
 import { GENESIS_HASH } from "../../rpc-failover.ts";
 
 export interface PusherConn {
@@ -11,7 +11,17 @@ export interface PusherConn {
   getLatestBlockhashAndContext?(commitment?: Commitment): Promise<{ context: { slot: number }; value: { blockhash: string; lastValidBlockHeight: number } }>;
   sendRawTransaction(raw: Buffer | Uint8Array, o?: { skipPreflight?: boolean; maxRetries?: number }): Promise<string>;
   getSignatureStatuses(sigs: string[]): Promise<{ value: (SignatureStatus | null)[] }>;
+  /** the node that answers seems to be behind: this is the chain's time (unix s) in its answer, which came at `came` (`performance.now`). Is another one later? (EndpointRing) */
+  behind?(sec: number, came?: number): Promise<void>;
 }
+/** another node takes over when the chain's time in its answer is so many seconds later. The robot asks for that when the chain is more than 10 s behind our clock, and it runs some seconds behind it anyway: so half of that */
+export const FAR_SEC = 5;
+/** an answer of another node is waited for so long */
+export const ASK_MS = 5_000;
+/** the chain's time in the bytes of its clock account */
+export const unixOf = (a: AccountInfo<Buffer> | null | undefined): number | undefined => (a && a.data.length >= 40 ? Number(a.data.readBigInt64LE(32)) : undefined);
+/** and that is looked at so often at most: a wrong clock of our own, or a chain that stands, is no fault of the node and may last */
+export const COMPARE_MS = 30_000;
 export const MAINNET_GENESIS = GENESIS_HASH.mainnet, DEVNET_GENESIS = GENESIS_HASH.devnet;
 
 /** the genesis hash this run must see: devnet unless overridden (a local validator); mainnet is never accepted */
@@ -22,8 +32,10 @@ export function expectedGenesis(override?: string): string {
 }
 
 export class EndpointRing implements PusherConn {
-  private i = 0; private fails = 0; private conns: PusherConn[];
-  constructor(private urls: string[], private expected: string, private getGenesis: (url: string) => Promise<string>, private make: (url: string) => PusherConn = (u) => new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true }), private log: (l: string) => void = () => {}, private sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  private i = 0; private fails = 0; private conns: PusherConn[]; private comparedAt = -Infinity;
+  /** after failed calls: how far from the one in use the next one to be asked is */ private step = 1;
+  /** questions to other nodes that have no answer yet */ private readonly open = new Map<string, Promise<unknown>>();
+  constructor(private urls: string[], private expected: string, private getGenesis: (url: string) => Promise<string>, private make: (url: string) => PusherConn = (u) => new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true }), private log: (l: string) => void = () => {}, private sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)), private compareMs = COMPARE_MS, private askMs = ASK_MS) {
     if (!urls.length) throw new Said("no rpc endpoint");
     this.conns = urls.map((u) => this.make(u));
   }
@@ -38,15 +50,39 @@ export class EndpointRing implements PusherConn {
     for (let i = 0; i < this.urls.length; i++) if (!(await this.genesisOk(i, 6))) throw new Said(`refusing to run: rpc endpoint #${i} does not report the expected devnet genesis (or is unreachable)`);
   }
   get index() { return this.i; }
+  /** `none` when the answer does not come in `askMs`, or is an error. While one question is open, the same is not sent again: who asks then waits for that one */
+  private inTime<T>(what: string, ask: () => Promise<T>, none: T): Promise<T> {
+    let a = this.open.get(what) as Promise<T> | undefined;
+    if (!a) this.open.set(what, (a = Promise.resolve().then(ask).catch(() => none).finally(() => this.open.delete(what))));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([a, new Promise<T>((r) => { timer = setTimeout(() => r(none), this.askMs); })]).finally(() => clearTimeout(timer));
+  }
+  private shown(i: number): Promise<boolean> { return this.inTime(`genesis ${i}`, () => this.genesisOk(i), false); }
   private async call<T>(f: (c: PusherConn) => Promise<T>): Promise<T> {
-    try { const r = await f(this.conns[this.i]!); this.fails = 0; return r; }
+    const used = this.i; // (a call can come back when another endpoint has taken over: it says nothing about that one)
+    try { const r = await f(this.conns[used]!); if (used === this.i) this.fails = 0; return r; }
     catch (e) {
+      if (used !== this.i) throw e;
       this.fails++;
       if (this.fails >= 2 && this.urls.length > 1) {
-        const next = (this.i + 1) % this.urls.length;
-        if (await this.genesisOk(next)) { this.i = next; this.fails = 0; this.log(`PFP RPC switch endpoint=#${next}`); } else this.log(`PFP RPC no-switch endpoint=#${next} (does not report the devnet genesis, or unreachable)`);
+        const step = this.step, next = (used + step) % this.urls.length, shown = await this.shown(next);
+        if (this.i === used) { // (calls can fail two at once: the same step for both, and one switch)
+          if (shown) { this.i = next; this.fails = 0; this.step = 1; this.log(`PFP RPC switch endpoint=#${next}`); }
+          else { this.step = (step % (this.urls.length - 1)) + 1; this.log(`PFP RPC no-switch endpoint=#${next} (does not report the devnet genesis, or unreachable)`); } // the one after it is asked next time
+        }
       }
       throw e;
+    }
+  }
+  /** A node that has stopped following the chain answers every call, so no call fails. Only another node can tell it from a chain that stands or a clock of ours that is wrong: the first one that shows a later time of the chain takes over.
+   * The slot that a node names beside its answer is not asked about: a node that names too high a one would be taken, and never left */
+  async behind(sec: number, came = performance.now()): Promise<void> {
+    const t = performance.now(), from = this.i; if (this.urls.length < 2 || t - this.comparedAt < this.compareMs) return; this.comparedAt = t;
+    for (let k = 1; k < this.urls.length; k++) {
+      const next = (from + k) % this.urls.length, at = await this.inTime(`clock ${next}`, async () => unixOf((await this.conns[next]!.getMultipleAccountsInfoAndContext([SYSVAR_CLOCK_PUBKEY], "confirmed")).value[0]), undefined);
+      const later = at === undefined ? 0 : at - sec - Math.floor((performance.now() - came) / 1000); // (the time that has gone by since our answer came, with waiting or asking, is no lag of ours)
+      if (later < FAR_SEC || !(await this.shown(next))) continue;
+      if (this.i === from) { this.i = next; this.fails = 0; this.step = 1; this.log(`PFP RPC switch endpoint=#${next} (#${from} is ${later} s behind it)`); } return;
     }
   }
   getMultipleAccountsInfoAndContext(k: PublicKey[], c?: Commitment) { return this.call((x) => x.getMultipleAccountsInfoAndContext(k, c)); }

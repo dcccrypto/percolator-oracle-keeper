@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Keypair, SystemProgram } from "@solana/web3.js";
 import { bench, chainOf, payer } from "./fixtures/fixture.js";
 import { Outbox } from "./outbox.js";
+import { testDir } from "../../testkit/tmp.ts";
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rwoutbox-")), core = Keypair.generate().publicKey; let n = 0;
+const dir = testDir("rwoutbox-"), core = Keypair.generate().publicKey; let n = 0;
 const ix = () => [SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: payer.publicKey, lamports: 1 })], about = { plan: "p", victim: "v", taker: "t", market: "m", side: 1, units: 5n, fee: 1n, newLeg: true };
 function stand(o: { file?: string | null; sendFails?: boolean; noHeight?: boolean } = {}) {
   const b = bench(), sent: string[] = [], node = { status: null as unknown, height: 1_000, bank: 1_000, statusBank: 1_000 as number, down: false }; const file = o.file === undefined ? path.join(dir, `o${n++}.json`) : o.file;

@@ -2,7 +2,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
-import os from "os";
 import path from "path";
 import {
   assertRegistryProgramSet,
@@ -12,8 +11,9 @@ import {
   type Registry,
 } from "./registry.ts";
 import { reloadRegistryOnce } from "./registry-reload.ts";
+import { testDir } from "../testkit/tmp.ts";
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "reg-v21-"));
+const tmp = testDir("reg-v21-");
 const write = (name: string, body: unknown): string => {
   const p = path.join(tmp, name);
   fs.writeFileSync(p, JSON.stringify(body));

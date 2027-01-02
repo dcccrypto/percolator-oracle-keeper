@@ -1,7 +1,6 @@
 /** Findings of the audit of 25 Dec 2026 against the pushers, each as a case that failed before its fix. */
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
@@ -12,6 +11,7 @@ import { pricesOf } from "./testkit.ts";
 import { UserFeeds, type FeedConn } from "./user-feeds.ts";
 import { expandUserPolicy, memoText, type FeedEvent } from "./user-policy.ts";
 import { RELAY_CFG_SIZE, RELAY_VERSION, SOURCE_PUSH } from "../rewrite/vendor/companions/feedrelay.js";
+import { testDir } from "../../testkit/tmp.ts";
 
 const key = () => Keypair.generate().publicKey;
 const acct = (data: Buffer, owner: PublicKey): AccountInfo<Buffer> => ({ data, owner, lamports: 1, executable: false });
@@ -29,12 +29,12 @@ test("the clock of the machine is set back by a minute, or by a second: the push
 
 /** one feed, announced `age` seconds ago, and what the log and the relays of strangers say */
 const feeds = (o: { age: number; sigs?: (f: string, at: number) => any[]; signer?: (sig: string, admin: PublicKey) => PublicKey; relays?: number; used?: boolean; per?: number }) => {
-  const prog = key(), set = key(), admin = key(), feed = key(), core = key(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "pf-audit-")), stateFile = path.join(dir, "s.json"), ev: FeedEvent = { pf: 1, op: "feed", f: feed.toBase58(), m: key().toBase58(), s: "TOK", d: 6, u: -6, p: [["wp", key().toBase58(), "USDC"]], t: "standard", g: [] }, root = Buffer.alloc(ROOT_SIZE), f = Buffer.alloc(FEED_SIZE);
+  const prog = key(), set = key(), admin = key(), feed = key(), core = key(), dir = testDir("pf-audit-"), stateFile = path.join(dir, "s.json"), ev: FeedEvent = { pf: 1, op: "feed", f: feed.toBase58(), m: key().toBase58(), s: "TOK", d: 6, u: -6, p: [["wp", key().toBase58(), "USDC"]], t: "standard", g: [] }, root = Buffer.alloc(ROOT_SIZE), f = Buffer.alloc(FEED_SIZE);
   root.writeUInt32LE(0x54524650, 0); admin.toBuffer().copy(root, 8); f.writeUInt32LE(0x44454546, 0); f.writeInt8(-6, 38); set.toBuffer().copy(f, 40); loadPolicy(expandUserPolicy(ev)).hash.copy(f, 72); let now = 1_800_000_000_000, asked = 0; const at = now / 1_000;
   fs.writeFileSync(stateFile, JSON.stringify({ v: 1, program: prog.toBase58(), set: set.toBase58(), cursor: "done", feeds: [{ event: ev, createdAt: at - o.age }], pending: [], wakes: [], used: o.used ? [feed.toBase58()] : [], nextWalkAt: at + 3_600 }));
   const relays = Array.from({ length: o.relays ?? 0 }, () => { const b = Buffer.alloc(RELAY_CFG_SIZE); b.writeUInt32LE(0x594c5246, 0); b[4] = RELAY_VERSION; b[5] = SOURCE_PUSH; b[6] = 1; core.toBuffer().copy(b, 8); feed.toBuffer().copy(b, 72); prog.toBuffer().copy(b, 104); key().toBuffer().copy(b, 232); return { pubkey: key(), account: { data: b } }; }); let sigs = o.sigs?.(feed.toBase58(), at) ?? [];
   const conn: FeedConn = { async getSignaturesForAddress() { const x = sigs; sigs = []; return x; }, async getMultipleAccountsInfo(k) { return k.map((x) => (x.equals(feed) ? acct(f, prog) : x.equals(deriveRoot(prog)[0]) ? acct(root, prog) : null)); }, async getTransaction(s) { asked++; return { meta: { err: null }, transaction: { message: { staticAccountKeys: [o.signer!(s, admin)], header: { numRequiredSignatures: 1 } } } } as any; }, async getProgramAccounts() { return relays as any; } };
-  const uf = new UserFeeds({ conn, programId: prog, set, adapterProgram: key(), coreProgram: core, relayProgram: key(), stateFile, log: () => {}, now: () => now, ...(o.per ? { marketsPerCheck: o.per } : {}) }); return { uf, asked: () => asked, pass: (ms: number) => { now += ms; }, end: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  const uf = new UserFeeds({ conn, programId: prog, set, adapterProgram: key(), coreProgram: core, relayProgram: key(), /* (its strangers had our launcher make their markets) */ ours: (() => { const mine = relays.map((r) => ({ market: new PublicKey(r.account.data.subarray(232, 264)).toBase58(), marketId: "0", dex: "", relay: r.pubkey.toBase58(), pools: [] })); return { all: () => mine, ask: async () => false, save: () => {} }; })(), stateFile, log: () => {}, now: () => now, ...(o.per ? { marketsPerCheck: o.per } : {}) }); return { uf, asked: () => asked, pass: (ms: number) => { now += ms; }, end: () => fs.rmSync(dir, { recursive: true, force: true }) };
 };
 
 test("a crowd of strangers' wakes does not hide the one that the admin signed", async () => {

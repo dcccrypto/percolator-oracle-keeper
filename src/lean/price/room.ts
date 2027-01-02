@@ -1,5 +1,5 @@
 /**
- * The most that may be open on one side of a market: so little that to push the token's pools costs more than it brings (pm-cost-0126, Pack A). Nothing else protects a token whose pools somebody can push.
+ * What may be open on one side of a market when somebody opens there. A position from before is not bound by it, and it is no bound on what somebody wins who pushes the price in the token's pools: README, "What it does not bind".
  * It follows the LEAST depth of the last hour that holds whichever provider is struck out: it falls at once and rises by a tenth an hour, so money that is only there for a while makes no room. Not known: no room.
  */
 import type { Env } from "./nodes.ts";
@@ -13,9 +13,24 @@ export const MOST_USD = 20_000, DEPTH_SHARE = 0.0011, VOLUME_SHARE = 0.0005, FUL
 export const DEVNET_LEAST_USD = 200;
 const HOUR = 3_600_000, RISE = 0.1, /** two providers read a moment apart */ NEAR = 1.05;
 
-/** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */
-export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number): number {
-  const n = DEPTH_SHARE * Math.min(1, feeBp / FULL_FEE_BP) * depthUsd + VOLUME_SHARE * dexVol24hUsd; return n > 0 && Number.isFinite(n) ? Math.min(MOST_USD, n) : 0;
+/**
+ * The four numbers that money which is not real may set otherwise: `share` of the depth, the ceiling `most`, the floor `least`, and the warm-up `rise` (of the limit, an hour; Infinity: none, the limit is what is seen now).
+ * `fullFeeBp`: a pool with a lower fee counts for less; 0: it counts in full. On mainnet they are the reviewed ones and nothing changes them (`limitsOf`).
+ */
+export interface Limits { share: number; most: number; least: number; rise: number; fullFeeBp: number }
+export const REVIEWED: Readonly<Limits> = Object.freeze({ share: DEPTH_SHARE, most: MOST_USD, least: 0, rise: RISE, fullFeeBp: FULL_FEE_BP });
+/** what money that is not real gets when nothing is set: the room of before lean/price */
+export const DEVNET_ROOM: Readonly<Limits> = Object.freeze({ share: 0.1, most: Infinity, least: DEVNET_LEAST_USD, rise: Infinity, fullFeeBp: 0 });
+export const limitsOf = (devnet: boolean, set: Partial<Limits> = {}): Readonly<Limits> => (devnet ? { ...REVIEWED, least: DEVNET_LEAST_USD, ...set } : REVIEWED);
+
+/**
+ * What was traded in 24 hours adds this many times what the depth that is THERE gives, at the most. It is a sign that others would trade against a push, but it stays for a day when the money has left, and anybody can make it with himself.
+ * 1, not more: volume adds at most as much room as the depth does. Of three pools no volume counts (`says`, pools.ts): the room is what the two smaller give, whatever was traded.
+ */
+export const VOLUME_MOST = 1;
+/** `depthUsd`: both sides of the pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more. Volume counts by the fee that it paid too: a dollar of fees makes 20 cents of room (where no fee is weighed, `fullFeeBp` 0, more) */
+export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number, l: Readonly<Limits> = REVIEWED): number {
+  const fee = l.fullFeeBp > 0 ? Math.min(1, feeBp / l.fullFeeBp) : 1, own = l.share * fee * depthUsd, n = own + Math.min(VOLUME_MOST * own, VOLUME_SHARE * fee * dexVol24hUsd); return n > 0 && Number.isFinite(n) ? Math.min(l.most, n) : 0;
 }
 
 /** a word on the depth counts for this long: a reading may fail once */
@@ -26,13 +41,19 @@ interface Room {
 }
 export class Rooms {
   private of = new Map<string, Room>();
-  constructor(private env: Env, private devnet: boolean) {
+  private l: Readonly<Limits>;
+  /** what the memory was made under: the chain, whether its money is real, and the limits. A memory with another mark, or with none, is not taken: the room starts from nothing */
+  private mark: string;
+  /** the rule that the words of the memory were worked out by: those of another one do not count, the room does (it follows the first new words down) */
+  private rule = 2;
+  constructor(private env: Env, devnet: boolean, set?: Partial<Limits>, chain = "") {
+    this.l = limitsOf(devnet, set); this.mark = [chain, devnet, ...Object.values(this.l)].join(" ");
     // what is not of this form is as if it were not there: the room starts from nothing
-    const past = (x: unknown) => num(x) && x <= env.now(); try { const j = JSON.parse(env.store.get() ?? "{}") as Record<string, Room>; for (const [k, r] of Object.entries(j)) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now() }); } catch { /* the same */ }
+    const past = (x: unknown) => num(x) && x <= env.now(); try { const s = JSON.parse(env.store.get() ?? "{}") as { mark?: unknown; rule?: unknown; rooms?: Record<string, Room> }; for (const [k, r] of Object.entries((s.mark === this.mark && s.rooms) || {})) if (num(r?.v) && past(r.t) && Array.isArray(r.low) && r.low.every((x) => num(x?.[0]) && num(x[1])) && Array.isArray(r.words) && r.words.every((x) => !x || (num(x.cap) && past(x.t)))) this.of.set(k, { ...r, t: env.now(), ...(s.rule === this.rule ? {} : { words: [] }) }); } catch { /* the same */ }
   }
   /** what one picture of provider i says of the depth */
   say(m: MarketCfg, i: number, s: Says | undefined): void {
-    if (!s) return; const t = this.env.now(); let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t, low: [], words: [] })); r.words[i] = { cap: capOf(s.depth, s.feeBp, m.dexVol24hUsd * s.share), t };
+    if (!s) return; const t = this.env.now(); let r = this.of.get(m.id); if (!r) this.of.set(m.id, (r = { v: 0, t, low: [], words: [] })); r.words[i] = { cap: capOf(s.depth, s.feeBp, m.dexVol24hUsd * s.share, this.l), t };
   }
   /** the most that holds whichever provider is struck out. `sure`: one that is wrong could not have made it so low alone */
   private cap(r: Room, ahead = 0): { cap: number; sure: boolean } | undefined {
@@ -47,11 +68,11 @@ export class Rooms {
     const t = this.env.now(), minute = Math.floor(t / ROOM_MS);
     for (const id of ids) {
       const r = this.of.get(id); if (!r) continue; const c = this.cap(r), since = Math.min(t - r.t, 2 * ROOM_MS); r.t = t; if (!c?.sure) continue;
-      r.low = r.low.filter(([m]) => m > minute - 60); if (!r.low.length) r.v = 0; /* an hour of not knowing: from nothing again */ r.low.push([minute, c.cap]); const low = Math.min(...r.low.map(([, x]) => x)); r.v = Math.min(low, r.v + (RISE * low * since) / HOUR);
+      r.low = r.low.filter(([m]) => m > minute - 60); if (!r.low.length) r.v = 0; /* an hour of not knowing: from nothing again */ r.low.push([minute, c.cap]); const low = Math.min(...r.low.map(([, x]) => x)); r.v = this.l.rise === Infinity ? low : Math.min(low, r.v + (this.l.rise * low * since) / HOUR);
     }
-    try { this.env.store.set(JSON.stringify(Object.fromEntries(this.of))); } catch { this.env.log("room: not written"); }
+    try { this.env.store.set(JSON.stringify({ mark: this.mark, rule: this.rule, rooms: Object.fromEntries(this.of) })); } catch { this.env.log("room: not written"); }
   }
   /** what holds NOW: a word that is too old by then has gone, whenever the last minute was worked out */
-  room(id: string): number { const r = this.of.get(id), c = r && this.cap(r), v = c ? Math.min(r.v, c.cap) : 0; return this.devnet ? Math.max(DEVNET_LEAST_USD, v) : v; }
+  room(id: string): number { const r = this.of.get(id), c = r && this.cap(r), v = c ? (this.l.rise === Infinity ? c.cap : Math.min(r.v, c.cap)) : 0; return Math.max(this.l.least, v); }
 }
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0;

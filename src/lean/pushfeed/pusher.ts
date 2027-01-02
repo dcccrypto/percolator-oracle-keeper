@@ -3,12 +3,12 @@
  * It knows nothing about prices itself and limits none: a feed of version 2 walks to the agreed price by 10 % in 150 slots at most, in the program. Nothing is shared with the other robots.
  * Log lines start with `PFP ` (see log.ts); the health file is written every beat.
  */
-import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
+import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { appendArchive, digestOf, type BatchDoc } from "./archive.ts";
 import { buildPostTx, minPostSize, planBatches, type Ctx, type TxMode } from "./batch.ts";
 import { BATCH_MAX, KIND, SET_SIZE, parseSet, type PostEntry } from "./client.ts";
 import { parseAnyFeed } from "./feed.ts";
-import type { PusherConn } from "./endpoints.ts";
+import { unixOf, type PusherConn } from "./endpoints.ts";
 import { newMarketHealth, writeHealth, type HealthDoc } from "./health.ts";
 import { errText, pfp, Said, type Log } from "./log.ts";
 import { allowlistCheck, type LoadedPolicy, type Policy } from "./policy.ts";
@@ -31,8 +31,6 @@ export const BLOCKHASH_BACKOFF_BASE_MS = 2_000, BLOCKHASH_BACKOFF_MAX_MS = 30_00
 export type SkipReason = "no_price" | "too_old" | "allowlist" | "feed_mismatch" | "paused" | "key_inactive";
 /** the chain's clock and ours further apart than this is told: a hint that one of them is wrong */
 export const CLOCK_ALARM_SEC = 10;
-/** Clock: slot u64, epoch start i64, epoch u64, leader epoch u64, unix time i64 */
-const unixOf = (a: AccountInfo<Buffer> | null | undefined): number | undefined => (a && a.data.length >= 40 ? Number(a.data.readBigInt64LE(32)) : undefined);
 export interface LastPost { price: bigint; atSec: number }
 /** Due when never posted, moved more than moveBps since the last landed post, or heartbeatSec elapsed. */
 export function isDue(policy: Pick<Policy, "moveBps" | "heartbeatSec">, price: bigint, last: LastPost | undefined, nowSec: number): { due: boolean; why: "first" | "move" | "heartbeat" | "none" } {
@@ -49,7 +47,7 @@ export function postTime(atSec: number, behindSec: number, stored = 0n): bigint 
 
 export interface PusherOpts {
   conn: PusherConn; programId: PublicKey; set: PublicKey; payer: Keypair; policies: LoadedPolicy[]; prices: Pick<Prices, "mean" | "last" | "health">; live: boolean; log: Log;
-  tickMs?: number; tickPhaseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
+  tickMs?: number; tickPhaseMs?: number; now?: () => number; /** the machine's clock, where `now` is another (`onward`) */ wall?: () => number; sleep?: (ms: number) => Promise<void>; random?: () => number;
   healthFile?: string; archiveDir?: string; lut?: AddressLookupTableAccount | null;
   lowBalanceLamports?: number; balanceEveryMs?: number; landWaitMs?: number; maxEntries?: number; logRepeatMs?: number;
 }
@@ -80,8 +78,8 @@ export class PushFeedPusher {
   private bhFails = 0; private bhRetryAt = 0;
   constructor(private o: PusherOpts) {
     this.h = {
-      startedAt: new Date((o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
-      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", clockBehindSec: null, prices: null, tokens: null,
+      startedAt: new Date((o.wall ?? o.now ?? Date.now)()).toISOString(), at: "", pusher: o.payer.publicKey.toBase58(), keyIdx: null, dryRun: !o.live, tickMs: o.tickMs ?? 2_000, ticks: 0,
+      payerLamports: null, payerLow: false, consecutiveTxFailures: 0, txLanded: 0, txFailed: 0, lastError: "", lastErrorAt: null, consecutiveReadFailures: 0, lastReadAt: null, clockBehindSec: null, prices: null, tokens: null,
       markets: Object.fromEntries(o.policies.map((p) => [p.policy.market, newMarketHealth(p.policy.market, p.policy.feed)])),
     };
   }
@@ -115,6 +113,9 @@ export class PushFeedPusher {
     this.lastLog.set(key, { text: line, atMs: t }); this.o.log(line);
   }
   get health(): HealthDoc { return this.h; }
+  /** the machine's time, for what is read by people and other programs. `now` is for waiting: after a clock that was fast is put right it stays ahead for a while */
+  private stamp(): string { return new Date((this.o.wall ?? this.o.now ?? Date.now)()).toISOString(); }
+  private failed(why: string) { this.h.lastError = why; this.h.lastErrorAt = this.stamp(); }
   setLut(l: AddressLookupTableAccount | null) { this.o.lut = l; }
   stop() { this.stopped = true; }
   /** a feed that can be served and never had a price */
@@ -163,8 +164,8 @@ export class PushFeedPusher {
     const res: TickResult = { skipped: {}, notDue: [], batches: [], sent: 0 }, nowMs = this.now();
     this.applyPolicies(); this.h.ticks++;
     try { await this.tickInner(res, nowMs, Math.floor(nowMs / 1000)); }
-    catch (e) { res.error = errText(e); this.h.lastError = res.error; this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
-    this.h.at = new Date(this.now()).toISOString(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
+    catch (e) { res.error = errText(e); this.failed(res.error); this.logOnce("fail:tick", pfp("FAIL", { stage: "tick", err: res.error })); }
+    this.h.at = this.stamp(); const prices = JSON.parse(this.o.prices.health()) as { markets?: Record<string, { dead?: Record<string, string> }> }; this.h.prices = prices;
     // of three pools the two others go on; of fewer there is no price, and once the mark is older than the market's maxStaleness anybody can end the market at it (price/README.md, "A dead pool")
     for (const [market, x] of Object.entries(prices.markets ?? {})) if (x.dead && this.h.markets[market]) this.logOnce(`pool:${market}`, pfp("ALERT", { kind: "dead_pool", market, pools: Object.entries(x.dead).map(([pool, why]) => `${pool} ${why}`).join(", "), price: this.o.prices.mean(market) ? "goes_on" : "none" }));
     writeHealth(this.o.healthFile, this.h);
@@ -173,9 +174,15 @@ export class PushFeedPusher {
 
   private async tickInner(res: TickResult, nowMs: number, nowSec: number) {
     const { conn, policies, payer } = this.o;
-    const { slot, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]);
-    const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); this.h.clockBehindSec = off ?? null; if (off !== undefined) this.behindSec = off;
-    if (off === undefined || Math.abs(off) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: off === undefined ? "clock_unread" : "clock_apart", chainBehindSec: off === undefined ? "?" : Math.round(off / 5) * 5 }));
+    const { slot, came, value: [clock, ...value] } = await this.readAccounts(conn, [SYSVAR_CLOCK_PUBKEY, this.o.set, ...policies.map((p) => new PublicKey(p.policy.feed))]).catch((e: unknown) => {
+      // what was so at the last read is not said of now
+      this.h.consecutiveReadFailures++; this.h.clockBehindSec = null; for (const p of policies) this.h.markets[p.policy.market]!.servable = false; throw e;
+    });
+    this.h.consecutiveReadFailures = 0; this.h.lastReadAt = this.stamp();
+    const chainSec = unixOf(clock), off = chainSec === undefined ? undefined : Math.round(this.now() / 1000 - chainSec); if (off !== undefined) this.behindSec = off; // prices are dated by the clock that is waited by
+    const apart = off === undefined ? undefined : off - Math.round((this.now() - (this.o.wall ?? this.o.now ?? Date.now)()) / 1000); this.h.clockBehindSec = apart ?? null; // and what is told is the machine's
+    if (apart === undefined || Math.abs(apart) > CLOCK_ALARM_SEC) this.logOnce("alert:clock", pfp("ALERT", { kind: apart === undefined ? "clock_unread" : "clock_apart", chainBehindSec: apart === undefined ? "?" : Math.round(apart / 5) * 5 }));
+    if (apart !== undefined && apart > CLOCK_ALARM_SEC) void conn.behind?.(chainSec!, came).catch(() => {});
     const setInfo = value[0];
     if (!setInfo || !setInfo.owner.equals(this.o.programId) || setInfo.data.length !== SET_SIZE) throw new Said("set account missing or not owned by the program");
     const set = parseSet(Buffer.from(setInfo.data));
@@ -252,7 +259,7 @@ export class PushFeedPusher {
           for (const e of b) { this.pending.set(e.market, { price: e.price, pubTime: e.pubTime, sig, sentMs: this.now(), sentSec: nowSec, ctxSlot: slot }); this.h.markets[e.market]!.lastReason = "sent"; }
         } catch (e) {
           this.h.txFailed++; this.h.consecutiveTxFailures++;
-          const err = errText(e); this.h.lastError = err;
+          const err = errText(e); this.failed(err);
           for (const m of br.markets) this.h.markets[m]!.consecutiveFailures++;
           this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: br.markets.join(","), err }));
           failed = true; // the next tick builds fresh values with a fresh blockhash
@@ -264,12 +271,13 @@ export class PushFeedPusher {
     await this.balance(nowMs);
   }
 
-  /** one read, or several of 100 keys; `slot` = the newest, so a later post slot is after every read */
+  /** one read, or several of 100 keys; `slot` = the newest, so a later post slot is after every read; `came`: when the first, with the clock, was answered */
   private async readAccounts(conn: PusherConn, keys: PublicKey[]) {
     const chunks: PublicKey[][] = [];
     for (let i = 0; i < keys.length; i += READ_KEYS) chunks.push(keys.slice(i, i + READ_KEYS));
-    const got = await Promise.all(chunks.map((c) => conn.getMultipleAccountsInfoAndContext(c, "confirmed")));
-    return { slot: Math.max(...got.map((g) => g.context.slot)), value: got.flatMap((g) => g.value) };
+    let came = performance.now();
+    const got = await Promise.all(chunks.map(async (c, i) => { const g = await conn.getMultipleAccountsInfoAndContext(c, "confirmed"); if (!i) came = performance.now(); return g; }));
+    return { slot: Math.max(...got.map((g) => g.context.slot)), came, value: got.flatMap((g) => g.value) };
   }
 
   /**
@@ -299,7 +307,7 @@ export class PushFeedPusher {
         this.logOnce(`alert:onchain:${market}`, pfp("ALERT", { kind: "entry_skipped_onchain", market, sig: p.sig.slice(0, 12), landedSlot: st.slot, storedPostSlot: mine?.postSlot }));
       } else {
         const err = st && st !== "error" && st.err ? "failed on chain" : st === "error" ? "status unavailable" : "not on chain (dropped or expired)";
-        this.h.txFailed++; this.h.consecutiveTxFailures++; m.consecutiveFailures++; m.lastReason = "tx_failed"; this.h.lastError = err;
+        this.h.txFailed++; this.h.consecutiveTxFailures++; m.consecutiveFailures++; m.lastReason = "tx_failed"; this.failed(err);
         this.o.log(pfp("FAIL", { stage: "post", consecutive: this.h.consecutiveTxFailures, markets: market, sig: p.sig.slice(0, 12), err }));
       }
     }
