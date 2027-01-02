@@ -17,6 +17,7 @@ import { isTransientInfraError, sendIxs, txDefaults } from "./tx.ts";
 // the liquidator calls sendIxs with the defaults: keep its in-call budget short here (rounds of 1 ms, 60 ms), so an unsettled send is handed back quickly
 txDefaults.pollMs = 1; txDefaults.budgetMs = 60;
 import { IX, parseMarket } from "./vendor/percolator-cli/lean/index.js";
+import { testDir } from "../testkit/tmp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const BANK = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-bankrupt.json"), "utf8"));
@@ -224,8 +225,7 @@ test("health: a signed transaction unsettled for longer than one blockhash lifet
 
 // ---- restart: the in-flight set survives a keeper restart (journal written BEFORE the first send) ----
 test("restart: an unsettled Liquidate is journaled before its first send; a restarted keeper settles it and signs nothing new for that leg meanwhile", async () => {
-  const os = await import("node:os");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kr3-journal-")), file = path.join(dir, "health-crank.inflight.json");
+  const dir = testDir("kr3-journal-"), file = path.join(dir, "health-crank.inflight.json");
   let lookupsOk = false, journaledAtFirstSend = false, liq = 0;
   const ch = chain({ send: (_n, raw) => {
     if (!isLiq(raw)) return "take";

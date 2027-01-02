@@ -10,7 +10,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -18,11 +17,12 @@ import { Keypair } from "@solana/web3.js";
 import * as guard from "./mainnet-guard.ts";
 import { buildLeanRpc } from "./rpc.ts";
 import { GENESIS_HASH, RpcFailover } from "../rpc-failover.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "../..");
 const FIX = JSON.parse(fs.readFileSync(path.join(HERE, "__fixtures__/local-opened.json"), "utf8"));
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lean-fixes-"));
+const tmp = () => testDir("lean-fixes-");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const g = guard as any;
 

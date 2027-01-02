@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -17,6 +16,7 @@ import {
   MAX_PER_BATCH_LAMPORTS,
   type RefundPlan,
 } from "./refund-plan.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const C1 = "2iMPctKhzWuiAL9pSe6m2tezEsMPHgxHyD4ayBFuF948";
@@ -152,7 +152,7 @@ function tmp(name: string, v: unknown): string {
   const f = join(d, name); writeFileSync(f, typeof v === "string" ? v : JSON.stringify(v)); return f;
 }
 let dir: string | null = null;
-function mkd(): string { return (dir ??= mkdtempSync(join(tmpdir(), "refund-plan-"))); }
+function mkd(): string { return (dir ??= testDir("refund-plan-")); }
 
 test("CLI: plan writes JSON and exits 0; over-cap exits non-zero and writes nothing", () => {
   const out: string[] = []; const err: string[] = [];

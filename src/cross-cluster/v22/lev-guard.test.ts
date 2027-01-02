@@ -8,7 +8,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ComputeBudgetProgram, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { WRAPPER_ACCOUNT_MAGIC, LAYOUT_V22, deriveDepthSourceV22 } from "@percolatorct/sdk";
@@ -51,6 +50,7 @@ import { V22FlagError, v22FlagsFromEnv } from "./flags.ts";
 import { VaultLpAllocator } from "../p2b-allocate.ts";
 import { DEFAULT_ALLOCATE_CONFIG } from "../p2b-allocate.ts";
 import { KEEPER as P2B_KEEPER, PROGRAM as P2B_PROGRAM, fakeConn as p2bFakeConn, patchedMarket, registryBytes as p2bRegistryBytes, snapshot, vaultLpStateBytes as p2bVaultLpState } from "../p2b-test-helpers.ts";
+import { testDir } from "../../testkit/tmp.ts";
 
 const PROGRAM = WRAPPER_PROGRAM_ID;
 const hex = (b: Uint8Array | Buffer): string => Buffer.from(b).toString("hex");
@@ -420,7 +420,7 @@ describe("flags", () => {
     assert.ok(logs.every((l) => !/\[\s*\d+\s*,/.test(l)));
   });
   it("L-4: a group- or world-readable risk-key file is refused at startup; 0600 loads", () => {
-    const dir = fs.mkdtempSync(join(tmpdir(), "levkey-"));
+    const dir = testDir("levkey-");
     const f = join(dir, "k.json");
     const kp = Keypair.generate();
     fs.writeFileSync(f, JSON.stringify([...kp.secretKey]), { mode: 0o600 });

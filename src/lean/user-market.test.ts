@@ -3,7 +3,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair } from "@solana/web3.js";
@@ -18,9 +17,10 @@ import { parseAdapterConfig, parseMarket, deriveOracleAuth } from "./vendor/perc
 import { RC_CFG_SIZE } from "./vendor/companions/risk.js";
 import { FakeChain, adapterBytes, coreMarketBytes, feedBytes, key, launchUser, newIds, recordBytes, serveRpc, userIds, userStack } from "./fastpath-test-helpers.ts";
 import { GENESIS_HASH } from "../rpc-failover.ts";
+import { testDir } from "../testkit/tmp.ts";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "user-market-"));
+const tmp = () => testDir("user-market-");
 const read = (d: string, f: string) => fs.readFileSync(path.join(d, f), "utf8");
 const has = (d: string, f: string) => fs.existsSync(path.join(d, f));
 

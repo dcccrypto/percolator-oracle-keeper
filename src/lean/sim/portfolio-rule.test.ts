@@ -2,7 +2,7 @@
 // The rule itself is checked against the real programs in ../portfolio-rule.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as fs from "node:fs"; import * as os from "node:os"; import * as path from "node:path";
+import * as fs from "node:fs"; import * as path from "node:path";
 import { PublicKey, Transaction } from "@solana/web3.js"; import bs58 from "bs58";
 import { SIDE, STATUS, flat, mkMarket, mkState, move, openLeg, resetKeys, rng, shavedVictim, taker, type MktState, type State } from "./chain.js";
 import { World, type Rev, type WorldOpt } from "./world.js";
@@ -10,6 +10,7 @@ import { cloneMkt, clonePfl, evaluatePortfolio, probeWouldPass, refreshLeg, simS
 import { LeanLiquidator } from "../liquidation.js";
 import { txDefaults } from "../tx.js";
 import { laneOf } from "../keepalive-fetch.js";
+import { testDir } from "../../testkit/tmp.ts";
 
 const rev: Rev = { name: "head", LeanLiquidator, txDefaults, laneOf }, NEW = { rules: "portfolio-v1" as const, keeper: { coreRules: "portfolio-v1" } };
 const net = { latency: () => 40, land: () => 2 };
@@ -419,7 +420,7 @@ test("what a transaction on its way does on a market decides who may still go th
   assert.equal(n([]), 2); assert.equal(n([ref(q.slot, { uses: { [g.D.key]: ["pays"] } })]), 2); assert.equal(n([ref(q.slot, { uses: { [g.D.key]: ["draws"] } })]), 0); assert.equal(n([ref(q.slot, { slot: q.slot + 1, uses: null })]), 0);
 });
 test("a restart keeps what each transaction does; a journal without it falls back to the accounts it names, and to every market once the bytes are gone", async () => {
-  const h = losersOf([Q]), p = await planner(h.s), l = p.l, file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "uses-")), "j.json"), me = l.o.payer, A = h.A.key, tx = new Transaction({ feePayer: me.publicKey, recentBlockhash: h.B.key }).add(refreshLeg(l.o.percolator, { dex: l.o.dex, market: new PublicKey(A), portfolio: new PublicKey(h.v.key) })); tx.sign(me);
+  const h = losersOf([Q]), p = await planner(h.s), l = p.l, file = path.join(testDir("uses-"), "j.json"), me = l.o.payer, A = h.A.key, tx = new Transaction({ feePayer: me.publicKey, recentBlockhash: h.B.key }).add(refreshLeg(l.o.percolator, { dex: l.o.dex, market: new PublicKey(A), portfolio: new PublicKey(h.v.key) })); tx.sign(me);
   const raw = tx.serialize().toString("base64"), sig = bs58.encode(tx.signature!), e = { ...ref(p.slot, { keys: [`ref:${h.v.key}:0`], sig, market: A }), raw }, back = (o: object) => { fs.writeFileSync(file, JSON.stringify({ v: 1, payer: me.publicKey.toBase58(), percolator: l.o.percolator.toBase58(), entries: [{ ...e, ...o }] })); l.recs = []; l.o.inflightFile = file; l.journalRestored = false; l.restoreJournal(); return l.recs[0].uses; };
   try { assert.deepEqual(back({ uses: { [A]: ["pays"] } }), { [A]: ["pays"] }); assert.deepEqual(back({ uses: undefined })[A], ["pays", "books", "draws", "short", "frontable"]); assert.equal(back({ uses: undefined, raw: "", slot: 5 }), null); } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
 });

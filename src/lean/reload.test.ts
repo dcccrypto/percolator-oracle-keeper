@@ -1,15 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { watchMarketFiles, filesSignature } from "./reload.ts";
 import { RelayCranker } from "./relay.ts";
 import { RiskControllerKeeper } from "./rc.ts";
 import { LeanLiquidator } from "./liquidation.ts";
+import { testDir } from "../testkit/tmp.ts";
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "lean-reload-"));
+const tmp = () => testDir("lean-reload-");
 const k = () => Keypair.generate().publicKey;
 
 test("watchMarketFiles applies a changed file once, ignores an unchanged one, keeps the running set on a bad file", () => {

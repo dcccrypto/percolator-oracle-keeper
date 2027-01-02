@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import type { AddressInfo } from "node:net";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
@@ -17,12 +16,13 @@ import { policyHashOf } from "./lean/pushfeed/policy.ts";
 import { AWAKE_SEC } from "./lean/pushfeed/user-feeds.ts";
 import { expandUserPolicy, memoText, SOL_USD_LEG, type FeedEvent } from "./lean/pushfeed/user-policy.ts";
 import { fakeProvider, pumpPools, type Provider } from "./lean/price/testkit.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms)), KEYS = ["ab12", "k9x2short", "SECRET-with.dots_and-dashes"], STACK = "st4ck-node-key", CAP = 5_000_000_000n;
 const K = () => Keypair.generate().publicKey, put = (d: Buffer, k: PublicKey, o: number) => { k.toBuffer().copy(d, o); };
 /** a stack with `n` markets, a chain that quotes its own address when it refuses, three providers */
 async function world(n: number, own = false, made: { cap?: bigint; genesis?: string; /** so many of them have a place */ served?: number; /** of one exchange each */ manifests?: number } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orders-feed-")), file = (f: string, v: unknown) => { const p = path.join(dir, f); fs.writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v), { mode: 0o600 }); return p; };
+  const dir = testDir("orders-feed-"), file = (f: string, v: unknown) => { const p = path.join(dir, f); fs.writeFileSync(p, typeof v === "string" ? v : JSON.stringify(v), { mode: 0o600 }); return p; };
   const rc = K(), rp = K(), core = K(), launcher = K(), root = K(), set = K(), exchanges = Array.from({ length: made.manifests ?? 1 }, () => ({ dex: K(), under: K() })), mints = Array.from({ length: n }, () => K().toBase58()), pools = pumpPools(mints.map((mint, i) => ({ mint, usd: 0.05 * (i + 1) }))), cfgs: object[] = [], relays: object[] = [], records: object[] = [], feeds: { event: FeedEvent }[] = [], ids: string[] = [], more: Record<string, object[]> = {}, accounts = new Map<string, object>();
   const js = (owner: PublicKey, size: number, f: (d: Buffer) => void) => { const d = Buffer.alloc(size); f(d); return { owner: owner.toBase58(), lamports: 1, executable: false, rentEpoch: 0, data: [d.toString("base64"), "base64"] }; };
   /** what the chain holds of one market: its pool, its relay and the launcher's record. All of it right for the first exchange, but for what `not` says */

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { AddressLookupTableAccount, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, VersionedTransaction, type AccountInfo } from "@solana/web3.js";
 import { KEYS_MAX, KIND, parseFeed } from "./client.ts";
@@ -12,6 +11,7 @@ import { sha256 } from "./batch.ts";
 import { clockAccount, feedAccount, pricesOf, setAccount, type FeedOpts, type Mean } from "./testkit.ts";
 
 import { PROG, SET } from "./testkit.ts";
+import { testDir } from "../../testkit/tmp.ts";
 const T0 = 1_800_000_000_000; // ms
 const mkPolicy = (market: string, over: Partial<Policy> = {}): LoadedPolicy => loadPolicy({
   market, feed: Keypair.generate().publicKey.toBase58(), class: "major", unitExp: -6, maxSpreadBps: 100, minSources: 2, moveBps: 10, heartbeatSec: 8,
@@ -53,7 +53,7 @@ const said = (ms: number, px = 100.1, ageSec = 1, half = 0.1): Mean => ({ px, at
 
 interface Rig { pusher: PushFeedPusher; conn: FakeConn; logs: string[]; kp: Keypair; now: { ms: number }; policies: LoadedPolicy[]; dir: string }
 function rig(o: { markets?: number; live?: boolean; prices?: PusherOpts["prices"]; keyLive?: boolean; hashOverride?: (i: number, h: Buffer) => Buffer; setOver?: Parameters<typeof setAccount>[0]["confCapBps"]; opts?: Partial<PusherOpts>; feedOver?: (i: number) => Partial<FeedOpts> } = {}): Rig {
-  const kp = Keypair.generate(), dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-"));
+  const kp = Keypair.generate(), dir = testDir("pfp-");
   const policies = Array.from({ length: o.markets ?? 1 }, (_, i) => mkPolicy(`M${i}`));
   const conn = new FakeConn(), logs: string[] = [], now = { ms: T0 }; conn.chain = () => now.ms / 1000;
   const others = [Keypair.generate().publicKey, Keypair.generate().publicKey];

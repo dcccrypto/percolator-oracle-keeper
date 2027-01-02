@@ -1,7 +1,7 @@
 // The client reads both the devnet programs of today and the upgraded ones ("devnet track"): account sizes, new ops / errors / events, and the coreRules switch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as fs from "node:fs"; import * as os from "node:os"; import * as path from "node:path"; import { spawnSync } from "node:child_process";
+import * as fs from "node:fs"; import * as path from "node:path"; import { spawnSync } from "node:child_process";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import {
   INS_MODULE_ERRORS, MAGIC_PVAULT, MAGIC_PVREC, MAGIC_REWARD, PV_ERRORS, PV_RECEIPT_SIZE, PV_VAULT_SIZE, PV_VAULT_SIZE_V2, PvOff, PvRecOff, REWARD_CFG_SIZE, REWARD_CFG_SIZE_V2, RewOff,
@@ -9,6 +9,7 @@ import {
 } from "./vendor/percolator-cli/lean/index.js";
 import { loadLeanConfig, parseCoreRules } from "./config.js";
 import { reloadRefusal } from "./reload.js";
+import { testDir } from "../testkit/tmp.ts";
 
 const k = () => Keypair.generate().publicKey;
 test("a vault of 304 B and one of 320 B both parse; the missing fields are 0; any other size is refused", () => {
@@ -47,7 +48,7 @@ test("coreRules: missing = leg-v1, both names pass, anything else stops the star
   assert.equal(reloadRefusal(cfg({}), cfg({})), null); assert.match(reloadRefusal(cfg({}), cfg({ coreRules: "portfolio-v1" }))!, /restart/);
 });
 test("the service restarts its keepers when coreRules changes in the run dir's manifest", () => {
-  const sh = fs.readFileSync(new URL("../../scripts/lean-service.sh", import.meta.url), "utf8"), fn = sh.split("\n").find((l) => l.startsWith("prog_sig()"))!, R = fs.mkdtempSync(path.join(os.tmpdir(), "sig-"));
+  const sh = fs.readFileSync(new URL("../../scripts/lean-service.sh", import.meta.url), "utf8"), fn = sh.split("\n").find((l) => l.startsWith("prog_sig()"))!, R = testDir("sig-");
   const sig = (rules?: string) => { fs.writeFileSync(path.join(R, "manifest.json"), JSON.stringify({ percolator: "P", dex: "D", ...(rules ? { coreRules: rules } : {}) }, null, 2)); return spawnSync("bash", ["-c", `R="${R}"; ${fn}; prog_sig`], { encoding: "utf8" }).stdout; };
   try { assert.equal(sig("leg-v1"), sig("leg-v1")); assert.notEqual(sig("leg-v1"), sig("portfolio-v1")); assert.notEqual(sig(), sig("portfolio-v1")); } finally { fs.rmSync(R, { recursive: true, force: true }); }
   for (const v of ["PROG", "LASTPROG"]) assert.match(sh, new RegExp(`[ ;]${v}=\\$\\(prog_sig\\)`), `${v} comes from the one signature`);

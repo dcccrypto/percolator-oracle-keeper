@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MUTANTS as R16_MUTANTS, mutate, type Mutant } from "./rpc-failover-548r16.mutants.ts";
 import { checkT, emptyStats, genTWorld, type FailoverImpl, type TDiff } from "./rpc-failover-548r18.timing.ts";
+import { testDir } from "./testkit/tmp.ts";
 
 // 548r18: planted timing breaches the D12 timing property (rpc-failover-548r18.timing.ts, T1 + T2 on real timer interleavings) must notice,
 // with NO witness seed: each is looked for over consecutive worlds from the base seed. Sources:
@@ -48,7 +48,7 @@ export const T_MUTANTS: Record<string, Mutant> = {
 
 const SRC = new URL("./rpc-failover.ts", import.meta.url);
 async function importSource(text: string, tag: string): Promise<FailoverImpl> {
-  const dir = mkdtempSync(join(tmpdir(), `k548r18-${tag}-`));
+  const dir = testDir(`k548r18-${tag}-`);
   const file = join(dir, "rpc-failover.ts");
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(file, text);

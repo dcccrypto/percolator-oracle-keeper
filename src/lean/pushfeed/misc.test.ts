@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
@@ -85,13 +84,13 @@ test("lut: missing addresses, create + extend chunks, never more than the chunk 
   assert.equal(q.groups.length, 1); assert.ok(q.address.equals(p.address));
 });
 test("lut dry-run: no table and no --live -> no table (legacy txs), and nothing is sent or written", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const dir = testDir("pfp-lut-"), file = path.join(dir, "lut.json");
   let sends = 0;
   const r = await ensureLut({ conn: { getSlot: async () => 1, getAddressLookupTable: async () => ({ value: null }) }, payer: Keypair.generate(), want: [SET], file, live: false, log: () => {}, send: async () => { sends++; } });
   assert.equal(r, null); assert.equal(sends, 0); assert.equal(fs.existsSync(file), false);
 });
 test("lut live: a transient failure of the create send (stale node / 429) is retried with a fresh, older slot; extends are retried too", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const dir = testDir("pfp-lut-"), file = path.join(dir, "lut.json");
   const { AddressLookupTableAccount } = await import("@solana/web3.js");
   const payer = Keypair.generate(), want = [SET, Keypair.generate().publicKey];
   const slots: number[] = []; let n = 0, createdAt: PublicKey | undefined;
@@ -104,7 +103,7 @@ test("lut live: a transient failure of the create send (stale node / 429) is ret
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).address, createdAt!.toBase58());
 });
 test("lut live: creates, extends, writes the address file, waits until the table is active", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const dir = testDir("pfp-lut-"), file = path.join(dir, "lut.json");
   const { AddressLookupTableAccount } = await import("@solana/web3.js");
   const payer = Keypair.generate(), want = Array.from({ length: 25 }, () => Keypair.generate().publicKey);
   const sent: number[] = []; let slot = 10, addr: PublicKey | undefined;
@@ -114,7 +113,7 @@ test("lut live: creates, extends, writes the address file, waits until the table
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).address, addr!.toBase58());
 });
 test("lut live: an address file that can not be written stops no table, new or grown, and the address that was there stays", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-lut-")), file = path.join(dir, "lut.json");
+  const dir = testDir("pfp-lut-"), file = path.join(dir, "lut.json");
   const { AddressLookupTableAccount } = await import("@solana/web3.js");
   const payer = Keypair.generate(), want = [SET, Keypair.generate().publicKey], logs: string[] = []; let have = want, sends = 0;
   const conn = { getSlot: async () => 1000, getAddressLookupTable: async (a: PublicKey) => ({ value: new AddressLookupTableAccount({ key: a, state: { deactivationSlot: 0xffffffffffffffffn, lastExtendedSlot: 10, lastExtendedSlotStartIndex: 0, authority: payer.publicKey, addresses: have } }) }) };
@@ -155,7 +154,7 @@ function runEntry(env: Record<string, string>, args: string[]): Promise<{ code: 
   });
 }
 async function entryFixture() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfp-e2e-")), file = (n: string, v: string) => { const f = path.join(dir, n); fs.writeFileSync(f, v, { mode: 0o600 }); return f; }, mint = Keypair.generate().publicKey.toBase58(), pools = pumpPools([{ mint, usd: 0.05 }]);
+  const dir = testDir("pfp-e2e-"), file = (n: string, v: string) => { const f = path.join(dir, n); fs.writeFileSync(f, v, { mode: 0o600 }); return f; }, mint = Keypair.generate().publicKey.toBase58(), pools = pumpPools([{ mint, usd: 0.05 }]);
   const kp = Keypair.generate(), ev: FeedEvent = { pf: 1, op: "feed", f: Keypair.generate().publicKey.toBase58(), m: mint, s: "FIX", d: 6, u: -9, p: [["ps", pools.at[0]!, "SOL"]], t: "thin", g: [] }, pol = loadPolicy(expandUserPolicy(ev));
   const accounts = new Map<string, AccountInfo<Buffer>>([[SYSVAR_CLOCK_PUBKEY.toBase58(), clockAccount(Date.now() / 1000)], [SET.toBase58(), setAccount({ keys: [{ key: Keypair.generate().publicKey }, { key: kp.publicKey }, { key: Keypair.generate().publicKey }], confCapBps: 100n })], [ev.f, feedAccount({ policyHash: pol.hash, unitExp: -9, aggCount: 1n })]]);
   const nodes = await Promise.all(KEYS.map((k) => fakeProvider(pools.accounts, k))), now = Math.floor(Date.now() / 1000), feedsFile = file("feeds.json", JSON.stringify({ v: 1, program: PROG.toBase58(), set: SET.toBase58(), cursor: "done", feeds: [{ event: ev, createdAt: now }], pending: [], wakes: [], used: [], places: [ev.f], nextWalkAt: now + 3_600 }));
@@ -213,6 +212,7 @@ test("entry dry-run (no --live): reads, prints PFP DRYRUN with the value, writes
 });
 
 import { isTransient, retryTransient } from "./rpcfetch.ts";
+import { testDir } from "../../testkit/tmp.ts";
 test("start-up retry: rate limits / network blips are retried with backoff; a refusal is final and never retried", async () => {
   let n = 0; const sleeps: number[] = [];
   const r = await retryTransient("x", async () => { if (++n < 4) throw new Error("429 Too Many Requests"); return "ok"; }, { sleep: async (ms) => { sleeps.push(ms); } });

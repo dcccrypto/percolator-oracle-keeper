@@ -4,7 +4,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,7 +34,7 @@ test("lean-keeper entry: --live alone is LIVE, DRY_RUN=0 / off / empty does not 
 
 /** run the REAL lean-service.sh in a scratch tree with a stub tsx (discovery) and a stub node (the keeper): returns the arguments the keeper process was started with */
 async function serviceArgs(env: Record<string, string>): Promise<string[]> {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lean-svc-"));
+  const d = testDir("lean-svc-");
   fs.mkdirSync(path.join(d, "scripts")); fs.mkdirSync(path.join(d, "node_modules/.bin"), { recursive: true }); fs.mkdirSync(path.join(d, "bin")); fs.mkdirSync(path.join(d, "svc"));
   fs.copyFileSync(SERVICE, path.join(d, "scripts/lean-service.sh"));
   // stub discovery: one relay market, no RC
@@ -72,6 +71,7 @@ test("lean-service.sh: DRY_RUN=0 / off / empty keep the service live", async () 
 // K-5 x mainnet guards (#557): the two switches compose. resolveLive decides whether the run is ASKED to sign (mainnet: only --live); the dry-run switch then wins over it.
 import { leanLiveDecision } from "./live-switch.ts";
 import { resolveLive } from "./mainnet-guard.ts";
+import { testDir } from "../testkit/tmp.ts";
 test("composed: mainnet ignores LEAN_LIVE=1 and the dry-run switch still wins over --live on every cluster", () => {
   for (const cluster of ["devnet", "local", "mainnet"] as const) {
     const live = (env: Record<string, string>, argv: string[]) => { const a = resolveLive(cluster, argv, env); return leanLiveDecision(env, argv, a.live).live; };
