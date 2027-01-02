@@ -44,6 +44,8 @@ const GIVE_UP_MS = 9_000;
 const TICK_MS = 100, /** shorter than any slot */ SLOT_MS = 200, AGAIN_MS = 500, FAILED_MS = 300, /** the third is asked for a look when the first two have not done by then */ THIRD_MS = 300;
 /** orders that come faster than this share a question: a stranger who sends many must not use up the calls that the robots need too */
 const BATCH_MS = 500;
+/** a look that is this old, with no word of a price in it, is at pools that have stood apart (or had nothing at their price) all that time: they are not about to meet */
+const LONG_MS = 300_000;
 /** what a provider showed of a pool that has no price counts for so long in the health text */
 const MUTE_MS = 60_000;
 
@@ -110,6 +112,10 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
   const useful = (q: Question, i: number) => { const own = q.said[i]!, last = own.at(nodes[i]!.limited ? -1 : -2); return last ? others(q, i) >= last.t : !own.length || others(q, i) > -Infinity; };
   /** the next look at a market whose pool has had nothing to say for a whole round (empty, closed, not to be read): with the looks at the others, so that it costs no call of its own. Never for two pools that only stand apart, or a concentrated one with nothing at its price: anybody can push a pool there and back, and time that against a beat */
   const round = (q: Question) => { const from = Math.floor(q.at / 1_000) * 1_000; return from + (Math.floor((now() - from) / READ_MS) + 1) * READ_MS; };
+  /** such a look is asked of a provider without a limit once in a round, at a moment drawn by lot, so that no push can be timed against it. One moment for all of them, so that they share the call */
+  const lot = nodes.map(() => 0);
+  const drawn = (i: number) => { const t = now(); if (lot[i]! <= t) lot[i] = (Math.floor(t / READ_MS) + 1 + Math.random()) * READ_MS; return lot[i]!; };
+  const long = (q: Question) => q.look && now() - q.at >= LONG_MS && q.said.every((w) => !w.length);
   const tick = () => {
     const t = now(), s = Math.floor(t / 1_000);
     // on the second, so that the looks at many markets share their calls
@@ -130,7 +136,9 @@ export function createPrices(env: Env, cfg: { providers: ProviderCfg[]; markets:
         for (const q of due) if (q.m.id === m.id) {
           const behind = q.from[i]! - slot; q.next[i] = now() + (slot < 0 ? TICK_MS : !slot ? FAILED_MS : behind > 0 ? Math.min(1_000, Math.max(TICK_MS, behind * SLOT_MS)) : AGAIN_MS);
           if (q.look && slot > 0 && said === undefined && now() - q.at >= READ_MS && !legs(q.m).some((l) => plans[i]!.mute.get(l.pool) === SWEPT)) q.next[i] = round(q);
-          if (said?.px !== undefined && slot > 0 && behind <= 0) { q.said[i]!.push({ t, px: said.px }); settle(q); }
+          if (!node.limited && slot > 0 && said && said.px === undefined && long(q)) q.next[i] = drawn(i);
+          // the first word of a price after that long: the others are asked at once, the pools may be apart again in a moment
+          if (said?.px !== undefined && slot > 0 && behind <= 0) { if (long(q)) q.next = q.next.map(() => now()); q.said[i]!.push({ t, px: said.px }); settle(q); }
         }
       }).finally(() => { asking[i] = false; });
     });
