@@ -30,6 +30,8 @@ const files: Record<string, string> = { percolator: path.join(CORE, "percolator.
 export const OLD: Record<string, string> = { risk_controller: path.join(here, "risk_controller_v7.so"), /** (the relays from c42 on do not take that controller) */ feed_relay: path.join(here, "feed_relay_v7.so") };
 /** the next Launcher, with a config that gives a fourth part of the fees to the pool */
 export const FOUR: Record<string, string> = { launcher: path.join(here, "launcher_next.so") };
+/** the Launcher of percolator-lean#161 (ea3cc382c), with a config that keeps the stakers' part of the fees once a market has ended: its `Distribute` is then `[2, 1]` */
+export const KEEPS: Record<string, string> = { launcher: path.join(here, "launcher_keeps.so") };
 export const missing: string | false = !CORE || !OURS || !LITE ? "set LEAN_REAL_PROGRAMS=1 to run the end-to-end tests on the real programs" : Object.values(files).find((f) => !fs.existsSync(f)) ? `no ${Object.values(files).find((f) => !fs.existsSync(f))}` : false;
 if (REAL && missing) throw new Error(missing);
 const only = process.env.CASE?.split(",").filter(Boolean), [turn, turns] = (process.env.SHARD ?? "0/1").split("/").map(Number); let cases = 0, said = false;
@@ -86,7 +88,7 @@ export class World {
     this.must([core.createProgramAccount({ payer: this.admin.publicKey, account: this.launcherCfg.publicKey, programId: this.ids.launcher, space: LC.LAUNCHER_CFG_SIZE }), core.createProgramAccount({ payer: this.admin.publicKey, account: this.registry.publicKey, programId: this.ids.launcher, space: LC.FEED_REGISTRY_SIZE })], [this.launcherCfg, this.registry]);
     this.must([this.launcherIx(this.launcherCfg.publicKey, this.registry.publicKey)], [this.launcherCfg, this.registry]);
   }
-  launcherIx(cfg: PublicKey, registry: PublicKey) { return LC.initLauncher(this.ids.launcher, { cfg, registry, percolator: this.ids.percolator, dex: this.dex.publicKey, protocolOwner: this.owner.publicKey, insuranceModule: this.ids.insurance_module, oracleAdapter: this.ids.oracle_adapter, protocolBps: 2_000n, bufferBps: 1_200n, minTradeFeeBps: 5n, bufCooldown: WAITS[0], bufDelay: WAITS[1], feedOwners: [this.pythOwner], authority: this.admin.publicKey, feedRelay: this.ids.feed_relay, pythPushProg: this.pushProg, ...(this.other === FOUR ? { liquidity: { bps: 4_800n, riskController: this.ids.risk_controller } } : {}) }); }
+  launcherIx(cfg: PublicKey, registry: PublicKey) { const ix = LC.initLauncher(this.ids.launcher, { cfg, registry, percolator: this.ids.percolator, dex: this.dex.publicKey, protocolOwner: this.owner.publicKey, insuranceModule: this.ids.insurance_module, oracleAdapter: this.ids.oracle_adapter, protocolBps: 2_000n, bufferBps: 1_200n, minTradeFeeBps: 5n, bufCooldown: WAITS[0], bufDelay: WAITS[1], feedOwners: [this.pythOwner], authority: this.admin.publicKey, feedRelay: this.ids.feed_relay, pythPushProg: this.pushProg, ...(this.other === FOUR || this.other === KEEPS ? { liquidity: { bps: 4_800n, riskController: this.ids.risk_controller } } : {}) }); if (this.other === KEEPS) ix.data = Buffer.concat([ix.data, Buffer.from([1, 0, 0, 0, 0, 0, 0, 0])]); /* (the longest form: `keepsAtEnd`) */ return ix; }
 
   // ---- accounts and time
   set(k: PublicKey, data: Buffer, owner: PublicKey, lamports = 100_000_000, executable = false): void { this.svm.setAccount({ address: k.toBase58(), data: new Uint8Array(data), executable, lamports: BigInt(lamports), programAddress: owner.toBase58(), space: BigInt(data.length) }); }
