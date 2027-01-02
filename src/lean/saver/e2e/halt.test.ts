@@ -1,15 +1,14 @@
-/** A relay that the guardian has halted: ops 16, 22 and 23 of the saver, on the real programs */
+/** A relay that the guardian has halted, on the real programs: what the saver sends then (Core's Op 12 for a broke seat) and what it does not (ops 16, 21, 22 and 23) */
 import assert from "node:assert/strict";
 import type { TransactionInstruction } from "@solana/web3.js";
 import { readPortfolio } from "../../rewrite/core.js";
-import { missingPush, type PushFeed } from "../../rewrite/e2e/pushworld.js";
+import { missingPush } from "../../rewrite/e2e/pushworld.js";
 import type { Pool, Seat } from "../../rewrite/e2e/seatworld.js";
 import { test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
-import { PUSH_LIFE } from "../../rewrite/vendor/companions/orders.js";
 import { Nodes } from "../nodes.js";
 import { Outsider } from "../outsider.js";
-import { due, type Pool as Read } from "../work.js";
+import { due, isHalted, wishGoes, type Pool as Read } from "../work.js";
 import { setHalt } from "../../rewrite/vendor/companions/feedrelay.js";
 import * as PF from "../../rewrite/vendor/companions/pushfeed.js";
 import { prime } from "./machine.js";
@@ -27,23 +26,31 @@ const ran = (s: Sim, n: number) => s.w.landed.filter((x) => x.ok && x.ops.includ
 /** three longs win from a pool past its stop; the owner of the first one asks for a close, and somebody's op 21 marks his seat */
 const marked = async (s: Sim, p: Pool) => { const [a, b, c] = [1, 2, 3].map(() => s.sit(p, 3_000, true, 9_000)); await move(s, p, 1.08); return { a, others: [b, c], mark: () => { prime(s, p, 0.3); s.w.must([ord.askClose(p.keys, { seat: a.seat, signer: a.kp.publicKey, qty: ord.ALL })], [a.kp]); s.w.must([ord.closeWinner(p.keys, of(a))]); assert.equal(state(s, a), 2, "the scene: the pool has marked him"); } }; };
 
-test("HALT_16 halted relay, a seat that asked and that the pool marked: op 16 fills it; no other seat is marked or closed", T, async (c) => {
-  const { s, p } = await stage(31, 50_000), x = await marked(s, p); x.mark(); halt(s, p); const had = x.others.map((y) => units(s, y)); s.saver([s.node()]); const n = await s.run(145, () => !s.open(x.a)); await s.run(60);
-  c.diagnostic(`open ${s.open(x.a)} after ${n} slots, op 16 ${ran(s, 16)}, op 21 ${ran(s, 21)}`); assert.ok(!s.open(x.a)); assert.equal(ran(s, 21), 0, "the saver marks nobody: the one mark here is the stranger's, and `ran` does not count it"); assert.deepEqual(x.others.map((y) => units(s, y)), had); assert.equal(s.w.conserved(), 0n);
+/** what a close of ours would change: each of ops 16, 21, 22 and 23, and the seats */
+const closes = (s: Sim) => [16, 21, 22, 23].map((n) => ran(s, n)), none = [0, 0, 0, 0];
+/** where the pushers' price goes while the relay is halted: up, down, and away for a while and back */
+const WAYS: readonly [string, (s: Sim, p: Pool) => Promise<void>][] = [["up 20 %", async (s, p) => { s.price(p, mark(s, p) * 1.2); await s.run(160); }], ["down 20 %", async (s, p) => { s.price(p, mark(s, p) * 0.8); await s.run(160); }], ["the same", async (s) => { await s.run(160); }],
+  ["1 % down and back", async (s, p) => { const m = mark(s, p); s.price(p, m * 0.99); await s.run(100); s.price(p, m); await s.run(60); }], ["half and back", async (s, p) => { const m = mark(s, p); s.price(p, m * 0.5); await s.run(100); s.price(p, m); await s.run(60); }], ["double and back", async (s, p) => { const m = mark(s, p); s.price(p, m * 2); await s.run(100); s.price(p, m); await s.run(60); }]];
+const mark = (s: Sim, p: Pool) => Number(s.w.M(p.l.market).markPrice) / 1e6;
+/** the saver works through all of it; nothing of his is sent, each seat holds what it held, and the mark stands */
+const quiet = async (s: Sim, p: Pool, l: readonly Seat[], way: (typeof WAYS)[number]) => { const had = l.map((x) => units(s, x)), at = mark(s, p), was = closes(s); s.saver([s.node()]); await way[1](s, p); assert.deepEqual(closes(s).map((n, i) => n - was[i]!), none, way[0]); assert.deepEqual(l.map((x) => units(s, x)), had, way[0]); assert.equal(mark(s, p), at); assert.equal(s.w.conserved(), 0n); };
+const lift = (s: Sim, p: Pool) => s.w.must([setHalt(s.w.ids.feed_relay, { cfg: p.l.relay, guardian: s.w.admin.publicKey, halt: false })]);
+
+for (const way of WAYS) {
+  test(`HALT_16 halted relay, a seat that asked and that the pool marked, the price goes ${way[0]}: the saver sends nothing, and no seat is marked or closed`, T, async () => { const { s, p } = await stage(31, 50_000), x = await marked(s, p); x.mark(); halt(s, p); assert.ok(after(s, ord.settleClose(p.keys, { ...of(x.a), relayCfg: p.l.relay, price: p.l.feed.key }), x.a) < units(s, x.a), "the scene: op 16 would close him"); await quiet(s, p, [x.a, ...x.others], way); });
+  test(`HALT_21 halted relay, a pool past its stop, the price goes ${way[0]}: the saver marks nobody`, T, async () => { const { s, p } = await stage(36, 50_000), x = await marked(s, p); prime(s, p, 0.3); halt(s, p); assert.equal(s.w.would([ord.closeWinner(p.keys, of(x.a))])?.get(x.a.seat.toBase58())?.[6], 2, "the scene: op 21 would mark him"); await quiet(s, p, [x.a, ...x.others], way); });
+  for (const long of [true, false]) test(`HALT_22 halted relay, a ${long ? "long" : "short"} under the line of its pool, the price goes ${way[0]}: the saver leaves it as it is`, T, async () => {
+    const { s, p } = await stage(33, 50_000), a = s.sit(p, 1_000, long, 2_400), b = s.sit(p, 500, long, 9_000); await move(s, p, long ? 0.856 : 1.144); halt(s, p); assert.ok(s.open(a)); assert.equal(after(s, ord.closeUnder(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, seats: [of(a)] }), a), 0n, "the scene: op 22 would close him"); await quiet(s, p, [a, b], way); });
+  test(`HALT_23 halted relay, a side worth more than half of the pool's money, the price goes ${way[0]}: the saver closes nobody against another`, T, async () => {
+    const { s, p } = await stage(34, 20_000), l = Array.from({ length: 8 }, () => [s.sit(p, 1_100, true, 9_000), s.sit(p, 1_100, false, 140_000)]); await move(s, p, 6); halt(s, p); assert.ok(after(s, ord.closeTwo(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, long: of(l[0]![0]!), short: of(l[0]![1]!) }), l[0]![0]!) < units(s, l[0]![0]!), "the scene: op 23 would close some of him"); await quiet(s, p, l.flat(), way); });
+}
+test("HALT_OVER the halt is over: a marked seat, one under its line and a side that is too large are closed again", T, async (c) => {
+  { const { s, p } = await stage(33, 50_000), a = s.sit(p, 1_000, true, 2_400); await move(s, p, 0.856); halt(s, p); s.saver([s.node()]); await s.run(60); assert.ok(s.open(a)); lift(s, p); const n = await s.run(100, () => !s.open(a)); c.diagnostic(`op 22 after ${n} slots`); assert.ok(!s.open(a)); assert.ok(ran(s, 22) >= 1); }
+  { const { s, p } = await stage(31, 50_000), x = await marked(s, p); x.mark(); halt(s, p); s.saver([s.node()]); await s.run(60); assert.ok(s.open(x.a)); lift(s, p); const n = await s.run(80, () => !s.open(x.a)); c.diagnostic(`op 16 after ${n} slots`); assert.ok(!s.open(x.a)); }
+  { const { s, p } = await stage(34, 20_000); for (let i = 0; i < 8; i++) { s.sit(p, 1_100, true, 9_000); s.sit(p, 1_100, false, 70_000); } await move(s, p, 3); halt(s, p); s.saver([s.node()]); await s.run(60); assert.equal(ran(s, 23), 0); lift(s, p); const n = await s.run(100, () => ran(s, 23) > 0); c.diagnostic(`op 23 after ${n} slots`); assert.ok(ran(s, 23) >= 1); }
 });
-test("HALT_16_LONG halted for longer than the mark may be old, the price at the mark: op 16 still fills the marked seat", T, async (c) => {
-  const { s, p } = await stage(32, 50_000), x = await marked(s, p); halt(s, p); await s.run(4_700); const m = s.w.M(p.l.market); assert.ok(BigInt(s.w.slot) - m.lastOracleSlot > m.maxStaleness, "the scene: the mark is too old");
-  x.mark(); s.saver([s.node()]); const n = await s.run(145, () => !s.open(x.a)); c.diagnostic(`open ${s.open(x.a)} after ${n} slots, op 22 ${ran(s, 22)}, op 23 ${ran(s, 23)}`); assert.ok(!s.open(x.a)); assert.equal(ran(s, 22) + ran(s, 23), 0); assert.equal(s.w.conserved(), 0n);
-});
-test("HALT_22 halted relay, a seat under the line of its pool at the mark and at the price: op 22 closes it", T, async (c) => {
-  const { s, p } = await stage(33, 50_000), a = s.sit(p, 1_000, true, 2_400), b = s.sit(p, 500, true, 9_000); await move(s, p, 0.856); halt(s, p); const had = units(s, b);
-  assert.ok(s.open(a)); assert.equal(after(s, ord.closeUnder(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, seats: [of(a)] }), a), 0n, "the scene: op 22 would close him");
-  s.saver([s.node()]); const n = await s.run(100, () => !s.open(a)); c.diagnostic(`open ${s.open(a)} after ${n} slots, op 22 ${ran(s, 22)}`); assert.ok(!s.open(a)); assert.ok(ran(s, 22) >= 1); assert.equal(units(s, b), had); assert.equal(s.w.conserved(), 0n);
-});
-test("HALT_23 halted relay, a side worth more than half of the pool's money: op 23 closes longs against shorts", T, async (c) => {
-  const { s, p } = await stage(34, 20_000), l = Array.from({ length: 8 }, () => [s.sit(p, 1_100, true, 9_000), s.sit(p, 1_100, false, 70_000)]), longs = l.map((q) => q[0]!), shorts = l.map((q) => q[1]!), sum = (q: Seat[]) => q.reduce((n, x) => n + units(s, x), 0n); await move(s, p, 3); halt(s, p); const had = [sum(longs), sum(shorts)];
-  assert.ok(after(s, ord.closeTwo(p.keys, { relayCfg: p.l.relay, source: p.l.feed.key, long: of(longs[0]!), short: of(shorts[0]!) }), longs[0]!) < units(s, longs[0]!), "the scene: op 23 would close some of him");
-  s.saver([s.node()]); const n = await s.run(100, () => ran(s, 23) > 0); await s.run(30); c.diagnostic(`after ${n} slots: longs ${had[0]} to ${sum(longs)}, shorts ${had[1]} to ${sum(shorts)}, op 23 ${ran(s, 23)}`); assert.ok(ran(s, 23) >= 1); assert.ok(sum(longs) < had[0]!); assert.ok(sum(shorts) < had[1]!); assert.equal(s.w.conserved(), 0n);
+test("HALT_12 halted relay, a seat that owes more than it has: the saver sends Core's Op 12 for it, and nothing for the others", T, async (c) => {
+  const { s, p } = await stage(37, 50_000), a = s.sit(p, 1_000, true, 2_400), b = s.sit(p, 1_000, true, 9_000); await move(s, p, 0.74); assert.ok(s.open(a)); halt(s, p); const had = units(s, b); s.saver([s.node()]); const n = await s.run(100, () => !s.open(a)); c.diagnostic(`open ${s.open(a)} after ${n} slots`); assert.ok(!s.open(a)); assert.deepEqual(closes(s), none); assert.equal(units(s, b), had); assert.equal(s.w.conserved(), 0n);
 });
 
 /** as `after`, but a refusal by the program is an answer too: he has what he had */
@@ -64,12 +71,12 @@ test("HALT_PAUSED_16 halted relay and a paused feed: op 16 does not fill a marke
   const ix = ord.settleClose(p.keys, { ...of(x.a), relayCfg: p.l.relay, price: p.l.feed.key }); assert.ok(left(s, ix, x.a) < units(s, x.a), "the scene: without the pause op 16 fills him");
   pause(s, p); assert.equal(left(s, ix, x.a), units(s, x.a)); s.saver([s.node()]); await s.run(145); assert.ok(s.open(x.a)); assert.equal(ran(s, 16), 0);
 });
-test("HALT_OUTSIDER halted relay and a side that stays above half of its pool's money: the outsider says 2 and names it", T, async () => {
+test("HALT_OUTSIDER halted relay and a side that stays above half of its pool's money: the outsider says that the relay takes no price, and no more: nothing of ours closes that side now", T, async () => {
   const { s, p } = await stage(35, 20_000); for (let i = 0; i < 8; i++) { s.sit(p, 1_100, true, 9_000); s.sit(p, 1_100, false, 70_000); } await move(s, p, 3); halt(s, p);
   const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal);
   // (the outsider judges when it is asked for its verdict: asked all the time, as the process does)
   let v = o.verdict(); for (let i = 0; i < 40; i++) { await s.run(10); v = o.verdict(); } stop.abort(); await s.run(10);
-  assert.ok(v.reasons.some((r) => /a side of .* is worth more than .* of its pool .*relay is halted/.test(r)), v.reasons.join("; ")); assert.equal(v.code, 2);
+  assert.ok(v.reasons.some((r) => /no price that its relay takes/.test(r)), v.reasons.join("; ")); assert.ok(!v.reasons.some((r) => /a side of/.test(r)), v.reasons.join("; ")); assert.equal(v.code, 1);
 });
 
 /** the rows below are of due() alone: one market with three longs (a, b, c) and a short (z) against a pool past its stop, as read by an outsider, with one thing changed at a time */
@@ -77,28 +84,21 @@ const read = async () => {
   const s = new Sim(2), p = await s.market("T0", 50_000), l = { a: s.sit(p, 3_100, true, 9_000), b: s.sit(p, 3_000, true, 9_000), c: s.sit(p, 2_900, true, 9_000), z: s.sit(p, 500, false, 5_000) }; prime(s, p, 0.3);
   const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(60); stop.abort(); await s.run(30);
   const { pool } = o.pools.get(p.l.market.toBase58())!, who = Object.fromEntries(Object.entries(l).map(([n, y]) => [y.pfl.toBase58(), n])), at = pool.m.lastOracleSlot + 1n; who[pool.lp!.key] = "pool"; who[pool.m.key] = "it";
-  const price = { target: pool.m.markPrice, price: pool.m.markPrice, age: 1n }, open: Read = { ...pool, feed: price, halted: null }, shut: Read = { ...pool, feed: null, halted: price };
+  const price = { target: pool.m.markPrice, price: pool.m.markPrice, age: 1n }, open: Read = { ...pool, feed: price, halt: false }, /** (with a price beside it, which the reader never gives: the halt alone decides) */ shut: Read = { ...pool, feed: price, halt: true };
   const owes = (x: Read, n: string): Read => ({ ...x, seats: x.seats.map((q) => (who[q.p.key] === n ? { ...q, p: { ...q.p, capital: 0n, legs: q.p.legs.map((y) => ({ ...y, posPnl: -q.p.totalLockedMm - 100_000_000n })) } } : q)) });
   const marked = (x: Read, n: string): Read => ({ ...x, seats: x.seats.map((q) => (who[q.p.key] === n ? { ...q, state: 2, since: at } : q)) });
   const jobs = (x: Read, t = at) => due(x, s.pins.percolator, s.pins.dex, t, () => 0).map((j) => { const [k, ...ids] = j.id.split(":"); return [k, ...ids.map((i) => who[i] ?? i)].join(" "); }).sort();
   return { s, p, pool, open, shut, owes, marked, jobs, at };
 };
-test("HALT_DUE what is due on a halted market: what was marked is filled and a broke seat asked for; nobody new is marked and no mark is moved; op 22 only while the mark is young", T, async () => {
-  const b = await read(), { open, shut, jobs, at } = b;
-  assert.ok(jobs(open).some((j) => j.startsWith("ask ")), `the scene: the pool is past its stop: ${jobs(open)}`);
-  assert.deepEqual(jobs(shut), [], "nobody is marked for it, and no crank"); const one = jobs(b.marked(shut, "a")); assert.ok(one.includes("fill a"), `${one}`); assert.ok(!one.some((j) => /^(ask|mark|clear) /.test(j)), `${one}`);
-  assert.deepEqual(jobs({ ...shut, feed: null, halted: { ...shut.halted!, target: shut.m.markPrice * 2n } }).filter((j) => j.startsWith("mark")), [], "however far the price is");
-  const broke = jobs(b.owes(shut, "z")); assert.ok(broke.includes("under z"), `${broke}`);
-  // the mark is older than the market allows: the program refuses ops 22 and 23 then, and Core takes no Op 12 at such a mark; op 16 is still sent
-  const old = at + shut.m.maxStaleness, late = jobs(b.owes(shut, "z"), old); assert.ok(!late.some((j) => /^(under|two|broke) /.test(j)), `${late}`);
-  const fills = jobs({ ...b.marked(shut, "a"), seats: b.marked(shut, "a").seats.map((q) => (q.state === 2 ? { ...q, since: old } : q)) }, old); assert.ok(fills.includes("fill a"), `${fills}`);
-  // no price at all, and one that is older than a user's market takes: as before
-  for (const none of [{ ...shut, halted: null }, { ...shut, halted: { ...shut.halted!, age: PUSH_LIFE + 1n } }]) { assert.deepEqual(jobs(b.marked(none, "a")), []); assert.deepEqual(jobs(b.owes(none, "z")), ["broke z"]); }
+test("HALT_DUE what is due on a halted market: a broke seat is asked for (Core's Op 12), and nothing else, whoever is marked, under his line or wins from a pool past its stop, and however far the price is", T, async () => {
+  const b = await read(), { open, shut, jobs, at } = b; assert.ok(jobs(open).some((j) => j.startsWith("ask ")), `the scene: the pool is past its stop: ${jobs(open)}`); assert.ok(jobs(b.marked(open, "a")).includes("fill a"), "the scene"); assert.ok(jobs(b.owes(open, "z")).includes("under z"), "the scene");
+  for (const k of [1n, 2n, 4n]) for (const feed of [null, { ...shut.feed!, price: (shut.m.markPrice * k) / 2n, target: (shut.m.markPrice * k) / 2n }]) { const x = { ...shut, feed }; assert.deepEqual(jobs(x), []); assert.deepEqual(jobs(b.marked(x, "a")), []); assert.deepEqual(jobs(b.owes(x, "z")), ["broke z"]); }
+  const old = at + shut.m.maxStaleness; assert.deepEqual(jobs(b.owes(shut, "z"), old), [], "Core takes no Op 12 at a mark that is older than the market allows");
 });
-test("HALT_READ which price a halted relay leaves for a close: the one that it would take otherwise; none that is too old or paused, and none while it is not halted", T, async () => {
-  const b = await read(), { s, p } = b, look = async (f?: () => void) => { f?.(); const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(30); stop.abort(); await s.run(10); const { feed, halted } = o.pools.get(p.l.market.toBase58())!.pool; return [!!feed, !!halted]; };
-  assert.deepEqual(await look(), [true, false]); assert.deepEqual(await look(() => halt(s, p)), [false, true]);
-  assert.deepEqual(await look(() => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on: true })], [s.w.pfAdmin])), [false, false], "paused");
-  assert.deepEqual(await look(() => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on: false })], [s.w.pfAdmin])), [false, true], "the scene: on again");
-  (p.l.feed as PushFeed).live = false; await s.run(200); assert.deepEqual(await look(), [false, false], "older than the relay takes it");
+test("HALT_READ the reader says that a relay is halted, also when its feed is paused or too old; it gives no price then, and what the pushers agree on beside it", T, async () => {
+  const b = await read(), { s, p } = b, look = async (f?: () => void) => { f?.(); const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(30); stop.abort(); await s.run(10); const { feed, halt, agreed } = o.pools.get(p.l.market.toBase58())!.pool; return [!!feed, halt, !!agreed]; }, paused = (on: boolean) => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on })], [s.w.pfAdmin]);
+  assert.deepEqual(await look(), [true, false, true]); assert.deepEqual(await look(() => halt(s, p)), [false, true, true]); assert.deepEqual(await look(() => paused(true)), [false, true, false], "paused"); assert.deepEqual(await look(() => paused(false)), [false, true, true], "the scene: on again"); assert.deepEqual(await look(() => lift(s, p)), [true, false, true]);
+});
+test("HALT_WISH_GOES when a close that an owner asked for himself is sent: always while nothing is halted; in a halt at a price that is no better for him than the mark, a long at the mark or under it, a short at the mark or above", T, () => {
+  for (const price of [1n, 99n, 100n, 101n, 999n]) { for (const long of [true, false]) assert.ok(wishGoes(false, long, 100n, price)); assert.equal(wishGoes(true, true, 100n, price), price <= 100n); assert.equal(wishGoes(true, false, 100n, price), price >= 100n); } assert.deepEqual([0, 1, 2].map((halt) => isHalted({ halt })), [false, true, true]);
 });
