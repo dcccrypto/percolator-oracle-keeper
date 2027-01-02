@@ -198,6 +198,14 @@ for (const [what, floor, seed, most] of [["the chain takes nothing under 300,000
   await s.run(1_200, () => s.w.slot - t0 > 100 && !left(s, him)); const open = left(s, l), wait = Math.max(...[...asked].map((i) => at[i]!)), wishes = s.lines.filter((x) => /SENT wish /.test(x)).length; c.diagnostic(`${asked.size} asked, the last one was closed after ${wait} slots, ${wishes} times op 16, ${open} of 260 others open then`);
   assert.ok(asked.size > 25, "the scene is not what it says"); assert.equal(left(s, him), 0); assert.ok(wait <= most, `${wait}`); assert.equal(wishes, 0); assert.ok(open >= 200, `${open}`); await s.run(1_500, () => !left(s, l)); assert.equal(left(s, l), 0);
 });
+// (a round reads 92 seats at 120 requests a minute: in two pools with 300 some questions are seen only after they are over)
+test("ENDED_ASKED_LATE forty owners in two ended pools ask for their close at one moment, while the seats of 260 others are closed, and the round that sees some of them comes after the 150 slots of their question: each is closed within 240 slots all the same", T, async (c) => {
+  const s = new Sim(803, LAST); s.slotMs = [240, 240]; const ps = [await locked(s, "W0", 200_000), await locked(s, "W1", 200_000)], him = ps.flatMap((p) => Array.from({ length: 20 }, () => ({ p, h: s.sit(p, 200, true, 9_000) }))), l = ps.flatMap((p) => Array.from({ length: 130 }, () => s.sit(p, 32, false, 9_000))); for (const p of ps) says(s, p); await later(s, 7.99);
+  const node = s.node(); s.saver([node], { perMin: 120, payer: s.w.keeperKey }); s.saver([node], { perMin: 120, payer: s.w.keeperKey, as: Helper }); await s.run(200); s.floor = 20_000; await later(s, 0.02, false); for (const p of ps) s.price(p, 1.2); const t0 = s.w.slot, at = him.map(() => -1), asked = new Set<number>();
+  s.each.push((x) => { const t = x - t0; him.forEach(({ p, h }, i) => { if (t === 140 && s.open(h)) { asked.add(i); s.w.must([askClose(p.keys, { seat: h.seat, signer: h.kp.publicKey, qty: ALL })], [h.kp]); } if (at[i]! < 0 && !s.open(h)) at[i] = t - 140; }); });
+  await s.run(1_200, () => s.w.slot - t0 > 140 && !him.some(({ h }) => s.open(h))); const wait = [...asked].map((i) => at[i]!).sort((a, b) => b - a), open = left(s, l); c.diagnostic(`${asked.size} asked, closed after ${wait.join(",")} slots, ${open} of 260 others open then`);
+  assert.ok(asked.size > 20 && wait[0]! > 150, "the scene is not what it says"); assert.equal(him.filter(({ h }) => s.open(h)).length, 0); assert.ok(wait[0]! <= 240, `${wait[0]}`);
+});
 // (what the chain takes is learned from closes that worked: another pool whose closes never do may not unlearn it)
 test("ENDED_OTHER_REFUSED every close of one ended pool is refused, and the chain takes nothing under 300,000: the seats of another one are closed in at most twice the time that they take alone", T, async (c) => {
   const scene = async (other: boolean) => {

@@ -93,7 +93,7 @@ export class Helper extends Saver {
   }
   // (in both: what the seat holds by its own newest row. The list of the pool can be older, and one seat that is closed already would have all the others of a booking refused)
   /** can op 22 close seats of it now? */ private closes(x: Pool): boolean { const { m, feed, lp } = x; return !!lp && !!feed && m.status === STATUS.ACTIVE && isUserMarket(m) && feed.age <= PUSH_LIFE && this.over(x); }
-  /** has the owner of this seat asked for its close, and does the program still go by that? */ private asks(key: string): boolean { const w = this.marks.get(key); return w?.state === 1 && BigInt(this.slot) <= w.since + PUSH_LIFE; }
+  /** has the owner of this seat asked for its close? (A question is over after 150 slots, and in a large pool a round does not see each seat: op 22 needs none, so who is seen later than that goes first all the same) */ private asks(key: string): boolean { return this.marks.get(key)?.state === 1; }
   /** One op 22 for up to seven seats of an ended pool; false: there is nobody. Who has asked for it goes first, unless it was in vain three times (`only`: none but these and who fits in with them, as a round does it at once for all whom it knows: op 16 takes one each, and at the lowest fee). Each seat is asked for once after each look that shows it. The fee is the one that the chain last took (`rung`); while none is known each close offers four times the one before, up to the most, and then the lowest again. In vain: the company is drawn by lot, smaller each time: one seat can be why the program refuses all */
   private closeNext(only = false): boolean {
     let best: { k: string; x: Pool; l: { key: string; size: bigint; seat: PublicKey; n: number }[]; at: number } | null = null;
