@@ -14,6 +14,7 @@ import type { Batcher, Item } from "./batch.js";
 import type { MarketBudgets } from "./budget.js";
 import type { Acct } from "./chain.js";
 import type { Pins, Registry, Served } from "./registry.js";
+import { endedKeeping, keeping, keptAt } from "./payend.js";
 
 export const PAY_MS = 300_000, /** least that is paid out */ PAY_MIN = 1_000_000n, /** least for which the creator gets a token account */ OPEN_MIN = 5_000_000n, /** transactions in one round */ PAYS = 2;
 /** a market that has ended is paid out sooner: it is dropped once it is empty */
@@ -37,20 +38,22 @@ export class Payouts {
     if (!this.o.pins.launcher) return []; const t = this.o.now(), has = (s: Served) => markets.get(s.key)?.rewardAccrued ?? 0n;
     for (const l of [this.nextMs, this.ways, this.stuck]) for (const k of l.keys()) if (!served.has(k)) l.delete(k);
     this.list = [...served.values()].filter((s) => s.record && has(s) >= PAY_MIN && t >= (this.nextMs.get(s.key) ?? 0) && this.way(s)).sort((a, b) => (has(b) > has(a) ? 1 : has(b) < has(a) ? -1 : 0)).slice(0, LOOKS); this.stats.stuck = this.stuck.size;
-    return this.list.flatMap((s) => this.ways.get(s.key)!.to.map(([k]) => k));
+    return this.list.flatMap((s) => { const w = this.ways.get(s.key)!; return [...w.to.map(([k]) => k), ...(endedKeeping(markets.get(s.key)!) ? [w.record] : [])]; }); // (the record of a market that has ended says where the stakers' part is kept)
   }
   plan(markets: ReadonlyMap<string, Market>, read: ReadonlyMap<string, Acct | null>, slot: number): Item[] {
     const P = this.o.pins, out: Item[] = [];
     for (const s of this.list) {
       const m = markets.get(s.key), w = this.ways.get(s.key), key = `pay:${s.key}`; if (out.length >= PAYS) break; if (!m || !w || !m.bufferAuth || m.rewardAccrued < PAY_MIN || !this.o.batch.ready(key, slot)) continue;
       const got = w.to.map(([k]) => read.get(k.toBase58())); if (got.some((a) => a === undefined)) continue; // (that request failed)
+      const ends = endedKeeping(m), rec = ends ? read.get(w.record.toBase58()) : null; if (ends && !rec) continue;
       // the Launcher asks for the same: a token account of this mint and this owner that is not frozen
       const bad = got.findIndex((a, i) => a && !(a.owner.equals(TOKEN_PROGRAM_ID) && a.data.length >= 165 && a.data.subarray(0, 32).equals(w.mint.toBuffer()) && a.data.subarray(32, 64).equals(w.to[i][1].toBuffer()) && a.data[108] === 1));
       if (bad >= 0) { if (!this.stuck.has(s.key)) this.o.log(`fees of ${s.name} wait: the token account of the ${["protocol", "creator", "buffer"][bad]} can not take them`); this.stuck.add(s.key); this.nextMs.set(s.key, this.o.now() + 12 * PAY_MS); continue; }
       this.stuck.delete(s.key); if (got[1] === null && m.rewardAccrued < OPEN_MIN) { this.nextMs.set(s.key, this.o.now() + PAY_MS); continue; }
       if (!this.o.budgets.try(s.key)) continue;
       const make: TransactionInstruction[] = w.to.flatMap(([k, owner], i) => (got[i] ? [] : [createAssociatedTokenAccountIdempotentInstruction(this.o.payer, k, owner, w.mint)])), [protocolTok, creatorTok, bufTok] = w.to.map(([k]) => k);
-      out.push({ key, group: "pay", own: false, text: `PAY ${s.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, ixs: [...make, distribute(P.launcher!, { cfg: s.under!, record: s.record!, percolator: P.percolator, dex: P.dex, market: s.market, splitPda: w.split, mint: w.mint, dexVault: deriveDexVault(P.percolator, P.dex)[0], protocolTok, creatorTok, tokenProgram: TOKEN_PROGRAM_ID, bufTok, bufPool: m.bufferAuth })] });
+      const ixs = [...make, distribute(P.launcher!, { cfg: s.under!, record: s.record!, percolator: P.percolator, dex: P.dex, market: s.market, splitPda: w.split, mint: w.mint, dexVault: deriveDexVault(P.percolator, P.dex)[0], protocolTok, creatorTok, tokenProgram: TOKEN_PROGRAM_ID, bufTok, bufPool: m.bufferAuth })];
+      out.push({ key, group: "pay", own: false, text: `PAY ${s.name} $${(Number(m.rewardAccrued) / 1e6).toFixed(2)}`, ixs: rec ? keeping(P.launcher!, ixs, keptAt(rec.data)) : ixs });
     }
     return out;
   }
