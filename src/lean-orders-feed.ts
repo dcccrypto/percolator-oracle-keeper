@@ -6,11 +6,12 @@
  *   On a chain that is not mainnet (by its genesis hash) only: OF_ROOM_SHARE (0.1 of the pools' depth; 0 to 1), OF_ROOM_MOST_USD (none but the feed's own; up to 1e9, not under the floor), OF_ROOM_LEAST_USD (200; up to 1e6), OF_ROOM_RISE (of the limit an hour; none; up to 1000).
  *   One that is not such a number stops the start. On mainnet they are not read.
  * GET /ticks: one JSON line per price, `{m, at, px, long, short, capUsd}`, for as long as the connection stays: it serves every order that came before `at` (Date.now of this machine). A buyer pays `long`, a seller gets `short`.
- * GET /order?m=<pool>: an order waits for its price; GET /: health.
+ * GET /order?m=<pool>: an order waits for its price; GET /: health, with `clockSteps`: the moves of the time of day against the running clock since the start (`lean/clock-watch.ts`).
  */
 import * as fs from "node:fs";
 import * as http from "node:http";
 import { Connection, PublicKey } from "@solana/web3.js";
+import { watchClock } from "./lean/clock-watch.ts";
 import { GENESIS_HASH } from "./rpc-failover.ts";
 import { createPrices, type Reading, DEVNET_ROOM } from "./lean/price/index.ts";
 import { marketOf, toUnits, Volumes } from "./lean/price/market.ts";
@@ -27,6 +28,7 @@ const log = (s: string) => console.log(`${new Date().toISOString()} ${s}`), need
 // web3.js writes a provider's own text to the console, and that may quote the address, with a key in it, that it was asked at
 console.error = console.warn = () => log("a library wrote a message"); process.on("unhandledRejection", (e) => log(`unhandled: ${errText(e)}`));
 process.on("uncaughtException", (e) => { log(`stopped: ${errText(e)}`); process.exit(1); });
+const clockSteps = watchClock(log);
 
 function settings() {
   try {
@@ -114,6 +116,6 @@ void every(3_000, look, "markets", (ms) => new Promise((ok) => { wake = ok; setT
 http.createServer((q, r) => {
   const u = new URL(q.url ?? "/", "http://x");
   if (u.pathname === "/ticks") { r.writeHead(200, { "content-type": "application/x-ndjson" }); last.forEach((t) => r.write(t)); outs.add(r); r.on("close", () => outs.delete(r)); return; }
-  if (u.pathname === "/order") prices!.want(String(u.searchParams.get("m"))); else if (u.pathname === "/") { r.setHeader("content-type", "application/json"); r.write(prices!.health()); }
+  if (u.pathname === "/order") prices!.want(String(u.searchParams.get("m"))); else if (u.pathname === "/") { r.setHeader("content-type", "application/json"); r.write(JSON.stringify({ ...JSON.parse(prices!.health()), clockSteps })); }
   r.end();
 }).listen(S.port, "127.0.0.1", () => log("up"));

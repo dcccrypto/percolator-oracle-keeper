@@ -53,8 +53,8 @@ async function world(n: number, own = false, made: { cap?: bigint; genesis?: str
   return { dir, exchanges, stackOf, market, cfgs, relays, records, first: new PublicKey(Buffer.from((relays[0] as { account: { data: string[] } }).account.data[0]!, "base64").subarray(232, 264)), /** these accounts under these programs, too */ programs: (l: Record<string, object[]>) => Object.assign(more, l), ids, feeds, accounts, js, pools, seen, nodes, chain, env, file, close: () => { for (const x of nodes) x.close(); stack.close(); stack.closeAllConnections(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 type Tick = { m: string; at: number; px: string; long: string; short: string; capUsd: string; got: number };
-function run(env: Record<string, string>) {
-  const me = { out: "", ticks: [] as Tick[], p: spawn(process.execPath, ["--import", "tsx/esm", "src/lean-orders-feed.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", ...env } }) }, over = new Promise<number | null>((ok) => me.p.on("close", ok)); for (const s of [me.p.stdout, me.p.stderr]) s.on("data", (d) => { me.out += d; });
+function run(env: Record<string, string>, /** a module that is loaded before the feed, and may be sent to */ first?: string) {
+  const me = { out: "", ticks: [] as Tick[], p: spawn(process.execPath, [...(first ? ["--import", first] : []), "--import", "tsx/esm", "src/lean-orders-feed.ts"], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: process.env.PATH ?? "", ...env }, stdio: ["pipe", "pipe", "pipe", ...(first ? ["ipc" as const] : [])] }) }, over = new Promise<number | null>((ok) => me.p.on("close", ok)); for (const s of [me.p.stdout!, me.p.stderr!]) s.on("data", (d) => { me.out += d; });
   const listen = async () => { while (!/ up\n/.test(me.out)) { assert.equal(me.p.exitCode, null, me.out); await sleep(50); } await new Promise<void>((ok) => http.get(`http://127.0.0.1:${env.OF_PORT}/ticks`, (r) => { ok(); let rest = ""; r.on("data", (d) => { const l = (rest + d).split("\n"); rest = l.pop()!; for (const x of l) me.ticks.push({ ...JSON.parse(x), got: Date.now() }); }); r.on("error", () => {}); }).on("error", () => {})); };
   /** how long an order waits for a price from after it came; Infinity = more than 9 s */
   const order = async (m: string) => { const a = Date.now(); await fetch(`http://127.0.0.1:${env.OF_PORT}/order?m=${m}`); for (;;) { const t = me.ticks.find((x) => x.m === m && x.at > a); if (t) return { wait: t.got - a, t }; if (Date.now() - a > 9_000) return { wait: Infinity, t: undefined }; await sleep(20); } };
@@ -246,4 +246,11 @@ test("it does not start with two providers, two of one operator, a key in an add
       const r = run(at([...list], i)); assert.equal(await r.over, 1, r.me.out); assert.match(r.me.out, why); for (const k of [...KEYS, STACK]) assert.ok(!r.me.out.includes(k), r.me.out);
     }));
   } finally { w.close(); }
+});
+test("a move of the machine's time of day against its running clock is in the log once, with its size, and on the health page", { timeout: 60_000 }, async () => {
+  const w = await world(1), day = w.file("day.mjs", 'const real = Date.now; let off = 0; Date.now = () => real() + off; process.on("message", (ms) => { off += ms; process.send("moved"); }); process.channel.unref();\n'), r = run(w.env, day); try {
+    const page = async () => JSON.parse(await (await fetch(`http://127.0.0.1:${w.env.OF_PORT}/`)).text()) as { nodes: unknown[]; markets: object; clockSteps: { count: number; lastMs: number; lastAt: string | null } }, move = (ms: number) => new Promise((ok) => { r.me.p.once("message", ok); r.me.p.send(ms); });
+    await r.listen(); await sleep(1_500); const was = await page(); assert.deepEqual(was.clockSteps, { count: 0, lastMs: 0, lastAt: null }); assert.equal(was.nodes.length, 3); assert.equal(Object.keys(was.markets).length, 1);
+    await move(-300); await sleep(2_500); const s = (await page()).clockSteps; assert.equal(s.count, 1); assert.ok(Math.abs(s.lastMs + 300) <= 10, `${s.lastMs}`); assert.ok(Date.parse(s.lastAt!) > 0); assert.equal(r.me.out.match(/the time of day moved by -(29|30|31)\d ms/g)?.length, 1, r.me.out);
+  } finally { r.me.p.kill(); await r.over; w.close(); }
 });
