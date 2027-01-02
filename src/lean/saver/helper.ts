@@ -24,7 +24,7 @@ import { STUCK_MS } from "./lanes.js";
 import { BEHIND, KEYS, inner, newerRec, refused, type Rec } from "./reader.js";
 import { SEEN_SLOTS, Saver } from "./saver.js";
 import { creatorTo, further, nothingThere, takes } from "./payto.js";
-import { RENEW, moveMark, sizeOf, wishGoes, type Job, type Kind, type Pool } from "./work.js";
+import { RENEW, moveMark, sizeOf, type Job, type Kind, type Pool } from "./work.js";
 
 /** between two looks at everything, and between two looks for a new market */ const EVERY_MS = 20_000, NEW_MS = 3_000;
 /** an empty market follows its feed in steps of so many bps */ const GAP_BPS = 25n;
@@ -182,9 +182,9 @@ export class Helper extends Saver {
     const refresh = (p: Pfl) => refreshPortfolio(percolator, { dex, portfolio: keyOf(p.key), markets: marketsOf(p).map((y) => y.market) }), active = m.status === STATUS.ACTIVE, held = m.oiLong > 0n || m.oiShort > 0n, seats = all.filter((p) => p.key !== lp?.key);
     if (active && feed && !held) { const gap = m.markPrice === 0n ? 10_000n : ((feed.target > m.markPrice ? feed.target - m.markPrice : m.markPrice - feed.target) * 10_000n) / m.markPrice; if (gap >= GAP_BPS || (slot - m.lastOracleSlot) * RENEW >= m.maxStaleness) add("mark", k, 1n, () => moveMark(x), ""); }
     if (active && lp && parseRiskCfg(x.cfg).bufferSeen !== m.buffer) add("crank", k, 1n, () => [crank(riskController, { cfg: keys.cfg, market, lpPortfolio: lp && keyOf(lp.key) })], "");
-    // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it. So does one for which the pool holds nothing while the price is outside Core's band round the mark (what it holds less than he wants goes, and the rest stays as his wish). While the relay is halted it also waits for a price that is no better for him than the mark (`wishGoes`)
-    if (active && lp && agreed && isUserMarket(m) && agreed.age <= PUSH_AGE) for (const p of seats) {
-      const w = this.marks.get(p.key), size = sizeOf(p, m); if (w?.state !== 1 || size === 0n || slot - agreed.age < w.since + PUSH_DELAY || slot + 5n > w.since + PUSH_LIFE || !wishGoes(x.halt, size > 0n, m.markPrice, agreed.price)) continue; const at = size > 0n === m.markPrice < agreed.price ? m.markPrice : agreed.price; if (w.worst !== 0n && (size > 0n ? at < w.worst : at > w.worst)) continue;
+    // a wish: at the first price that is PUSH_DELAY younger. One whose worst price does not hold now waits: op 16 would only end it. So does one for which the pool holds nothing while the price is outside Core's band round the mark (what it holds less than he wants goes, and the rest stays as his wish). While the relay is halted nothing is sent from here: the poster of wishes does that
+    if (active && lp && agreed && !x.halt && isUserMarket(m) && agreed.age <= PUSH_AGE) for (const p of seats) {
+      const w = this.marks.get(p.key), size = sizeOf(p, m); if (w?.state !== 1 || size === 0n || slot - agreed.age < w.since + PUSH_DELAY || slot + 5n > w.since + PUSH_LIFE) continue; const at = size > 0n === m.markPrice < agreed.price ? m.markPrice : agreed.price; if (w.worst !== 0n && (size > 0n ? at < w.worst : at > w.worst)) continue;
       const off = at > m.markPrice ? at - m.markPrice : m.markPrice - at, pool = sizeOf(lp, m); if (off > (m.markPrice * (m.imBps > m.mmBps ? m.imBps - m.mmBps : 0n)) / 10_000n && (pool === 0n || pool > 0n === size > 0n)) continue;
       add("wish", p.key, (size < 0n ? -size : size) * m.markPrice / DOLLAR, () => [...(sizeOf(lp, m) !== 0n ? [refresh(lp)] : []), refresh(p), settleClose(keys, { seat: p.owner, portfolio: keyOf(p.key), relayCfg: x.relay, price: x.source })]);
     }

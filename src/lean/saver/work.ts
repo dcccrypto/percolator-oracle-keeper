@@ -9,7 +9,7 @@
  *   fill     op 16: a seat that is marked, by whomever
  *   clear    Core's Op 13: a pool is past its stop, and this seat's units are worth no contract
  *   refresh  a loser of a market whose gains can not be paid yet: without his loss the program refuses to close the winner (108)
- * While the guardian has the relay halted only `broke` is left of these (`isHalted`, `wishGoes` below)
+ * While the guardian has the relay halted only `broke` is left of these (`isHalted` below)
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { isOpen, keyOf, mkt, type Mkt, type Pfl } from "../rewrite/core.js";
@@ -35,12 +35,10 @@ const P = 1_000_000n, most0 = (x: bigint): bigint => (x > 0n ? x : 0n), abs = (x
 export interface Feed { target: bigint; price: bigint; age: bigint; still?: boolean; /** so far may the next mark go */ room?: bigint; /** what the relay still owes of funding, in parts of a unit (`FUND_CARRY_DEN`) */ owed?: bigint }
 export interface Seat { p: Pfl; /** 1: the owner asks to close, 2: the pool does (op 21) */ state: number; since: bigint }
 /** one market with positions, as one answer showed it */
-export interface Pool { keys: PoolKeys; name: string; relay: PublicKey; source: PublicKey; authority: PublicKey; feedRelay: PublicKey; m: Mkt; /** null: the relay would refuse it */ feed: Feed | null; /** the guardian has halted its relay (`isHalted`) */ halt: boolean; /** what the pushers agreed on last, also while the relay is halted: an owner's wish goes by it (`wishGoes`) */ agreed?: Pick<Feed, "price" | "age"> | null; /** the pool's account */ cfg: Buffer; lp: Pfl | null; seats: readonly Seat[] }
+export interface Pool { keys: PoolKeys; name: string; relay: PublicKey; source: PublicKey; authority: PublicKey; feedRelay: PublicKey; m: Mkt; /** null: the relay would refuse it */ feed: Feed | null; /** the guardian has halted its relay (`isHalted`) */ halt: boolean; /** what the pushers agreed on last, also while the relay is halted: the helper fills an owner's wish by it, but not in a halt */ agreed?: Pick<Feed, "price" | "age"> | null; /** the pool's account */ cfg: Buffer; lp: Pfl | null; seats: readonly Seat[] }
 
-/** Has the guardian halted this relay? Asked here alone, by the reader (`Pool.halt`) and the poster of wishes (verdict.ts). Then no mark moves, and saver, helper and poster send no op 16, 21, 22 or 23, but for a wish that `wishGoes` lets go */
+/** Has the guardian halted this relay? Asked here alone, by the reader (`Pool.halt`). Then no mark moves, and saver and helper send no op 16, 21, 22 or 23. (The poster of wishes does not ask: what an owner asked for himself it fills in a halt too) */
 export const isHalted = (relay: { halt: number }): boolean => relay.halt !== 0;
-/** May op 16 be sent for what an owner asked for himself? In a halt only while the price that the pushers agree on is no better for him than the mark; else his wish is left as it is */
-export const wishGoes = (halt: boolean, long: boolean, mark: bigint, price: bigint): boolean => !halt || (long ? price <= mark : price >= mark);
 
 export type Kind = "mark" | "under" | "broke" | "two" | "ask" | "fill" | "refresh" | /** those of the helper */ "wish" | "crank" | "record" | "pay" | "clear" | "claim" | "resolve";
 export interface Job { id: string; kind: Kind; market: string; /** the portfolios that it is about */ who: readonly string[]; /** what stands on it, in millionths of a dollar */ worth: bigint; /** the money in the seat, or in what the pool holds, that this is about: for so much the half of the purse may be used that is kept (purse.ts). A mark has none */ stake?: bigint; /** made when it is sent */ ixs: () => TransactionInstruction[]; text: string; /** no rounding can make it undone: a higher fee is offered the longer it takes */ sure: boolean; /** op 22: whom, for a transaction with others of his pool */ seat?: { seat: PublicKey; portfolio: PublicKey }; /** he is under his line only at the next mark: that one goes first, in the same transaction */ first?: () => TransactionInstruction[]; /** it does nothing yet, but has to be asked for: when it is due for so many slots, and again after as many */ every?: number; /** a mark that only gets a new stamp: when a look shows that nothing came of it, it is sent again no sooner than after so many slots (half as many when another such mark goes; a sending that no node took is made again at once, one that was taken and never lands, or is refused, waits out the pause), and its own fee never rises */ pause?: number }

@@ -8,7 +8,7 @@ import { test } from "../../rewrite/e2e/world.js";
 import * as ord from "../../rewrite/vendor/companions/orders.js";
 import { Nodes } from "../nodes.js";
 import { Outsider } from "../outsider.js";
-import { due, isHalted, wishGoes, type Pool as Read } from "../work.js";
+import { due, isHalted, type Pool as Read } from "../work.js";
 import { setHalt } from "../../rewrite/vendor/companions/feedrelay.js";
 import * as PF from "../../rewrite/vendor/companions/pushfeed.js";
 import { prime } from "./machine.js";
@@ -99,6 +99,4 @@ test("HALT_READ the reader says that a relay is halted, also when its feed is pa
   const b = await read(), { s, p } = b, look = async (f?: () => void) => { f?.(); const o = new Outsider({ nodes: new Nodes([s.node()], s.clock), pins: s.pins, log: () => undefined }), stop = new AbortController(); void o.run(stop.signal); await s.run(30); stop.abort(); await s.run(10); const { feed, halt, agreed } = o.pools.get(p.l.market.toBase58())!.pool; return [!!feed, halt, !!agreed]; }, paused = (on: boolean) => s.w.must([PF.setPause(s.w.pf, { signer: s.w.pfAdmin.publicKey, feeds: [p.l.feed.key], on })], [s.w.pfAdmin]);
   assert.deepEqual(await look(), [true, false, true]); assert.deepEqual(await look(() => halt(s, p)), [false, true, true]); assert.deepEqual(await look(() => paused(true)), [false, true, false], "paused"); assert.deepEqual(await look(() => paused(false)), [false, true, true], "the scene: on again"); assert.deepEqual(await look(() => lift(s, p)), [true, false, true]);
 });
-test("HALT_WISH_GOES when a close that an owner asked for himself is sent: always while nothing is halted; in a halt at a price that is no better for him than the mark, a long at the mark or under it, a short at the mark or above", T, () => {
-  for (const price of [1n, 99n, 100n, 101n, 999n]) { for (const long of [true, false]) assert.ok(wishGoes(false, long, 100n, price)); assert.equal(wishGoes(true, true, 100n, price), price <= 100n); assert.equal(wishGoes(true, false, 100n, price), price >= 100n); } assert.deepEqual([0, 1, 2].map((halt) => isHalted({ halt })), [false, true, true]);
-});
+test("HALT_IS the one function that says whether a relay is halted", T, () => { assert.deepEqual([0, 1, 2].map((halt) => isHalted({ halt })), [false, true, true]); });
